@@ -836,6 +836,87 @@
   });
   settingsCloseBtn.addEventListener("click", closeSettings);
 
+  /* ---------------- POST-03 adaptive rail (pure model) ----------------
+   * Extracted verbatim by tests/js/rail.test.js (the @…-pure-start/end
+   * pattern): the two-finger-tap state machine, the interactive-target
+   * guard and the persisted rail preference. No closures, no DOM beyond
+   * the injected arguments — the wiring below owns every listener. */
+  /* @rail-pure-start */
+  var RAIL_KEY = "herdr-brain-rail";
+  var GESTURE_WINDOW_MS = 300;
+  var MOVE_TOLERANCE_PX = 10;
+  var RAIL_INTERACTIVE = 'button, a, input, select, textarea, [role="button"]';
+
+  function railReadPref(storage) {
+    var value = null;
+    try { value = storage ? storage.getItem(RAIL_KEY) : null; } catch (err) { value = null; }
+    return value === "collapsed" ? "collapsed" : "open";
+  }
+
+  function railWritePref(storage, value) {
+    var normalized = value === "collapsed" ? "collapsed" : "open";
+    try { if (storage) storage.setItem(RAIL_KEY, normalized); } catch (err) { /* best effort */ }
+    return normalized;
+  }
+
+  function railInteractiveTarget(node) {
+    if (!node || !node.closest) return false;
+    return !!node.closest(RAIL_INTERACTIVE);
+  }
+
+  function createRailGesture() {
+    var first = null;
+    var second = null;
+    function reset() { first = null; second = null; }
+    function armed(ev) {
+      return !!(ev && ev.pointerType === "touch" && !railInteractiveTarget(ev.target));
+    }
+    return {
+      down: function (ev) {
+        if (!armed(ev)) { reset(); return null; }
+        /* A finger landing after the first one already lifted starts a
+         * FRESH attempt: two separate single taps must never read as a
+         * two-finger tap just because they were fast. */
+        if (!first || first.lifted) {
+          first = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, ts: ev.ts, lifted: false };
+          second = null;
+          return null;
+        }
+        if (second || ev.pointerId === first.id ||
+            (ev.ts - first.ts) > GESTURE_WINDOW_MS) { reset(); return null; }
+        second = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, ts: ev.ts, lifted: false };
+        return null;
+      },
+      up: function (ev) {
+        if (!first) return null;
+        var finger = (ev.pointerId === first.id) ? first
+          : (second && ev.pointerId === second.id) ? second : null;
+        if (!finger) { reset(); return null; }
+        var dx = ev.clientX - finger.x;
+        var dy = ev.clientY - finger.y;
+        if (dx * dx + dy * dy > MOVE_TOLERANCE_PX * MOVE_TOLERANCE_PX) { reset(); return null; }
+        finger.lifted = true;
+        if (!(first.lifted && second && second.lifted)) return null;
+        reset();
+        return "toggle";
+      },
+      cancel: function () { reset(); return null; }
+    };
+  }
+
+  var railModel = function () {
+    return {
+      RAIL_KEY: RAIL_KEY,
+      GESTURE_WINDOW_MS: GESTURE_WINDOW_MS,
+      MOVE_TOLERANCE_PX: MOVE_TOLERANCE_PX,
+      readRailPref: railReadPref,
+      writeRailPref: railWritePref,
+      isInteractiveTarget: railInteractiveTarget,
+      createRailGesture: createRailGesture
+    };
+  };
+  /* @rail-pure-end */
+
   /* ---------------- conversation sheet ----------------
    * Session switcher: the header picker trigger opens a
    * bottom sheet anchored above the footer. "＋ Nueva conversación"
@@ -846,9 +927,17 @@
   function setConvSheet(open) {
     convBackdrop.classList.toggle("open", open);
     convSheet.classList.toggle("open", open);
-    if (open) convSheet.removeAttribute("inert");
-    else convSheet.setAttribute("inert", "");
-    panePicker.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      convSheet.removeAttribute("inert");
+    } else if (railWide && !railCollapsed) {
+      /* POST-03: a sheet-level close with the rail expanded (a row tap,
+       * Escape) keeps the rail interactive — only a COLLAPSE (✕ /
+       * Ctrl+B / two-finger tap) inerts the panel. */
+      convSheet.removeAttribute("inert");
+    } else {
+      convSheet.setAttribute("inert", "");
+    }
+    syncPickerAria();
   }
 
   function openConvSheet() {
@@ -877,11 +966,125 @@
   }
 
   panePicker.addEventListener("click", function () {
+    if (railWide && railCollapsed) { railExpand(); return; }
     if (convSheetOpen) closeConvSheet();
     else openConvSheet();
   });
-  convCloseBtn.addEventListener("click", closeConvSheet);
+  convCloseBtn.addEventListener("click", function () {
+    if (railWide) railCollapse();
+    else closeConvSheet();
+  });
   convBackdrop.addEventListener("click", closeConvSheet);
+
+  /* ---------------- POST-03 adaptive rail (wide wiring) ----------------
+   * From ≥768px the conversation sheet is a persistent LEFT RAIL (the
+   * geometry lives in index.html; the pure model in the @rail-pure
+   * block). The sheet's own open/close semantics above stay untouched —
+   * this layer only owns the COLLAPSED state: body.rail-collapsed
+   * (CSS-owned), inert, the persisted per-device preference, Ctrl+B and
+   * the two-finger tap. Below 768px none of these paths ever runs. */
+
+  var railMq = window.matchMedia ? window.matchMedia("(min-width: 768px)") : null;
+  var railWide = !!(railMq && railMq.matches);
+  var railCollapsed = railWide && railReadPref(localStorage) === "collapsed";
+  var railGesture = createRailGesture();
+
+  function railEvent(ev) {
+    /* PointerEvent → pure-model shape (timeStamp is the event's own). */
+    return {
+      pointerId: ev.pointerId,
+      pointerType: ev.pointerType,
+      clientX: ev.clientX,
+      clientY: ev.clientY,
+      target: ev.target,
+      ts: ev.timeStamp
+    };
+  }
+
+  function applyRailState() {
+    if (!railWide) return;
+    document.body.classList.toggle("rail-collapsed", railCollapsed);
+    /* A collapsed rail must not trap focus; an expanded one must stay
+     * interactive even with the sheet's own .open class absent. */
+    if (railCollapsed) convSheet.setAttribute("inert", "");
+    else convSheet.removeAttribute("inert");
+    syncPickerAria();
+  }
+
+  /* The picker's aria-expanded stays HONEST on every state change
+   * (verifier R1 blocker B1): on wide viewports the picker IS the
+   * rail's expand control, so it mirrors the RAIL state; on mobile it
+   * mirrors the sheet's own modal state. Hoisted, so setConvSheet
+   * (defined above) may call it before this block runs. */
+  function syncPickerAria() {
+    var expanded = railWide ? !railCollapsed : convSheetOpen;
+    panePicker.setAttribute("aria-expanded", expanded ? "true" : "false");
+  }
+
+  function railCollapse() {
+    if (!railWide) return;
+    railCollapsed = true;
+    railWritePref(localStorage, "collapsed");
+    /* The sheet's own class/history/focus cycle stays honest. */
+    if (convSheetOpen) closeConvSheet();
+    applyRailState();
+  }
+
+  function railExpand() {
+    if (!railWide) return;
+    railCollapsed = false;
+    railWritePref(localStorage, "open");
+    if (!convSheetOpen) openConvSheet();
+    applyRailState();
+  }
+
+  function onRailMqChange() {
+    railWide = !!(railMq && railMq.matches);
+    if (railWide) {
+      railCollapsed = railReadPref(localStorage) === "collapsed";
+      if (railCollapsed && convSheetOpen) closeConvSheet();
+    } else {
+      railCollapsed = false;
+      document.body.classList.remove("rail-collapsed");
+      /* Mobile again: the sheet reverts to its own closed semantics. */
+      if (!convSheetOpen) convSheet.setAttribute("inert", "");
+      syncPickerAria();
+    }
+    applyRailState();
+  }
+  if (railMq) {
+    if (railMq.addEventListener) railMq.addEventListener("change", onRailMqChange);
+    else if (railMq.addListener) railMq.addListener(onRailMqChange);
+  }
+  applyRailState();
+
+  /* Accessible keyboard equivalent of the two-finger tap (S4): Ctrl+B /
+   * Cmd+B toggles the rail on wide viewports, never inside a text
+   * field where the chord may belong to the app. */
+  document.addEventListener("keydown", function (ev) {
+    if (!railWide) return;
+    var key = ev.key || "";
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || (key !== "b" && key !== "B")) return;
+    var target = ev.target;
+    if (target && target.closest && target.closest("input, textarea, select, [contenteditable]")) return;
+    ev.preventDefault();
+    if (railCollapsed) railExpand();
+    else railCollapse();
+  });
+
+  /* The two-finger tap (S3): the pure state machine decides; the rail
+   * flips at most once per completed gesture. */
+  document.addEventListener("pointerdown", function (ev) {
+    if (railWide) railGesture.down(railEvent(ev));
+  }, { capture: true, passive: true });
+  document.addEventListener("pointerup", function (ev) {
+    if (!railWide || railGesture.up(railEvent(ev)) !== "toggle") return;
+    if (railCollapsed) railExpand();
+    else railCollapse();
+  }, { capture: true, passive: true });
+  document.addEventListener("pointercancel", function (ev) {
+    if (railWide) railGesture.cancel(railEvent(ev));
+  }, { capture: true, passive: true });
 
   /* ---------------- Espacios (f7f S4, audit 03 §5) ----------------
    * The conversation sheet's space switcher: one compact section

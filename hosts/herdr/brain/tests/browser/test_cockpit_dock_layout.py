@@ -60,6 +60,7 @@ GEOMETRY_JS = """() => {
     return el ? el.getBoundingClientRect() : null;
   };
   return {
+    rail: rect('#conv-sheet'),
     composer: rect('#pane-reply'),
     tabs: rect('#agent-tabs'),
     turns: rect('#glance-turns'),
@@ -107,11 +108,16 @@ def test_mobile_composer_and_tabs_stack_compact_under_the_header(karaoke_app):
 
 
 def test_desktop_composer_and_tabs_center_in_the_reading_column(karaoke_app):
-    """1280×800: the stack reads as one centered 760px card, not full-width."""
+    """1280×800: the stack reads as one centered ≤762px card — POST-03
+    evolution (operator-approved D2): with the adaptive rail open, the
+    card centers in the READING COLUMN (right of the rail) instead of
+    the bare viewport. The collapsed rail restores the exact legacy
+    viewport centering (pinned in test_adaptive_layout.py), and the
+    mobile assertion below stays untouched."""
     page = _load(karaoke_app, {"width": 1280, "height": 800})
     m = page.evaluate(GEOMETRY_JS)
 
-    center = m["viewport"]["w"] / 2
+    center = (m["rail"]["right"] + m["viewport"]["w"]) / 2
     for name in ("composer", "tabs"):
         row = m[name]
         assert row["width"] <= 762, m

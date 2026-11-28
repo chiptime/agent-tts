@@ -250,6 +250,56 @@
       visibility: visible;
       transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
     }
+    /* ── POST-03 adaptive layout (2026-11-28): from ≥768px the
+     * conversation sheet becomes a persistent LEFT RAIL beside the
+     * cockpit (tablet portrait, foldable open, PC). ONLY geometry
+     * changes here — the .open class / inert / history semantics stay
+     * owned by app.js (test_resume_sheet_safety pins them at 1280×720).
+     * body.rail-collapsed (the ✕ / Ctrl+B / two-finger-tap state)
+     * restores the legacy single-column sheet exactly: below the fold
+     * NOTHING changes. */
+    :root { --rail-w: 280px; }
+    @media (min-width: 1280px) { :root { --rail-w: 320px; } }
+    @media (min-width: 768px) {
+      body:not(.rail-collapsed) #conv-sheet {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        right: auto;
+        width: var(--rail-w);
+        max-width: var(--rail-w);
+        max-height: none;
+        margin: 0;
+        border: none;
+        border-right: 1px solid var(--line);
+        border-radius: 0;
+        box-shadow: none;
+        transform: none;
+        visibility: visible;
+        transition: none;
+        /* Under the drawer (15), settings (17), backdrops (19) and the
+         * sheet band (20): every overlay still rides ABOVE the rail. */
+        z-index: 14;
+      }
+      /* The rail is permanent on wide screens: its dim layer would sit
+       * under a visible panel, so it never paints. */
+      body:not(.rail-collapsed) #conv-backdrop { display: none; }
+      /* The main column shifts right of the rail: header, flow banners,
+       * cockpit and the fixed footer. Floating overlays (toast,
+       * approval float, state pill, call drawer) keep their viewport
+       * geometry by design — the floating call stays intact. The
+       * cockpit column owns the 760px card centering (D2): the ≥900px
+       * margin-inline:auto rule now centers it in THIS column. */
+      body:not(.rail-collapsed) header,
+      body:not(.rail-collapsed) #banner,
+      body:not(.rail-collapsed) #offline-banner,
+      body:not(.rail-collapsed) #herd-note,
+      body:not(.rail-collapsed) #consult-panel,
+      body:not(.rail-collapsed) #agent-view { margin-left: var(--rail-w); }
+      body:not(.rail-collapsed) #agent-view { max-width: calc(100vw - var(--rail-w)); }
+      body:not(.rail-collapsed) footer { left: var(--rail-w); }
+    }
     /* Llamadas popup (2026-11-17, 2nd pass): anchored at the viewport
      * FLOOR — bottom: 0, no reserved strip for the footer's hang-up
      * button (z 20 covers z 16 while open), no slit can open above it.

@@ -124,7 +124,14 @@ EXPECTED_DIGESTS = {
     # (index.html), createStatusCards (settings.js), openSettings
     # on-demand fetch + I18N repaint (app.js) and quotas.*/load.* keys
     # (both i18n).
-    "/": "ea1261ac5cb7e8038fca2b86939456a8b9b4bbab90a9d8093a8578fab2b2fe50",
+    # Re-pinned for POST-03 (the adaptive rail): from ≥768px the
+    # conversation sheet becomes a persistent LEFT RAIL (rail CSS +
+    # column shifts in index.html), the @rail-pure block + wide wiring
+    # (gesture / ✕ / Ctrl+B / persistence) in app.js; the pure block
+    # extraction is pinned by tests/js/rail.test.js and the geometry by
+    # tests/browser/test_adaptive_layout.py. Zero new static files: the
+    # sw.js SHELL_ASSETS list stays untouched.
+    "/": "096480fb5688ed8430027ed3205d68a40d8d05a89811624ee1f95cc2a567f19a",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -166,7 +173,13 @@ EXPECTED_DIGESTS = {
     # Parity-w2 S8: history search and the adaptive state poll.
     # app.js re-pinned for W3-P2 (Ficheros tab & workspace explorer) and
     # W3-P1 (streaming_ask, speculative /next polling, early audio mic discipline).
-    "/app.js": "9c29927d6ba2ec2c098497e404d600fde714d69df91641f14816a163f84cf2c9",
+    # app.js re-pinned for POST-03 (the adaptive rail): the @rail-pure
+    # block (two-finger-tap state machine, interactive-target guard,
+    # rail preference) + the wide wiring (inert/aria by rail state,
+    # ✕/picker wide routes, Ctrl+B, Pointer Events listeners); re-pinned
+    # again for the R1 verifier fix — syncPickerAria keeps the picker's
+    # aria-expanded honest on every rail/sheet state change.
+    "/app.js": "8c905484cc5de9cb189c799f2069bb7629934c07f6f4e41eb3996a1dc4d503a6",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
