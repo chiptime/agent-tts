@@ -615,6 +615,16 @@ case__critical_keymap_autostart_corrupt_nonfatal() {
   '
 }
 
+case__critical_keymap_autostart_noop_returns_zero() {
+  keymap_fixture || return 1
+  in_host '
+    set -e
+    daemon_keymap_autostart > "$SB/first.out" 2> "$SB/first.err"
+    daemon_keymap_autostart > "$SB/second.out" 2> "$SB/second.err"
+    [[ ! -s "$SB/second.out" && ! -s "$SB/second.err" ]]
+  '
+}
+
 # --- Daemon lifecycle: only pids spawned by this test; NEVER a live sweep. ----
 case__critical_daemon_pid_identity_guard() {
   in_host '

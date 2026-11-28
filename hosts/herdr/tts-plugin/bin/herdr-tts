@@ -4411,12 +4411,14 @@ daemon_keymap_autostart() {
   [[ -f "$target" ]] && before=$(md5sum "$target" 2>/dev/null | cut -d' ' -f1)
   if keymap_apply "" 0 >/dev/null 2>&1; then
     [[ -f "$target" ]] && after=$(md5sum "$target" 2>/dev/null | cut -d' ' -f1)
-    [[ -n "$after" && "$after" != "$before" ]] \
-      && echo "$(tt daemon.keymap_applied "$(basename "$KEYMAP_FILE")")"
+    if [[ -n "$after" && "$after" != "$before" ]]; then
+      echo "$(tt daemon.keymap_applied "$(basename "$KEYMAP_FILE")")"
+    fi
   else
     echo "$(tt daemon.keymap_failed)" >&2
     echo "$(tt daemon.keymap_failed.hint)" >&2
   fi
+  return 0
 }
 
 # Single-instance takeover: exactly one daemon may gate events. At startup,
