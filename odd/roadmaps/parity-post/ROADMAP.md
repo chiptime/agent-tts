@@ -58,10 +58,15 @@
 
 ## Relevo de sesión
 
-- **Estado global:** **9/9 integrados** en `main` (`POST-01`, `POST-02`, `POST-03` `073cdb3`, `POST-04` Fase A, `POST-05`, `POST-06`, `POST-07 REV2`, `POST-08`, `POST-09`) + fix `daemon_keymap_autostart()` en `herdr-tts` (`tts: ok`, `doctor` 100% PASS). Todo pusheado a `origin/main` con 0 violaciones de horario.
-- **Workers activos:** ninguno (`layout` archivado con `session-close`, pestaña `w11:t29` cerrada, worktree y rama local eliminados).
-- **Siguiente hito opcional:** **`POST-04` Fase B** (UI selector/importador de temas WCAG en Ajustes ⚙) cuando el operador decida abrirlo tras probar en vivo.
-- **Para retomar en una pestaña nueva:** `Carga la skill roadmap y retoma odd/roadmaps/parity-post/ROADMAP.md`
+- **Estado global:** **9/9 integrados** en `main` y `origin/main` (`aabc62e`), `herdr-brain.service` activo (`doctor` 100% PASS, `/health` `tts: ok`), fleet `parity-post` limpia (0 workers abiertos, 0 worktrees).
+- **Resultados de pruebas manuales en vivo (2026-11-28/29):**
+  - **OK:** `POST-03` (layout adaptativo), `POST-08` (Cuotas + Carga en Ajustes), `POST-02` (Cuotas por voz), Voz express 5 min, Push + deep link, F4 Android `ntfy` (2.1/2.3 OK; 2.2 requiere cambiar de pestaña dentro de Herdr y >30 s debounce).
+  - **Hallazgos abiertos para sesión fresca de pruebas/remediación:**
+    1. **`POST-09` (`agy` model switch):** al seleccionar `Hydrogen` saltó a `Orchestrator` (justo 1 fila debajo en `agy models`) y apareció un **2º popup** no manejado; replantear el algoritmo de walk/confirmación + 2º popup.
+    2. **`POST-06` (`Claude Code v2.1.328` multiselect en PWA):** el card se levanta pero clicar una opción no la aplica en el agente (hay que usar teclas) y marcar con teclas en el agente tampoco refleja los `[✔]` en la PWA (`app.js:3952` solo mira `paneId|fingerprint`).
+    3. **`POST-05` (`herdr-brain sdk ask`):** `sdk herd` OK, pero `sdk ask` agota `SDK_DEFAULT_TIMEOUT_S = 30` (`ops_cli.py:40`); subir timeout de `sdk ask` a `120 s` (+ flag `--timeout`).
+- **Siguiente hito opcional tras cerrar estos 3 hallazgos:** **`POST-04` Fase B** (UI selector/importador de temas WCAG en Ajustes ⚙).
+- **Para retomar en una pestaña nueva:** usar el prompt de relevo de `2026-11-29` (centrado en probar aparte `POST-09` y `POST-06` + timeout `sdk ask` y retomar `odd/roadmaps/parity-post/ROADMAP.md`).
 
 ---
 
