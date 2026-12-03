@@ -261,6 +261,12 @@ class AccessMiddleware:
         self.app = app
         self.cfg = cfg
         self.pairing = pairing
+        if cfg.identity_header:
+            from .identity_gate import IdentityGate
+
+            self.identity_gate = IdentityGate(cfg)
+        else:
+            self.identity_gate = None
 
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket"):
@@ -274,6 +280,23 @@ class AccessMiddleware:
 
         query = dict(parse_qsl(scope.get("query_string", b"").decode("latin-1")))
         method = scope.get("method", "GET")
+        identity_label = None
+        if self.identity_gate is not None:
+            client = scope.get("client")
+            peer = client[0] if client else None
+            identity_result = await asyncio.to_thread(self.identity_gate.verify, headers, peer)
+            if not identity_result.accepted:
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                    return
+                body = json.dumps({"detail": identity_result.refusal}, ensure_ascii=False).encode("utf-8")
+                await send({"type": "http.response.start", "status": 403,
+                            "headers": [(b"content-type", b"application/json")]})
+                await send({"type": "http.response.body", "body": body})
+                return
+            if identity_result.identity:
+                identity_label = identity_result.identity
+                scope.setdefault("state", {})["identity"] = identity_label
         label, refusal = access_module.guard(
             headers, method, scope["path"], self.cfg, self.pairing,
             query_token=query.get("device_token"),
@@ -292,7 +315,13 @@ class AccessMiddleware:
             return
         if label is not None:
             scope.setdefault("state", {})["device"] = label
-        await self.app(scope, receive, send)
+        from .audit import request_identity
+
+        token = request_identity.set(identity_label)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            request_identity.reset(token)
 
 
 # The device token can ride a query parameter (S11.2), and uvicorn's

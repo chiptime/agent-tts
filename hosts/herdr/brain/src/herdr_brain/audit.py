@@ -21,6 +21,7 @@ import re
 import stat
 import threading
 import time
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional, Union
@@ -28,6 +29,7 @@ from typing import Callable, Optional, Union
 from .pairing import ensure_private_dir
 
 logger = logging.getLogger("herdr_brain.audit")
+request_identity: ContextVar[Optional[str]] = ContextVar("audit_request_identity", default=None)
 
 # Cap on any single string value written into a line — a 2 000-char
 # reply becomes a 120-char preview (doc 02, L4).
@@ -164,6 +166,9 @@ def format_audit_line(entry: dict, now: float, content: str = DEFAULT_AUDIT_CONT
         line["session_id"] = entry["session_id"]
     if entry.get("device") is not None:
         line["device"] = entry["device"]
+    identity = entry.get("identity")
+    if identity is not None:
+        line["identity"] = identity
     line["detail"] = sanitize(entry.get("detail") or {}, content)
     return json.dumps(line, ensure_ascii=False, separators=(",", ":"))
 
@@ -205,6 +210,9 @@ class AuditLog:
     def record(self, entry: dict) -> None:
         """Append one line for ``entry``; never raises."""
         try:
+            identity = request_identity.get()
+            if identity is not None:
+                entry = {**entry, "identity": identity}
             line = format_audit_line(entry, self._clock(), self._content)
         except Exception as exc:  # noqa: BLE001 — the action must not fail
             logger.warning(

@@ -9,9 +9,11 @@ from the environment and must never be committed.
 from __future__ import annotations
 
 import os
+import ipaddress
 from dataclasses import dataclass, field as dataclass_field
 from pathlib import Path
 from typing import Optional, Union
+from urllib.parse import urlsplit
 
 from .audit import AUDIT_CONTENTS, DEFAULT_AUDIT_CONTENT
 from .pairing import DEFAULT_STATE_DIR
@@ -265,6 +267,16 @@ class Settings:
     # write must carry an allowlisted value in the named header.
     device_header: str = ""
     device_allowlist: tuple = ()
+    # Optional identity gateway. An enabled gateway requires a JWKS URL,
+    # audience and explicit trusted proxy addresses; optional is for dev only.
+    identity_header: str = ""
+    identity_jwks_url: str = ""
+    identity_audience: str = ""
+    identity_issuer: str = ""
+    identity_trusted_proxies: tuple = ()
+    identity_optional: bool = False
+    identity_leeway_s: int = 60
+    identity_jwks_ttl_s: int = 600
     # ── Audit trail (F1 security) ──
     # HERDR_BRAIN_AUDIT_CONTENT: "preview" keeps a bounded single-line
     # preview of content fields in each audit line; "none" redacts every
@@ -413,6 +425,26 @@ def load_settings(env: Optional[dict] = None) -> Settings:
             f"expected one of {', '.join(AUDIT_CONTENTS)}"
         )
 
+    identity_header = getenv("HERDR_BRAIN_IDENTITY_HEADER").strip()
+    identity_jwks_url = getenv("HERDR_BRAIN_IDENTITY_JWKS_URL").strip()
+    identity_audience = getenv("HERDR_BRAIN_IDENTITY_AUDIENCE").strip()
+    identity_trusted_proxies = _split_csv(getenv("HERDR_BRAIN_IDENTITY_TRUSTED_PROXIES"))
+    if identity_header and not (identity_jwks_url and identity_audience and identity_trusted_proxies):
+        raise ValueError("identity gate requires JWKS URL, audience and trusted proxies")
+    if identity_header:
+        parsed = urlsplit(identity_jwks_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("identity gate JWKS URL must be HTTPS without credentials")
+        try:
+            for entry in identity_trusted_proxies:
+                ipaddress.ip_network(entry, strict=False)
+        except ValueError:
+            raise ValueError("identity gate trusted proxy must be an IP address or CIDR") from None
+    identity_leeway_s = int(getenv("HERDR_BRAIN_IDENTITY_LEEWAY_S", "60"))
+    identity_jwks_ttl_s = int(getenv("HERDR_BRAIN_IDENTITY_JWKS_TTL_S", "600"))
+    if not 0 <= identity_leeway_s <= 300 or not 1 <= identity_jwks_ttl_s <= 86400:
+        raise ValueError("invalid identity gate leeway or JWKS TTL")
+
     return Settings(
         herdr_bin=getenv("HERDR_BIN", "herdr"),
         glm_api_key=getenv("GLM_API_KEY") or None,
@@ -481,6 +513,14 @@ def load_settings(env: Optional[dict] = None) -> Settings:
         trusted_user_optional=_flag(environ, "HERDR_BRAIN_TRUSTED_USER_OPTIONAL"),
         device_header=getenv("HERDR_BRAIN_DEVICE_HEADER").strip(),
         device_allowlist=_split_csv(getenv("HERDR_BRAIN_DEVICE_ALLOWLIST")),
+        identity_header=identity_header,
+        identity_jwks_url=identity_jwks_url,
+        identity_audience=identity_audience,
+        identity_issuer=getenv("HERDR_BRAIN_IDENTITY_ISSUER").strip(),
+        identity_trusted_proxies=identity_trusted_proxies,
+        identity_optional=_flag(environ, "HERDR_BRAIN_IDENTITY_OPTIONAL"),
+        identity_leeway_s=identity_leeway_s,
+        identity_jwks_ttl_s=identity_jwks_ttl_s,
         audit_content=raw_audit_content,
         # ── Live engine STT (S4) ──
         live_stt_model=getenv("HERDR_BRAIN_LIVE_STT_MODEL", DEFAULT_LIVE_STT_MODEL),
