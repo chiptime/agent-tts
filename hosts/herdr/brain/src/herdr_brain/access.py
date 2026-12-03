@@ -274,6 +274,9 @@ _WRITE_RULES = (
     # plus documents the operator authored themselves).
     ("POST", re.compile(r"^/themes/import$")),
     ("DELETE", re.compile(r"^/themes/[^/]+$")),
+    # POST-14: wiping the sent-line log (GET /sent stays a read,
+    # device-gated once pairing is enforced like every other read).
+    ("DELETE", re.compile(r"^/sent$")),
     ("GET", re.compile(r"^/call/stream$")),
     ("WEBSOCKET", re.compile(r"^/call/stream$")),
 )

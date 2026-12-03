@@ -85,6 +85,7 @@ from .sdk import register_sdk_surface
 from .secrets_mask import mask_text
 from .send_tracking import TRACKED_OUTCOMES, SendTracker
 from .send_receipts import SendReceiptStore
+from .sent_log import SentLog
 from .spoken_lexicon import (
     DEFAULT_LOCALE,
     LOCALES as SPOKEN_LOCALES,
@@ -1571,6 +1572,11 @@ def create_app(
     # action can never be failed by it.
     audit_log = AuditLog(cfg.state_dir / "audit.log", content=cfg.audit_content)
 
+    # POST-14 (doc 13 §13): the sent-line log — the operator's actual
+    # lines to panes, masked before persisting (C1), 7-day retention,
+    # its own wipe. Lazy like the audit log: boot touches no disk.
+    sent_log = SentLog(cfg.state_dir / "sent.jsonl")
+
     # The verbal dialog tools share the same trail (T3/S3): the voice
     # answer_dialog records its own line per verified-live-dialog call.
     # Same attach-after-construction seam as attach_hook_broker —
@@ -1583,6 +1589,16 @@ def create_app(
         this request, or None on channels that carry no device identity
         (the ntfy action route never presents a device bearer)."""
         return getattr(request.state, "device", None) if request is not None else None
+
+    def _dialog_sent_line(body: PaneDialogAnswerRequest) -> str:
+        """The line a key-recipe dialog answer represents (POST-14):
+        the multi-select choices, the tapped option's index, or an
+        empty string — the free-text case never reaches here."""
+        if body.choices:
+            return " ".join(str(choice) for choice in body.choices)
+        if body.option is not None:
+            return f"opción {body.option}"
+        return ""
 
     def audit_gate_decision(
         action: str,
@@ -3803,6 +3819,11 @@ def create_app(
                 "device": audit_device(request),
                 "detail": detail,
             })
+            if outcome in ("delivered", "sent", "effective"):
+                # POST-14: the owner accepted the send — the line is in.
+                sent_log.record(
+                    "reply", body.pane_id, audit_device(request), body.text
+                )
             if receipt is not None:
                 return {
                     "ok": bool(payload.get("ok", True)),
@@ -3873,6 +3894,14 @@ def create_app(
             "device": audit_device(request),
             "detail": detail,
         })
+        if outcome == "delivered" and not (
+            receipt is not None and receipt["outcome"] == "typed_not_submitted"
+        ):
+            # POST-14: only a line the terminal actually took — a
+            # typed-not-submitted draft is a receipt card, not a send.
+            sent_log.record(
+                "reply", body.pane_id, audit_device(request), body.text
+            )
         if outcome == "unsupported_steer":
             raise HTTPException(
                 status_code=422,
@@ -4168,6 +4197,12 @@ def create_app(
                 "device": audit_device(request),
                 "detail": {"outcome": "sent", "keys": body.keys, "crew": True},
             })
+            sent_log.record(
+                "keys",
+                body.pane_id,
+                audit_device(request),
+                " ".join(body.keys),
+            )
             return result if isinstance(result, dict) else {"ok": True}
         result = tools.send_keys_to_pane(body.pane_id, body.keys)
         outcome = result["outcome"]
@@ -4181,6 +4216,12 @@ def create_app(
             "detail": {"outcome": outcome, "keys": body.keys},
         })
         if outcome == "sent":
+            sent_log.record(
+                "keys",
+                body.pane_id,
+                audit_device(request),
+                " ".join(body.keys),
+            )
             return {"ok": True, "pane_id": body.pane_id}
         status = 404 if outcome == "unknown_pane" else 502
         raise HTTPException(
@@ -4245,6 +4286,12 @@ def create_app(
                 "device": audit_device(request),
                 "detail": crew_detail,
             })
+            sent_log.record(
+                "dialog",
+                body.pane_id,
+                audit_device(request),
+                body.text if body.text is not None else _dialog_sent_line(body),
+            )
             return result if isinstance(result, dict) else {"ok": True}
         result = tools.answer_structured_dialog(
             body.pane_id,
@@ -4283,6 +4330,14 @@ def create_app(
             "detail": detail,
         })
         if outcome == "answered":
+            sent_log.record(
+                "dialog",
+                body.pane_id,
+                audit_device(request),
+                body.text
+                if body.text is not None
+                else (result.get("label") or _dialog_sent_line(body)),
+            )
             answered = {
                 "ok": True,
                 "pane_id": body.pane_id,
@@ -4451,7 +4506,58 @@ def create_app(
             )
         return {"ok": True, "decision": body.decision}
 
-        # ── Device pairing (F1 security; access.py classifies the
+    # ── Sent-line log (POST-14, doc 13 §13) ─────────────────────────────
+    #
+    # A pane-send history separate from the audit trail: the audit
+    # previews who-did-what in bounded detail; the sent log keeps the
+    # operator's actual line (already masked before persisting, C1)
+    # with its own 7-day retention. The read rides the ordinary read
+    # gate (device-gated once pairing is enforced); the wipe is a
+    # write (DELETE /sent in access.py's _WRITE_RULES) and audited.
+
+    @app.get("/sent")
+    def sent_log_read(
+        pane_id: Optional[str] = Query(
+            default=None, max_length=MAX_SESSION_ID_CHARS
+        ),
+        limit: int = Query(default=100),
+    ) -> dict:
+        """The lines sent to panes, newest first (POST-14).
+
+        An optional ``pane_id`` filters, ``limit`` is CLAMPED to
+        1..500 (an out-of-range page size shrinks, never a 422). The
+        store holds lines that were masked BEFORE persisting and the
+        read masks again on the way out (C1); a corrupt line is
+        skipped, never an error."""
+        return {
+            "pane_id": pane_id,
+            "entries": sent_log.read(
+                pane_id=pane_id, limit=max(1, min(limit, 500))
+            ),
+        }
+
+    @app.delete("/sent")
+    def sent_log_delete(
+        request: Request,
+        pane_id: Optional[str] = Query(
+            default=None, max_length=MAX_SESSION_ID_CHARS
+        ),
+    ) -> dict:
+        """Wipes the sent log — everything, or one pane's lines.
+
+        Idempotent by design: wiping an empty log is still ``ok``
+        (D2). The wipe is audited as ``sent.delete`` through the
+        existing audit API — audit.py itself is untouched."""
+        removed = sent_log.delete(pane_id=pane_id)
+        audit_log.record({
+            "action": "sent.delete",
+            "pane_id": pane_id,
+            "device": audit_device(request),
+            "detail": {"removed": removed},
+        })
+        return {"ok": True, "removed": removed}
+
+    # ── Device pairing (F1 security; access.py classifies the
     # levels: /pair takes the write Host/Origin gate but no device
     # gates — a device that never paired holds no token, so gating the
     # bootstrap on one would make pairing unreachable. ──────────────
@@ -4808,6 +4914,13 @@ def create_app(
                 "pane_id": created.get("pane_id"),
             },
         })
+        # POST-14: the executed shell line, verbatim from the plan.
+        sent_log.record(
+            "launch",
+            created.get("pane_id"),
+            audit_device(request),
+            plan.command_line,
+        )
         return {
             "ok": True,
             "id": body.id,
@@ -4928,6 +5041,15 @@ def create_app(
                 "device": audit_device(request),
                 "detail": detail,
             })
+            if outcome == "executed":
+                # POST-14: the operator's task line, or the composed
+                # title when the launch carried no task.
+                sent_log.record(
+                    "session",
+                    pane_id,
+                    audit_device(request),
+                    task or title,
+                )
             if outcome == "error":
                 raise HTTPException(status_code=502, detail=result)
             return {"ok": True, "result": result, "pane_id": pane_id}
@@ -5043,6 +5165,15 @@ def create_app(
                 "device": audit_device(request),
                 "detail": detail,
             })
+            if outcome == "executed":
+                # POST-14: the resumed conversation's identity — the
+                # argv itself is composed inside the tool seam.
+                sent_log.record(
+                    "session",
+                    pane_id,
+                    audit_device(request),
+                    f"{harness} {session_id}",
+                )
             if outcome == "error":
                 raise HTTPException(status_code=502, detail=result)
             return {"ok": True, "result": result, "pane_id": pane_id}
@@ -5133,6 +5264,12 @@ def create_app(
             "detail": {"outcome": outcome, "id": body.id, "keys": list(preset.keys)},
         })
         if outcome == "sent":
+            sent_log.record(
+                "keys",
+                body.pane_id,
+                audit_device(request),
+                " ".join(preset.keys),
+            )
             return {"ok": True, "pane_id": body.pane_id}
         status = 404 if outcome == "unknown_pane" else 502
         raise HTTPException(
