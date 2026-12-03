@@ -76,6 +76,8 @@ USAGE = """usage: herdr-brain <verb> [args]
   sdk <verb>          headless client for the pinned /sdk/v1 surface
                       (pair, herd, view, ask, approval-current,
                       approval-action) — see `herdr-brain sdk` alone
+  skills <verb>       sync local skills to configured AI harnesses
+                      (sync [--dry-run] [--target NAME] [--force], status)
 
 The brain never executes tailscale itself: serve/unserve print the
 exact commands for the operator to run."""
@@ -670,6 +672,42 @@ def cmd_sdk(args, environ: dict) -> int:
     return handler(args, environ)
 
 
+def cmd_skills(args, environ: dict) -> int:
+    from . import skills_sync
+
+    verb = getattr(args, "skills_verb", None)
+    if verb == "sync":
+        try:
+            rc, summary = skills_sync.run_sync(
+                environ,
+                _state_dir(environ),
+                dry_run=bool(getattr(args, "dry_run", False)),
+                targets_filter=getattr(args, "target", None),
+                force=bool(getattr(args, "force", False)),
+            )
+        except skills_sync.SkillsSyncError as exc:
+            _print(
+                skills_sync._mask(f"error: {exc}", environ),
+                sys.stderr,
+            )
+            return EXIT_FAIL
+        _print(skills_sync.format_sync_report(summary, environ))
+        return rc
+    if verb == "status":
+        try:
+            summary = skills_sync.read_status(_state_dir(environ))
+        except skills_sync.SkillsSyncError as exc:
+            _print(
+                skills_sync._mask(f"error: {exc}", environ),
+                sys.stderr,
+            )
+            return EXIT_FAIL
+        _print(skills_sync.format_status_report(summary, environ))
+        return EXIT_OK
+    _print(skills_sync.SKILLS_USAGE, sys.stderr)
+    return EXIT_USAGE
+
+
 # ── the parser ──────────────────────────────────────────────────────────────
 
 
@@ -716,6 +754,13 @@ def build_parser():
     sdk_action.add_argument("gate_id")
     sdk_action.add_argument("decision")
     sdk_action.add_argument("--url", default=None)
+    skills_parser = sub.add_parser("skills")
+    skills_sub = skills_parser.add_subparsers(dest="skills_verb")
+    skills_sync_p = skills_sub.add_parser("sync")
+    skills_sync_p.add_argument("--dry-run", action="store_true")
+    skills_sync_p.add_argument("--target", action="append", default=None)
+    skills_sync_p.add_argument("--force", action="store_true")
+    skills_sub.add_parser("status")
     return parser
 
 
@@ -743,6 +788,8 @@ def main(
         return cmd_doctor(args, environ)
     if verb == "sdk":
         return cmd_sdk(args, environ)
+    if verb == "skills":
+        return cmd_skills(args, environ)
     _print(USAGE, sys.stderr)
     return EXIT_USAGE
 

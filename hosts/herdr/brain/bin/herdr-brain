@@ -746,7 +746,7 @@ case "${1:-status}" in
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$REPO_DIR/src${PYTHONPATH:+:$PYTHONPATH}" \
       exec "$REPO_DIR/.venv/bin/python" -m herdr_brain.crew "$@"
     ;;
-  serve|--serve|unserve|--unserve|qr|--qr|logs|--logs|config|--config)
+  serve|--serve|unserve|--unserve|qr|--qr|logs|--logs|config|--config|skills|--skills)
     # Cutover tooling (S8) + the operator-config check (S3). serve/
     # unserve PRINT the exact tailscale commands — the brain never runs
     # tailscale; logs reads the daemon log; config check reports the
@@ -772,7 +772,7 @@ case "${1:-status}" in
       exec "$REPO_DIR/.venv/bin/python" -m herdr_brain.ops_cli "$verb" "$@"
     ;;
   help|--help|-h)
-    echo "Usage: bin/herdr-brain [--no-first-run] [status|url|call|restart|stop|first-run|doctor|pair|devices|msg|push|crew|sdk|serve|unserve|qr|logs|config|_daemon|_daemon-supervised]"
+    echo "Usage: bin/herdr-brain [--no-first-run] [status|url|call|restart|stop|first-run|doctor|pair|devices|msg|push|crew|sdk|skills|serve|unserve|qr|logs|config|_daemon|_daemon-supervised]"
     echo "  call   open the voice-call UI in the desktop browser (HERDR_BRAIN_BROWSER overrides the opener)"
     echo "  pair   mint a one-time code: the phone spends it in Ajustes to enrol this device (write access turns on with the first pairing)"
     echo "  devices {list|revoke <label>|restore <backup>}   manage paired devices; restore brings a corrupt-registry backup back (applies without a restart)"
@@ -785,6 +785,7 @@ case "${1:-status}" in
     echo "  qr     print the PWA's public URL"
     echo "  logs   {[-n N] [-f]}   tail the daemon log"
     echo "  config {check}   per-file report of the operator TOML surfaces (quick-replies, commands, keys, launchers)"
+    echo "  skills {sync [--dry-run] [--target NAME] [--force]|status}   sync local skills to configured AI harnesses"
     ;;
   *)
     load_env
