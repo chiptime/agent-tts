@@ -6,7 +6,7 @@
 - **Fleet (`herdr-fleet`):** `parity-post`
 - **Worktree root:** `/home/bruno/Code/personal/agent-tts-worktrees/`
 - **Política de integración:** `manual-per-milestone` *(verificar ≠ integrar; merge y push solo bajo autorización explícita del operador y fuera de horario laboral 09:00–18:00 L-V)*
-- **Última actualización:** `2026-12-03`
+- **Última actualización:** `2026-12-08`
 
 > **Regla Single-Writer:** SOLO la sesión Orquestador (`roadmap`) edita este archivo. Los workers escriben únicamente en su propio `odd/tasks/<hito>.md` (o informe de `research`) dentro de su rama/worktree.
 
@@ -64,7 +64,7 @@
 
 ## Relevo de sesión
 
-- **Estado global:** **12/15 integrados** en `main` local (`POST-01`..`POST-09` + `POST-10` `cc914a1`, `POST-12` `e8460d9`, `POST-14` `9dd53db`; push a `origin/main` pendiente para fuera de horario laboral). `herdr-brain.service` activo (`/health`: `stt: ready`, `tts: ok`), fleet `parity-post` limpia (0 workers, 0 worktrees extra).
+- **Estado global:** **12/15 integrados** en `main` local (`POST-01`..`POST-09` + `POST-10` `cc914a1`, `POST-12` `e8460d9`, `POST-14` `9dd53db` — los 3 confirmados en vivo el `2026-12-08`; `main` adelanta 5 commits a `origin/main`). `herdr-brain.service` activo (`/health`: `stt: ready`, `tts: ok`), fleet `parity-post` limpia (0 workers, 0 worktrees extra).
 - **Siguiente lote `ready` (serializado en `static/`):**
   - **`POST-11`** (`ready` — Purga local al revocar dispositivo: 403 + caché/`localStorage`/push, doc 13 `#14`).
   - **`POST-13`** (`backlog`, tras `POST-11` — Reporte tras 3 envíos fallidos `GET /support/report` + tarjeta PWA, doc 13 `#12`).
@@ -102,3 +102,4 @@
 - **2026-12-03 (12:22):** **`POST-10`** (`feat/post-10-identity-gate` @ `0825dcc`, código `523af8a`) pasa a **`verified`** tras verificación independiente completa (`idgate-v`, `--role verifier`, cerrada al terminar): **PASS S1–S8** con 0 bloqueantes (`179 passed`, probes adversariales RS256/ES256/`alg=none`/HS256/`crit`/`bool-exp`/`aud-int`/`oversized`/stale TTL/redirects/CIDR/huella `sha256:` en `audit.py` todos PASS; nota menor L13: `urllib` sigue redirect a nivel red antes de rechazar sin aceptar key material). Solicitado a `idgate` commit solo-docs anotando el veredicto en `odd/tasks/post-10-identity-gate.md`. **2/3 del lote backend verificados (`POST-10`, `POST-14`).**
 - **2026-12-03 (13:11):** **`POST-12`** (`feat/post-12-skills-sync` @ `c77a344`) pasa a **`verified`** tras confirmación directa del operador en `w11:t2D` (acotación POSIX S4 + `fcntl.flock`) y verificación independiente completa (`skills-v`, `--role verifier`, cerrada al terminar): **PASS S1–S8** con 0 bloqueantes (`27/27` + `64/64` CLI + `33` probes adversariales: symlinks, ficheros ajenos, `--force`, `--dry-run` 0 escrituras, C1 masking, `flock`, sidecar hostil, fifo, bad UTF-8; C4 `5168 passed`). Solicitado a `skillssync` su 2º commit solo-docs con el acta en `odd/tasks/post-12-skills-sync.md`. **Lote backend 3/3 completo y `verified` (`POST-10`, `POST-12`, `POST-14`) — listo para autorización de integración en `main` local.**
 - **2026-12-03 (13:37):** Integrados por squash-merge limpio (0 conflictos) en `main` local con autorización explícita del operador: **`POST-10`** (`cc914a1`), **`POST-12`** (`e8460d9`) y **`POST-14`** (`9dd53db`). Verificación combinada en `main`: `251 passed` (`4.95s`); `herdr-brain.service` reiniciado (`active`, `/health` `stt: ready`, `tts: ok`), `herdr-brain skills status` OK y `GET /sent` devuelve `403` sin token. Archivadas las 3 sesiones con `session-close`, cerrados `idgate`/`skillssync`/`sentlog` y limpiados sus 3 worktrees/ramas locales. **`POST-11` desbloqueado (`ready`).** Push a `origin/main` retenido para fuera de horario laboral.
+- **2026-12-08 (00:34):** Validación en vivo confirmada para los 3 hitos integrados: `POST-10` (`7/7` tests + arranque fail-closed sin JWKS/audience/proxies), `POST-12` (`skills sync --dry-run`/real/status en sandbox respetando `mi-skill-ajena`), y `POST-14` (`GET /sent` devuelve `403` sin token y ya muestra 2 envíos reales del `Pixel 7 pro` grabados automáticamente desde el 2026-12-04). Revisión del roadmap en curso para priorizar el lote restante (`POST-11`, `POST-13`, `POST-04B` + 3 hallazgos live).
