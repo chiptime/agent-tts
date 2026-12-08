@@ -8,6 +8,8 @@ import sys
 
 import pytest
 
+from tests.browser.pwa_static import STATIC
+
 
 # Original KARAOKE-B0 static inputs, not instrumented or reconstructed scripts.
 EXPECTED_DIGESTS = {
@@ -235,6 +237,19 @@ EXPECTED_DIGESTS = {
     "/settings.js": "a7f9d9d678415362f71d4e7eb6c9980b7790ae659d79c2783a2a11875f158191",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "9b9ec591709d282c6e673770b2ffc1ed1562650104d8e8393126d186aa764165",
+    # On-demand static assets (not fetched at boot, pinned so any byte edit
+    # fails the harness until re-pinned).
+    "/destructive.js": "0f219120c9a0154ac63f64388cefbfd068391ff9a16a018fa78262bc95f8842a",
+    "/files.js": "b29d1d7cfea42ba65e7aa8e02afda3a7f28eabd7a381b6c062e0ade6bf87f923",
+    "/icon.svg": "8c08f1d378e4eaf857964f4107e1cebad682dc63dd538500693908dc3b182272",
+    "/karaoke.js": "a0942cd7087735081c9a3bccfe29701d283d90cd4ee8f6bc534cef809a5f5b69",
+    "/manifest.webmanifest": "0a5003e58a1b593a788fbd617f85c798fc3c3227cc25ef7dff77ba1b0f613f2d",
+    "/mermaid-viewer.js": "b16ac6613a5634565e1ea2fe9b97000844376df25e788fdcc701d225fc389a6f",
+    "/mermaid.min.js": "b8252d96d67fcbb2cc4885fc0c9c64454165f5456880ceb8e92819b8bc015e1c",
+    "/pairing.js": "76866243399e02ffa10da38ca427562389e1f421f88fbcc66721e9606cf7a6ff",
+    "/stream-uplink.js": "b6219ada4a8f5753cdd3608b6e5733eba477f0027c79811b00914c85230f2324",
+    "/stream-worklet.js": "af0ce65c1775eac8babad1c6727c345b30c59906581edd4f07d70ac8d2b61eec",
+    "/tts-engine.js": "f7e024a9b95b9006f33dc469e0e8b5f124a5eee03a77c535d4eed0b6b838b911",
 }
 
 
@@ -274,6 +289,19 @@ def test_real_app_with_isolated_media(karaoke_harness, browser, pytestconfig, re
         typeof Toast.createToast, typeof Announce.createAnnouncer,
         typeof Speech.createSpeechController, typeof Consult.createConsultUI
     ]""") == ["function"] * 8
+    served_on_disk = {
+        "/" if p.relative_to(STATIC).as_posix() == "index.html"
+        else "/" + p.relative_to(STATIC).as_posix()
+        for p in STATIC.rglob("*")
+        if p.is_file() and p.relative_to(STATIC).as_posix() != "sw.js"
+    }
+    assert set(EXPECTED_DIGESTS) == served_on_disk
+    on_demand = [path for path in EXPECTED_DIGESTS if path not in harness.static_responses]
+    if on_demand:
+        page.evaluate(
+            "paths => Promise.all(paths.map(p => fetch(p).then(r => r.arrayBuffer())))",
+            on_demand,
+        )
     for path, digest in EXPECTED_DIGESTS.items():
         response = harness.static_responses[path]
         assert response.status == 200
