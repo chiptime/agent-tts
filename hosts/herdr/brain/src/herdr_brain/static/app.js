@@ -463,6 +463,13 @@
     return mode === "auto" ? (dark ? "dark" : "light") : mode;
   };
   applyTheme(resolve(themeMode, systemPrefersDark()), themeMode);
+  /* POST-04B: a stored theme doc rides localStorage ONLY — no network
+   * at boot (C3). The sanitized tokens land on :root before first
+   * paint, exactly like the data-theme mode above; a tampered blob is
+   * refused by the settings.js gate and the base palette stands. */
+  if (window.BrainSettings && BrainSettings.restoreStoredTheme) {
+    BrainSettings.restoreStoredTheme(localStorage, document.documentElement.style);
+  }
 
   if (themeBtn) {
     themeBtn.addEventListener("click", function () {
@@ -831,6 +838,7 @@
      * boot, never on a timer. */
     if (pushUI) pushUI.refresh();
     if (statusCards) statusCards.refresh();
+    if (themesUI) themesUI.refresh();
     try { history.pushState({ herdrSettings: true }, ""); } catch (err) { /* non-http */ }
     try { settingsCloseBtn.focus({ preventScroll: true }); } catch (err) { /* no focus API */ }
   }
@@ -7512,6 +7520,16 @@
     });
   }
 
+  /* Writes (POST/DELETE) carry the device bearer the same way, and a
+   * pairing 403 opens the same recovery flow — the themes import and
+   * delete (POST-04B) ride this seam. */
+  function writeFetch(url, options) {
+    return fetch(url, withDeviceAuth(options)).then(function (resp) {
+      maybeOfferPairing(resp);
+      return resp;
+    });
+  }
+
   function maybeOfferPairing(resp) {
     /* A 403 «dispositivo no emparejado» (or «dispositivo caducado»,
      * S11.3 — the recovery is the same flow) on any route opens the
@@ -11453,6 +11471,7 @@
       /* Boot registration runs before statusCards exists; the guard
        * covers the initial subscribe call, later switches repaint. */
       if (statusCards) statusCards.render();
+      if (themesUI) themesUI.render();
     });
   }
 
@@ -11501,6 +11520,30 @@
       doc: document,
       request: function (url, options) { return readFetch(url, options); },
       t: t,
+    });
+  }
+
+  /* Themes card (POST-04B): the selector/importer/exporter built by
+   * settings.js's createThemesUI. The catalog rides readFetch ONLY on
+   * sheet open (the seam above — never at boot, C3); imports and
+   * deletes ride writeFetch (bearer + pairing 403 recovery). The
+   * claro/oscuro presets hand control to the EXISTING toggle below so
+   * meta theme-color and mermaid stay in sync; every other theme
+   * applies its tokens inline via settings.js's sanitized setter. */
+  var themesUI = null;
+  if (window.BrainSettings && BrainSettings.createThemesUI) {
+    themesUI = BrainSettings.createThemesUI({
+      doc: document,
+      storage: localStorage,
+      style: document.documentElement.style,
+      request: function (url, options) { return readFetch(url, options); },
+      write: function (url, options) { return writeFetch(url, options); },
+      t: t,
+      applyMode: function (mode) {
+        try { localStorage.setItem(THEME_KEY, mode); } catch (err) { /* private mode */ }
+        themeMode = mode;
+        applyTheme(resolve(themeMode, systemPrefersDark()), themeMode);
+      },
     });
   }
 

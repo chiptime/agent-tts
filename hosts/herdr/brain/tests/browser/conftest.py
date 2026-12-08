@@ -16,6 +16,8 @@ from playwright.sync_api import BrowserContext, Page, Request, Route
 
 from tests.browser.pwa_static import static_routes
 
+from herdr_brain.themes import BUILT_INS
+
 
 RUNTIME = Path(tempfile.gettempdir()) / "herdr-brain-browser"
 STATIC = Path(__file__).resolve().parents[2] / "src/herdr_brain/static"
@@ -346,6 +348,15 @@ class KaraokeHarness:
             "host": "harness", "available": False,
             "reason": "load metrics read Linux /proc (unavailable on darwin)",
             "alerts": {"configured": 0, "active": 0},
+        })
+        # POST-04B themes card: the on-demand GET /themes the Temas
+        # card runs when the Ajustes sheet OPENS (never at boot).
+        # Default ships the four built-in presets — the exact catalog
+        # a bare install serves — so suites that open Ajustes never
+        # hit blocked traffic.
+        self.respond("/themes", {
+            "themes": [{**doc, "built_in": True} for doc in BUILT_INS],
+            "skipped": [],
         })
         # S4 update notice: the boot /build poll the updater runs. The
         # 404 default stands the poller down (an older brain predates

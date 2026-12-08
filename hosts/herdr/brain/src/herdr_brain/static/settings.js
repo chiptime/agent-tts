@@ -334,6 +334,12 @@
         "quotas.refresh_title", "Actualizar cuotas",
         function () { return refreshCard("quotas"); }));
       var card = cards.quotas;
+      if (card.failed && card.payload) {
+        /* S8: a refetch that failed over already-shown data must say so —
+         * the stale rows below stay, the notice keeps them honest. */
+        root.appendChild(el("div", "cards-refetch-fail",
+          tr("quotas.refetch_fail", "Sin actualizar — sin conexión (mostrando los últimos datos)")));
+      }
       if (card.failed && !card.payload) {
         root.appendChild(el("div", "push-status",
           tr("quotas.fail", "No se pudieron cargar las cuotas — sin conexión")));
@@ -383,6 +389,10 @@
         "load.refresh_title", "Actualizar carga",
         function () { return refreshCard("load"); }));
       var card = cards.load;
+      if (card.failed && card.payload) {
+        root.appendChild(el("div", "cards-refetch-fail",
+          tr("load.refetch_fail", "Sin actualizar — sin conexión (mostrando los últimos datos)")));
+      }
       if (card.failed && !card.payload) {
         root.appendChild(el("div", "push-status",
           tr("load.fail", "No se pudo cargar la carga del host — sin conexión")));
@@ -433,7 +443,12 @@
       row.appendChild(el("div", "push-title", tr(titleKey, titleFallback)));
       var button = el("button", "cards-refresh", "↻");
       button.setAttribute("type", "button");
-      button.setAttribute("title", tr(refreshTitleKey, refreshTitleFallback));
+      /* S6: the ↻ glyph is not a name — screen readers get the same
+       * line the tooltip shows, and the 44px CSS floor keeps the tap
+       * target reachable. */
+      var refreshLabel = tr(refreshTitleKey, refreshTitleFallback);
+      button.setAttribute("title", refreshLabel);
+      button.setAttribute("aria-label", refreshLabel);
       button.disabled = busy;
       button.addEventListener("click", function () { onRefresh(); });
       row.appendChild(button);
@@ -459,36 +474,50 @@
 
     /* One card's ↻ refetches ITS endpoint only (approved default: the
      * cards refresh independently); the shared busy guard keeps the
-     * wire free of overlapping fetches. */
+     * wire free of overlapping fetches. S7: the whole body is a promise
+     * chain — a transport that throws SYNCHRONOUSLY (or any other
+     * rejection) lands on the failed path, and the final stage is the
+     * `finally`: busy clears and the repaint happens no matter what. */
+    function settleCard(which, payload) {
+      var card = which === "quotas" ? cards.quotas : cards.load;
+      card.failed = payload === null;
+      if (payload !== null) card.payload = payload;
+    }
+
+    function finishRefresh() {
+      busy = false;
+      render();
+      return state();
+    }
+
     function refreshCard(which) {
       if (busy) return Promise.resolve(null);
       busy = true;
       render();  /* paints Cargando… and disables the ↻ buttons */
-      return fetchJson(which === "quotas" ? "/quotas" : "/load").then(function (payload) {
-        var card = which === "quotas" ? cards.quotas : cards.load;
-        card.failed = payload === null;
-        if (payload !== null) card.payload = payload;
-        busy = false;
-        render();
-        return state();
-      });
+      return Promise.resolve().then(function () {
+        return fetchJson(which === "quotas" ? "/quotas" : "/load");
+      }).then(function (payload) {
+        settleCard(which, payload);
+      }, function () {
+        settleCard(which, null);
+      }).then(finishRefresh, finishRefresh);
     }
 
     function refresh() {
       if (busy) return Promise.resolve(null);
       busy = true;
       render();  /* paints Cargando… and disables the ↻ buttons */
-      return Promise.all([fetchJson("/quotas"), fetchJson("/load")]).then(function (results) {
-        for (var i = 0; i < 2; i++) {
-          var card = i === 0 ? cards.quotas : cards.load;
-          var payload = results[i];
-          card.failed = payload === null;
-          if (payload !== null) card.payload = payload;
-        }
-        busy = false;
-        render();
-        return state();
-      });
+      return Promise.resolve().then(function () {
+        return Promise.all([fetchJson("/quotas"), fetchJson("/load")]);
+      }).then(function (results) {
+        settleCard("quotas", results[0]);
+        settleCard("load", results[1]);
+      }, function () {
+        /* a synchronous blowup between the two fetches: nothing new
+         * arrived, both cards say so (payloads already on screen stay) */
+        settleCard("quotas", null);
+        settleCard("load", null);
+      }).then(finishRefresh, finishRefresh);
     }
 
     function state() {
@@ -506,9 +535,618 @@
     };
   }
 
+  /* ---- Temas (POST-04B): the theme selector/importer/exporter card ----
+   *
+   * Fase A owns the backend (/themes, the schema, the WCAG matrix);
+   * this card is its fase B face. The contract seams, all injected:
+   * request = readFetch (device bearer + 403 pairing recovery), the
+   * doc/style/DOM nodes, storage (localStorage), t (i18n) and
+   * applyMode — the claro/oscuro toggle callback app.js owns (the
+   * presets WITH a data-theme identity drive the existing toggle so
+   * the theme-color meta and mermaid stay consistent; every other
+   * theme applies its tokens inline as --<token> custom properties).
+   *
+   * Boot contract (C3): constructing this card fetches NOTHING. The
+   * catalog (GET /themes) rides refresh() — called only when the
+   * Ajustes sheet OPENS, same seam as the status cards. The applied
+   * theme persists as a clean schema:1 document in localStorage and
+   * the boot restore (restoreStoredTheme) applies it defensively from
+   * storage alone: tokens are validated against the known 21-name
+   * allowlist and a strict hex/rgba grammar BEFORE any setProperty
+   * (C1) — a tampered or stale blob can never reach the stylesheet.
+   * */
+
+  var THEME_DOC_KEY = "herdr-brain-theme-doc";
+  var THEME_TOKENS = [
+    "bg", "panel", "text", "muted", "line",
+    "accent", "danger", "warn", "blue", "chip-bg",
+    "cockpit-bg", "terminal-bg", "warn-wash",
+    "user-wash", "user-line",
+    "oc-bg", "oc-panel", "oc-purple", "oc-green", "oc-amber", "oc-blue",
+  ];
+  var REQUIRED_THEME_TOKENS = [
+    "bg", "panel", "chip-bg", "text", "muted", "accent", "danger", "warn", "blue",
+  ];
+  var WASH_TOKENS = { "user-wash": true, "user-line": true };
+  /* JS `$` (no `m` flag) only matches at the true end of the string,
+   * so a trailing newline cannot smuggle an id/value through. */
+  var THEME_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
+  var THEME_HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/;
+  var THEME_RGBA_RE = /^rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*((?:1(?:\.0+)?|0(?:\.\d+)?|\.\d+))\s*\)$/;
+
+  function validTokenValue(name, value) {
+    if (typeof value !== "string") return false;
+    if (THEME_HEX_RE.test(value)) return true;
+    return !!(WASH_TOKENS[name] && THEME_RGBA_RE.test(value));
+  }
+
+  /* The client-side gate every application path funnels through: a
+   * defensive mirror of fase A's validator (unknown top-level fields
+   * are IGNORED here — the server owns that strictness; the client's
+   * job is refusing to paint anything it does not understand). */
+  function sanitizeThemeDoc(doc) {
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
+    if (doc.schema !== 1) return null;
+    if (typeof doc.id !== "string" || !THEME_SLUG_RE.test(doc.id)) return null;
+    if (typeof doc.name !== "string" || !doc.name.trim() || doc.name.length > 64) return null;
+    var description = doc.description;
+    if (description !== undefined && description !== null &&
+        (typeof description !== "string" || description.length > 200)) return null;
+    var tokens = doc.tokens;
+    if (!tokens || typeof tokens !== "object" || Array.isArray(tokens)) return null;
+    var clean = {};
+    for (var i = 0; i < THEME_TOKENS.length; i++) {
+      var name = THEME_TOKENS[i];
+      if (validTokenValue(name, tokens[name])) clean[name] = tokens[name];
+    }
+    for (var j = 0; j < REQUIRED_THEME_TOKENS.length; j++) {
+      if (!(REQUIRED_THEME_TOKENS[j] in clean)) return null;
+    }
+    return {
+      schema: 1,
+      id: doc.id,
+      name: doc.name,
+      description: typeof description === "string" ? description : "",
+      tokens: clean,
+    };
+  }
+
+  function applyThemeTokens(doc, style) {
+    if (!doc || !style) return;
+    for (var i = 0; i < THEME_TOKENS.length; i++) {
+      var name = THEME_TOKENS[i];
+      if (name in doc.tokens) style.setProperty("--" + name, doc.tokens[name]);
+    }
+  }
+
+  function clearThemeTokens(style) {
+    if (!style) return;
+    for (var i = 0; i < THEME_TOKENS.length; i++) {
+      style.removeProperty("--" + THEME_TOKENS[i]);
+    }
+  }
+
+  function readStoredThemeDoc(storage) {
+    if (!storage) return null;
+    try {
+      var raw = storage.getItem(THEME_DOC_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (err) { return null; }
+  }
+
+  function saveStoredThemeDoc(storage, doc) {
+    if (!storage) return;
+    try {
+      if (doc) storage.setItem(THEME_DOC_KEY, JSON.stringify(doc));
+      else storage.removeItem(THEME_DOC_KEY);
+    } catch (err) { /* private mode */ }
+  }
+
+  /* Boot restore: storage ONLY, zero network (C3). Returns the applied
+   * doc or null — app.js calls this before first paint, so a stored
+   * theme lands without FOUC exactly like the data-theme mode does. */
+  function restoreStoredTheme(storage, style) {
+    var doc = sanitizeThemeDoc(readStoredThemeDoc(storage));
+    if (doc) applyThemeTokens(doc, style);
+    return doc;
+  }
+
+  function createThemesUI(deps) {
+    deps = deps || {};
+    var doc = deps.doc || (typeof document !== "undefined" ? document : null);
+    var storage = deps.storage || null;
+    var style = deps.style || null;
+    var request = deps.request || function () {
+      return Promise.reject(new Error("no transport"));
+    };
+    var write = deps.write || function () {
+      return Promise.reject(new Error("no transport"));
+    };
+    var translate = deps.t || null;
+    var applyMode = deps.applyMode || function () {};
+    var navigatorObj = deps.navigator ||
+      (typeof navigator !== "undefined" ? navigator : null);
+    var createObjectURL = deps.createObjectURL ||
+      (typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+        ? URL.createObjectURL.bind(URL) : null);
+    var revokeObjectURL = deps.revokeObjectURL ||
+      (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function"
+        ? URL.revokeObjectURL.bind(URL) : null);
+
+    function tr(key, fallback) {
+      if (!translate) return fallback;
+      var value = translate(key);
+      return value && value !== key ? value : fallback;
+    }
+
+    var catalog = null;   /* the fetched entries, or null until one lands */
+    var failed = false;
+    var busy = false;
+    var importOpen = false;
+    var fileText = null;  /* a chosen file's content beats the paste box */
+    var importBusy = false;
+    var deleteBusy = false;
+    var armedId = null;   /* two-tap delete: the id whose button is armed */
+    var notice = null;    /* {kind: "ok"|"error", text} — replaced by actions */
+    var exportJson = null; /* set when the JSON is shown for a manual copy */
+
+    function el(tag, className, text) {
+      var node = doc.createElement(tag);
+      if (className) node.setAttribute("class", className);
+      if (text !== undefined && text !== null) node.textContent = text;
+      return node;
+    }
+
+    function clear(node) {
+      while (node.firstChild) node.removeChild(node.firstChild);
+    }
+
+    function box() { return doc ? doc.getElementById("themes-box") : null; }
+
+    function activeDoc() { return sanitizeThemeDoc(readStoredThemeDoc(storage)); }
+
+    /* No stored doc: the active theme is the base palette the
+     * data-mode toggle resolved — catalog ids mirror it. */
+    function baseActiveId() {
+      var attr = doc && doc.documentElement
+        ? doc.documentElement.getAttribute("data-theme") : null;
+      return attr === "dark" ? "oscuro" : "claro";
+    }
+
+    function activeId() {
+      var stored = activeDoc();
+      return stored ? stored.id : baseActiveId();
+    }
+
+    /* One entry chosen from the catalog (or the import flow, T3).
+     * claro/oscuro hand control back to the existing toggle; every
+     * other theme is gated through sanitizeThemeDoc BEFORE it can
+     * touch the stylesheet or storage (C1). */
+    function activate(entry) {
+      if (!entry || typeof entry !== "object") return;
+      armedId = null;
+      if (entry.id === "claro" || entry.id === "oscuro") {
+        saveStoredThemeDoc(storage, null);
+        clearThemeTokens(style);
+        applyMode(entry.id === "oscuro" ? "dark" : "light");
+        render();
+        return;
+      }
+      var clean = sanitizeThemeDoc(entry);
+      if (!clean) return;
+      applyThemeTokens(clean, style);
+      saveStoredThemeDoc(storage, clean);
+      render();
+    }
+
+    function selectDefault() {
+      armedId = null;
+      saveStoredThemeDoc(storage, null);
+      clearThemeTokens(style);
+      render();
+    }
+
+    /* ---- export / copy (S4): the active theme as a schema:1 doc ---- */
+
+    function exportableJson() {
+      var stored = activeDoc();
+      var current = activeId();
+      if (stored && stored.id === current) {
+        return JSON.stringify(stored, null, 2) + "\n";
+      }
+      if (Array.isArray(catalog)) {
+        for (var i = 0; i < catalog.length; i++) {
+          var entry = catalog[i];
+          if (entry && entry.id === current) {
+            var clean = sanitizeThemeDoc(entry);
+            if (clean) return JSON.stringify(clean, null, 2) + "\n";
+          }
+        }
+      }
+      return null;
+    }
+
+    function exportActive() {
+      var json = exportableJson();
+      if (!json) {
+        notice = { kind: "error", text: tr("themes.err_export", "No hay tema activo para exportar") };
+        render();
+        return;
+      }
+      var name = activeId() + ".json";
+      exportJson = null;
+      if (createObjectURL && typeof Blob !== "undefined") {
+        try {
+          var url = createObjectURL(new Blob([json], { type: "application/json" }));
+          var anchor = doc.createElement("a");
+          anchor.setAttribute("href", url);
+          anchor.setAttribute("download", name);
+          anchor.click();
+          if (revokeObjectURL) revokeObjectURL(url);
+          notice = { kind: "ok", text: tr("themes.exported", "Tema exportado como ") + name };
+          render();
+          return;
+        } catch (err) { /* no Blob/URL here: the manual path below holds */ }
+      }
+      notice = { kind: "ok", text: tr("themes.copy_manual",
+        "No se pudo descargar — el JSON quedó abajo para guardarlo") };
+      exportJson = json;
+      render();
+    }
+
+    function copyActive() {
+      var json = exportableJson();
+      if (!json) {
+        notice = { kind: "error", text: tr("themes.err_export", "No hay tema activo para exportar") };
+        render();
+        return;
+      }
+      var clipboard = navigatorObj && navigatorObj.clipboard &&
+        typeof navigatorObj.clipboard.writeText === "function"
+        ? navigatorObj.clipboard : null;
+      if (clipboard) {
+        clipboard.writeText(json).then(function () {
+          exportJson = null;
+          notice = { kind: "ok", text: tr("themes.copied", "JSON copiado al portapapeles") };
+          render();
+        }, function () {
+          exportJson = json;
+          notice = { kind: "ok", text: tr("themes.copy_manual",
+            "No se pudo copiar — el JSON quedó abajo") };
+          render();
+        });
+        return;
+      }
+      exportJson = json;
+      notice = { kind: "ok", text: tr("themes.copy_manual",
+        "No hay portapapeles — el JSON quedó abajo para copiarlo") };
+      render();
+    }
+
+    /* ---- import (S3): file or pasted JSON through POST /themes/import ---- */
+
+    function confirmImport(pasteNode) {
+      if (importBusy) return;
+      var content = fileText !== null && fileText !== undefined
+        ? fileText
+        : (pasteNode && typeof pasteNode.value === "string" ? pasteNode.value : "");
+      if (!content || !content.trim()) {
+        notice = { kind: "error", text: tr("themes.err_empty", "Pega el JSON o elige un archivo .json") };
+        render();
+        return;
+      }
+      importBusy = true;
+      write("/themes/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: content,
+      }).then(function (resp) {
+        importBusy = false;
+        if (!resp) {
+          notice = { kind: "error", text: tr("themes.err_network", "No se pudo importar — sin conexión") };
+          render();
+          return;
+        }
+        resp.json().then(function (body) {
+          if (resp.ok && body && typeof body === "object") {
+            var clean = sanitizeThemeDoc(body);
+            if (clean) {
+              applyThemeTokens(clean, style);
+              saveStoredThemeDoc(storage, clean);
+            }
+            importOpen = false;
+            fileText = null;
+            armedId = null;
+            notice = { kind: "ok", text: tr("themes.imported", "Tema importado y aplicado") };
+            refresh();
+            return;
+          }
+          /* S3: the server's exact 422 reason lands as a text node —
+           * nothing is applied, nothing is stored. */
+          var detail = body && typeof body.detail === "string" ? body.detail : null;
+          notice = {
+            kind: "error",
+            text: detail
+              ? tr("themes.err_import", "No se pudo importar") + ": " + detail
+              : (resp.status === 413
+                  ? tr("themes.err_size", "El tema supera el límite de tamaño")
+                  : tr("themes.err_generic", "No se pudo importar")),
+          };
+          render();
+        }, function () {
+          notice = {
+            kind: "error",
+            text: resp.status === 413
+              ? tr("themes.err_size", "El tema supera el límite de tamaño")
+              : tr("themes.err_generic", "No se pudo importar"),
+          };
+          render();
+        });
+      }, function () {
+        importBusy = false;
+        notice = { kind: "error", text: tr("themes.err_network", "No se pudo importar — sin conexión") };
+        render();
+      });
+    }
+
+    /* ---- delete (S5): user themes only, two taps ---- */
+
+    function makeDelete(id) {
+      return function () {
+        if (armedId !== id) {
+          armedId = id;
+          render();
+          return;
+        }
+        if (deleteBusy) return;
+        armedId = null;
+        deleteBusy = true;
+        write("/themes/" + id, { method: "DELETE" }).then(function (resp) {
+          deleteBusy = false;
+          if (!resp || !resp.ok) {
+            notice = { kind: "error", text: tr("themes.err_delete", "No se pudo borrar el tema") };
+            refresh();
+            return;
+          }
+          /* deleting the ACTIVE theme is a deactivation: overrides and
+           * the stored doc go; the claro/oscuro toggle is untouched */
+          var stored = activeDoc();
+          if (stored && stored.id === id) {
+            saveStoredThemeDoc(storage, null);
+            clearThemeTokens(style);
+          }
+          notice = { kind: "ok", text: tr("themes.deleted", "Tema borrado") };
+          refresh();
+        }, function () {
+          deleteBusy = false;
+          notice = { kind: "error", text: tr("themes.err_delete", "No se pudo borrar el tema") };
+          refresh();
+        });
+      };
+    }
+
+    function refreshButtonRow() {
+      var head = el("div", "cards-title");
+      head.appendChild(el("div", "push-title", tr("themes.title", "Temas")));
+      var button = el("button", "cards-refresh", "↻");
+      button.setAttribute("type", "button");
+      var label = tr("themes.refresh_title", "Actualizar temas");
+      button.setAttribute("title", label);
+      button.setAttribute("aria-label", label);
+      button.disabled = busy;
+      button.addEventListener("click", function () { refresh(); });
+      head.appendChild(button);
+      return head;
+    }
+
+    function render() {
+      var root = box();
+      if (!root) return;
+      clear(root);
+      root.appendChild(refreshButtonRow());
+      if (notice) {
+        root.appendChild(el("div", notice.kind === "ok" ? "themes-ok" : "themes-error", notice.text));
+      }
+      if (failed && !catalog) {
+        root.appendChild(el("div", "push-status",
+          tr("themes.fail", "No se pudo cargar el catálogo de temas — sin conexión")));
+      } else if (!catalog) {
+        root.appendChild(el("div", "push-status", tr("common.loading", "Cargando…")));
+      } else {
+        var entries = Array.isArray(catalog) ? catalog : [];
+        var stored = activeDoc();
+        var current = activeId();
+        var storedInCatalog = false;
+        var list = el("div", "themes-list");
+        for (var i = 0; i < entries.length; i++) {
+          var entry = entries[i];
+          if (!entry || typeof entry !== "object" || typeof entry.id !== "string") continue;
+          if (stored && entry.id === stored.id) storedInCatalog = true;
+          var isActive = entry.id === current;
+          var item = el("button", "themes-item" + (isActive ? " active" : ""),
+            typeof entry.name === "string" && entry.name ? entry.name : entry.id);
+          item.setAttribute("type", "button");
+          if (isActive) {
+            item.setAttribute("title", tr("themes.active_title", "Tema activo"));
+            item.setAttribute("aria-label", item.textContent + " — " + tr("themes.active_title", "Tema activo"));
+          } else if (typeof entry.description === "string" && entry.description) {
+            item.setAttribute("title", entry.description);
+          }
+          item.addEventListener("click", function (picked) {
+            return function () { activate(picked); };
+          }(entry));
+          /* S5: presets are code — only user themes carry a Borrar
+           * control, armed by the first tap and fired by the second. */
+          if (entry.built_in === false) {
+            var row = el("div", "themes-row");
+            row.appendChild(item);
+            var del = el("button",
+              "themes-delete" + (armedId === entry.id ? " armed" : ""),
+              armedId === entry.id
+                ? tr("themes.delete_confirm", "¿Borrar?")
+                : tr("themes.delete", "Borrar"));
+            del.setAttribute("type", "button");
+            del.setAttribute("title", tr("themes.delete_title", "Borrar tema de usuario"));
+            del.setAttribute("aria-label", tr("themes.delete_title", "Borrar tema de usuario") + ": " + item.textContent);
+            del.addEventListener("click", makeDelete(entry.id));
+            row.appendChild(del);
+            list.appendChild(row);
+          } else {
+            list.appendChild(item);
+          }
+        }
+        root.appendChild(list);
+        if (stored && !storedInCatalog) {
+          root.appendChild(el("div", "themes-desc", tr("themes.local_title",
+            "Activa solo en este dispositivo — no está en el catálogo del servidor")));
+        }
+      }
+      /* The action row is always on: export/copy work from the stored
+       * doc even when the catalog fetch failed. */
+      var actions = el("div", "themes-actions");
+      var defaultBtn = el("button", "themes-default", tr("themes.default", "Por defecto"));
+      defaultBtn.setAttribute("type", "button");
+      defaultBtn.setAttribute("title", tr("themes.default_title", "Volver al tema base (claro/oscuro)"));
+      defaultBtn.addEventListener("click", function () { selectDefault(); });
+      actions.appendChild(defaultBtn);
+      var exportBtn = el("button", "themes-export", tr("themes.export", "Exportar activa"));
+      exportBtn.setAttribute("type", "button");
+      exportBtn.setAttribute("title", tr("themes.export_title", "Descargar el tema activo como .json"));
+      exportBtn.addEventListener("click", function () { exportActive(); });
+      actions.appendChild(exportBtn);
+      var copyBtn = el("button", "themes-copy", tr("themes.copy", "Copiar JSON"));
+      copyBtn.setAttribute("type", "button");
+      copyBtn.setAttribute("title", tr("themes.copy_title", "Copiar el JSON del tema activo"));
+      copyBtn.addEventListener("click", function () { copyActive(); });
+      actions.appendChild(copyBtn);
+      var importBtn = el("button", "themes-import-toggle", tr("themes.import", "Importar tema"));
+      importBtn.setAttribute("type", "button");
+      importBtn.setAttribute("title", tr("themes.import_title", "Importar un tema desde un archivo o JSON pegado"));
+      importBtn.addEventListener("click", function () {
+        importOpen = !importOpen;
+        fileText = null;
+        notice = null;
+        render();
+      });
+      actions.appendChild(importBtn);
+      root.appendChild(actions);
+      if (importOpen) {
+        var area = el("div", "themes-import");
+        var file = el("input", "themes-file");
+        file.setAttribute("type", "file");
+        file.setAttribute("accept", ".json,application/json");
+        file.setAttribute("aria-label", tr("themes.import_file", "Elegir archivo .json"));
+        file.addEventListener("change", function () {
+          var picked = file.files && file.files[0];
+          if (!picked || typeof picked.text !== "function") return;
+          picked.text().then(function (content) {
+            fileText = typeof content === "string" ? content : null;
+            render();
+          }, function () {
+            notice = { kind: "error", text: tr("themes.err_read", "No se pudo leer el archivo") };
+            render();
+          });
+        });
+        area.appendChild(file);
+        var paste = el("textarea", "themes-json");
+        paste.setAttribute("placeholder", tr("themes.import_paste", "…o pega aquí el JSON del tema"));
+        paste.setAttribute("aria-label", tr("themes.import_paste_aria", "JSON del tema"));
+        area.appendChild(paste);
+        var run = el("button", "themes-import-run", tr("themes.import_confirm", "Importar"));
+        run.setAttribute("type", "button");
+        run.disabled = importBusy;
+        run.addEventListener("click", function () { confirmImport(paste); });
+        area.appendChild(run);
+        var cancel = el("button", "themes-import-cancel", tr("themes.import_cancel", "Cancelar"));
+        cancel.setAttribute("type", "button");
+        cancel.addEventListener("click", function () {
+          importOpen = false;
+          fileText = null;
+          render();
+        });
+        area.appendChild(cancel);
+        root.appendChild(area);
+      }
+      if (exportJson) {
+        var result = el("div", "themes-export-result");
+        var out = el("textarea", "themes-json");
+        out.setAttribute("readonly", "readonly");
+        out.setAttribute("aria-label", tr("themes.export_aria", "JSON del tema activo"));
+        out.value = exportJson;
+        result.appendChild(out);
+        root.appendChild(result);
+      }
+    }
+
+    function refresh() {
+      if (busy) return Promise.resolve(null);
+      busy = true;
+      render();
+      return Promise.resolve().then(function () {
+        return request("/themes", { cache: "no-store" });
+      }).then(function (resp) {
+        if (!resp || !resp.ok) {
+          catalog = null;
+          failed = true;
+          return null;
+        }
+        return resp.json().then(function (body) {
+          catalog = body && Array.isArray(body.themes) ? body.themes : null;
+          failed = catalog === null;
+          return null;
+        }, function () {
+          catalog = null;
+          failed = true;
+          return null;
+        });
+      }, function () {
+        catalog = null;
+        failed = true;
+        return null;
+      }).then(function () {
+        busy = false;
+        render();
+        return state();
+      }, function () {
+        busy = false;
+        render();
+        return state();
+      });
+    }
+
+    function state() {
+      return {
+        busy: busy,
+        failed: failed,
+        count: Array.isArray(catalog) ? catalog.length : 0,
+        active: activeId(),
+      };
+    }
+
+    render();  /* first paint: Cargando… until the sheet-open refresh */
+
+    return {
+      refresh: refresh,
+      render: render,
+      state: state,
+      activate: activate,
+      selectDefault: selectDefault,
+    };
+  }
+
   var api = {
     createSettings: createSettings,
     createStatusCards: createStatusCards,
+    createThemesUI: createThemesUI,
+    sanitizeThemeDoc: sanitizeThemeDoc,
+    restoreStoredTheme: restoreStoredTheme,
+    applyThemeTokens: applyThemeTokens,
+    clearThemeTokens: clearThemeTokens,
+    readStoredThemeDoc: readStoredThemeDoc,
+    saveStoredThemeDoc: saveStoredThemeDoc,
+    validTokenValue: validTokenValue,
+    THEME_TOKENS: THEME_TOKENS,
+    THEME_DOC_KEY: THEME_DOC_KEY,
     formatResetLocal: formatResetLocal,
     formatBps: formatBps,
     clampPercent: clampPercent,

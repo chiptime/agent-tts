@@ -421,3 +421,54 @@ test("hostile server strings survive as text — innerHTML is never touched (C1)
   assert.equal(name.textContent, "<img src=x onerror=alert(1)>");
   assert.ok(find(made.quotasBox(), "quota-meta").textContent.includes("</div><script>steal()</script>"));
 });
+
+/* ---- POST-04B T1 polish: honest failure + un-wedgeable busy ---- */
+
+test("the per-card refresh button exposes an aria-label alongside its title (S6)", async () => {
+  const made = makeCards();
+  queueOk(made.http);
+  await made.cards.refresh();
+  for (const box of [made.quotasBox(), made.loadBox()]) {
+    const btn = find(box, "cards-refresh");
+    const label = btn.attributes["aria-label"];
+    assert.ok(label && label.length > 0, "aria-label present");
+    assert.equal(label, btn.attributes["title"]);
+  }
+});
+
+test("a synchronously throwing transport cannot wedge the busy guard (S7)", async () => {
+  let calls = 0;
+  const doc = makeDoc();
+  const cards = createStatusCards({
+    request() {
+      calls++;
+      if (calls === 1) throw new Error("sync blowup");
+      return Promise.resolve({ status: 200, ok: true, json: () => Promise.resolve(QUOTAS_OK) });
+    },
+    doc,
+  });
+  let first;
+  assert.doesNotThrow(() => { first = cards.refresh(); });
+  await first;
+  assert.equal(cards.state().busy, false);
+  assert.equal(cards.state().quotas.failed, true);
+  /* the guard recovered: a normal refresh goes through afterwards */
+  await cards.refresh();
+  assert.equal(cards.state().busy, false);
+  assert.equal(cards.state().quotas.failed, false);
+  assert.ok(cards.state().quotas.payload);
+});
+
+test("a failed re-fetch over live data paints a visible notice (S8)", async () => {
+  const made = makeCards();
+  queueOk(made.http);
+  await made.cards.refresh();
+  made.http.responder.queue = [{ reject: true }, { reject: true }];
+  find(made.quotasBox(), "cards-refresh").dispatch("click", {});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const notice = find(made.quotasBox(), "cards-refetch-fail");
+  assert.ok(notice, "the failure notice is on the card");
+  assert.ok(notice.textContent.length > 0, "the notice says what happened");
+  /* the last good payload stays on screen under the notice */
+  assert.ok(find(made.quotasBox(), "quota-name"));
+});

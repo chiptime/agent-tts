@@ -3654,12 +3654,62 @@
     .cards-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .cards-title .push-title { flex: 1; }
     .cards-refresh {
-      min-width: 44px; min-height: 40px; padding: 0 12px;
+      min-width: 44px; min-height: 44px; padding: 0 12px;
       border: 1px solid var(--line); border-radius: 10px;
       background: var(--panel-2); color: var(--text);
       font-size: 13px; cursor: pointer;
     }
     .cards-refresh:disabled { opacity: 0.55; }
+    /* S8 (POST-04B): a re-fetch that failed over already-shown data.
+     * --warn clears 4.5:1 on panel in BOTH themes; the stale rows stay
+     * below it. */
+    .cards-refetch-fail { font-size: 12px; color: var(--warn); font-weight: 600; }
+
+    /* Temas card (POST-04B): the selector/importer/exporter. Rows and
+     * actions keep the 44px tap target; the active row rides --accent
+     * (4.5:1+ on panel in both themes). Backgrounds use DEFINED vars —
+     * never --panel-2. */
+    .themes-list { display: flex; flex-direction: column; gap: 6px; }
+    .themes-item {
+      display: flex; align-items: center; min-height: 44px; padding: 6px 12px;
+      text-align: left;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--panel); color: var(--text);
+      font-size: 13px; cursor: pointer;
+    }
+    .themes-item.active {
+      border-color: var(--accent); color: var(--accent); font-weight: 700;
+    }
+    .themes-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .themes-actions button {
+      min-height: 44px; padding: 0 12px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--panel); color: var(--text);
+      font-size: 13px; cursor: pointer;
+    }
+    .themes-actions button:disabled { opacity: 0.55; }
+    .themes-desc { font-size: 12px; color: var(--muted); }
+    .themes-error { font-size: 12px; color: var(--danger); font-weight: 600; }
+    .themes-ok { font-size: 12px; color: var(--accent); font-weight: 600; }
+    /* user-theme rows: the item grows, Borrar stays a 44px square-ish
+     * neighbor — never a button nested in a button. */
+    .themes-row { display: flex; align-items: stretch; gap: 6px; }
+    .themes-row .themes-item { flex: 1; }
+    .themes-delete {
+      min-width: 44px; min-height: 44px; padding: 0 10px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--panel); color: var(--danger);
+      font-size: 12px; cursor: pointer;
+    }
+    .themes-delete.armed { border-color: var(--danger); font-weight: 700; }
+    .themes-import { display: flex; flex-direction: column; gap: 8px; }
+    .themes-file { font-size: 12px; color: var(--muted); }
+    .themes-json {
+      width: 100%; min-height: 96px; resize: vertical;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--panel); color: var(--text);
+      font-size: 12px; padding: 8px;
+    }
     .quota-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; }
     .quota-row + .quota-row { border-top: 1px solid var(--line); }
     .quota-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -4178,6 +4228,12 @@
             the browser suite fails closed on undeclared boot traffic. -->
       <div id="quotas-box" class="pairing-box" aria-live="polite"></div>
       <div id="load-box" class="pairing-box" aria-live="polite"></div>
+      <!-- Themes (POST-04B): the selector/importer/exporter card
+            settings.js builds inside #themes-box. The catalog (GET
+            /themes) is fetched ONLY when the sheet opens (same seam as
+            the cards above) — never at boot; the APPLIED theme restores
+            from localStorage without any fetch (C3). -->
+      <div id="themes-box" class="pairing-box" aria-live="polite"></div>
     </div>
 
   </section>

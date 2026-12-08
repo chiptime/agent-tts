@@ -137,7 +137,7 @@ EXPECTED_DIGESTS = {
     # a pending purge completes at boot before the first refresh, and
     # both i18n gain pair.revoked_status/revoked_hint. pairing.js also
     # changed (the purge flow) but was never pinned here.
-    "/": "6673460ff3aef7424ed52ef262f4fd8a6271c1f50acf6cc4fac90cdca515872b",
+    "/": "29c1bedd944804e39b8003c2da27780690c928c47d1289c196e444ebffc337d1",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -185,7 +185,7 @@ EXPECTED_DIGESTS = {
     # ✕/picker wide routes, Ctrl+B, Pointer Events listeners); re-pinned
     # again for the R1 verifier fix — syncPickerAria keeps the picker's
     # aria-expanded honest on every rail/sheet state change.
-    "/app.js": "49be65c604ea48664a825491e0f028247dde7d77cf8168d22a08d91f18f29136",
+    "/app.js": "45602191bac06764c1e334c3b245c8f7190844940607b4d641b03474ef62b5bd",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -224,9 +224,9 @@ EXPECTED_DIGESTS = {
     # Re-pinned for W3-P2: the tabs.files and files.* keys (the
     # «Ficheros» workspace tab label, toolbar, empty/binary/truncated
     # notices and the diff viewer copy).
-    "/i18n/en.js": "73e38383c59c567a49bd817bba88878652e817df676a3157906f21d8dd596174",
-    "/i18n/es.js": "9e32e5b862c78622b9de00d9a1167f1800ae8b39c255daa92bb8b3b903507dae",
-    "/settings.js": "335f4e2aa71cdf4fa05c66cfe9450394257a0453ad806ccf37b37bf536650702",
+    "/i18n/en.js": "1ab0a72fceb8441f110421d1d0f2606002c23a662cdb360b2101f4559042a076",
+    "/i18n/es.js": "2379aa2b1830fa13d17725ab0f114733d789b0c44eefa58043be6d7a63074e17",
+    "/settings.js": "a7f9d9d678415362f71d4e7eb6c9980b7790ae659d79c2783a2a11875f158191",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "9b9ec591709d282c6e673770b2ffc1ed1562650104d8e8393126d186aa764165",
 }
