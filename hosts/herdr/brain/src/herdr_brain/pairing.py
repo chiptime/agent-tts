@@ -41,6 +41,17 @@ from typing import Callable, Optional
 PENDING_FILENAME = "pairing-pending.json"
 # File under the state dir holding the paired-device registry.
 DEVICES_FILENAME = "paired-devices.json"
+# File under the state dir holding revocation tombstones (POST-11):
+# hash-only records that let the auth flow tell a REVOKED token from a
+# merely unknown one, so its 403 can carry the purge directive.
+TOMBSTONES_FILENAME = "revoked-tokens.json"
+# How long a tombstone keeps answering "revoked" (30 days): long enough
+# for an offline phone to come back and learn it was purged, short
+# enough that the file is not a ledger of every credential ever issued.
+TOMBSTONE_TTL_S = 30 * 86400
+# At most this many tombstones on disk — bounded retention by
+# construction, whatever the revocation rate.
+TOMBSTONE_CAP = 64
 
 # How long a minted code stays claimable (10 minutes).
 CODE_TTL_S = 10 * 60
@@ -387,6 +398,62 @@ def remove_device(registry: dict, label: str) -> Optional[dict]:
     return {"devices": [d for d in registry["devices"] if d["label"] != label]}
 
 
+# ── revocation tombstones (POST-11) ──────────────────────────────────────────
+
+
+def coerce_tombstones(raw: object) -> list:
+    """Coerce an untrusted parsed value into a tombstone list, dropping
+    any entry that is not a complete hash-only record. Only hashes live
+    here — never the bearer in the clear (C1); a hand-edited or
+    half-written file degrades to fewer tombstones, never to a wrong
+    one."""
+    if not isinstance(raw, dict):
+        return []
+    entries = raw.get("revocations")
+    if not isinstance(entries, list):
+        return []
+    tombstones: list = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        token_hash = entry.get("tokenHash")
+        revoked_at = entry.get("revokedAt")
+        if not isinstance(token_hash, str) or len(token_hash) != 64:
+            continue
+        if not isinstance(revoked_at, (int, float)) or isinstance(revoked_at, bool):
+            continue
+        tombstone = {"tokenHash": token_hash, "revokedAt": float(revoked_at)}
+        label = normalize_label(entry.get("label"))
+        if label is not None:
+            tombstone["label"] = label
+        tombstones.append(tombstone)
+    return tombstones
+
+
+def prune_tombstones(entries: list, now: float, ttl_s: float = TOMBSTONE_TTL_S,
+                     cap: int = TOMBSTONE_CAP) -> list:
+    """The bounded retention: tombstones older than ``ttl_s`` drop, and
+    only the newest ``cap`` survive (sorted by revocation time, newest
+    first — the cap never depends on the caller's list order). The
+    file can never grow without bound, whatever the revocation rate;
+    a tombstone that aged out degrades the token's next answer to plain
+    "not paired" — it never re-arms anything."""
+    fresh = [t for t in entries if now - t["revokedAt"] < ttl_s]
+    fresh.sort(key=lambda t: t["revokedAt"], reverse=True)
+    return fresh[:cap]
+
+
+def record_tombstone(entries: list, token_hash: str, now: float,
+                     label: Optional[str] = None,
+                     ttl_s: float = TOMBSTONE_TTL_S,
+                     cap: int = TOMBSTONE_CAP) -> list:
+    """Prepend one revocation (newest first) and prune to the bound."""
+    tombstone = {"tokenHash": token_hash, "revokedAt": now}
+    if label is not None:
+        tombstone["label"] = label
+    return prune_tombstones([tombstone, *entries], now, ttl_s, cap)
+
+
 def touch_device(registry: dict, label: str, now: float,
                  throttle_s: float = SEEN_THROTTLE_S) -> Optional[dict]:
     """Stamp lastSeenAt, or None when the previous stamp is recent
@@ -454,16 +521,22 @@ class PairingStore:
 """
 
     def __init__(self, state_dir, now: Callable[[], float] = None,
-                 random: Callable[[int], bytes] = secrets.token_bytes):
+                 random: Callable[[int], bytes] = secrets.token_bytes,
+                 on_revoke: Optional[Callable[[str], None]] = None):
         import time
 
         self.state_dir = Path(state_dir)
         self._now = now or time.time
         self._random = random
+        # POST-11: optional rider on a successful revocation — the
+        # server wires it to WebPush pruning. Never authority: a
+        # failure here is logged, never un-does the revocation.
+        self.on_revoke = on_revoke
         # Reentrant: the read-modify-write verbs (claim, revoke, the
         # lastSeen stamp) hold it across their own _write_atomic calls.
         self._lock = threading.RLock()
         self._registry_cache: Optional[tuple[str, object]] = None
+        self._tombstones_cache: Optional[tuple[str, object]] = None
 
     # -- paths --
 
@@ -474,6 +547,10 @@ class PairingStore:
     @property
     def registry_path(self) -> Path:
         return self.state_dir / DEVICES_FILENAME
+
+    @property
+    def tombstones_path(self) -> Path:
+        return self.state_dir / TOMBSTONES_FILENAME
 
     # -- atomic, owner-only writes --
 
@@ -496,10 +573,11 @@ class PairingStore:
             os.replace(str(tmp), str(path))
             # os.replace lands a NEW inode, but this filesystem's mtime
             # granularity can leave a rapid same-size rewrite with an
-            # identical mtime — drop the registry cache so our own
-            # writes are always seen by the next read.
+            # identical mtime — drop the caches so our own writes are
+            # always seen by the next read.
             with self._lock:
                 self._registry_cache = None
+                self._tombstones_cache = None
         except BaseException:
             try:
                 os.unlink(str(tmp))
@@ -554,16 +632,20 @@ class PairingStore:
         return self._load()[1]
 
     def resolve_status(self, token: Optional[str]) -> tuple:
-        """The three-way answer the request path needs (S11):
+        """The four-way answer the request path needs (S11, POST-11):
         ``("ok", device)`` for a live credential, ``("expired", device)``
         for a token that matched but ran out (its own 403 text, and no
-        lastSeen stamp — a refused device is not "seen"), ``("invalid",
-        None)`` for everything else. On "ok" the lastSeenAt stamp runs,
+        lastSeen stamp — a refused device is not "seen"), ``("revoked",
+        None)`` for a token whose hash sits in a live tombstone (the
+        403 carries the purge directive), ``("invalid", None)`` for
+        everything else. On "ok" the lastSeenAt stamp runs,
         throttled and re-derived from disk exactly as ``resolve`` always
         did (see below)."""
         registry = self.registry()
         device = find_by_token(registry, token)
         if device is None:
+            if self.is_revoked(token):
+                return "revoked", None
             return "invalid", None
         if device_expired(device, self._now()):
             return "expired", device
@@ -613,6 +695,42 @@ class PairingStore:
         if device is None or device_expired(device, self._now()):
             return None
         return device
+
+    # -- revocation tombstones (POST-11) --
+
+    def _load_tombstones(self) -> list:
+        """The tombstone list as of this instant — the same identity-
+        keyed re-read as the registry, so a CLI revocation in another
+        process lands on the next request without a restart. A file
+        that cannot be read or parsed answers NO tombstones: a corrupt
+        tombstone file must only fail to NAME a revocation (the 403
+        degrades to "not paired"), never widen into authority."""
+        try:
+            st = self.tombstones_path.stat()
+            key = f"{st.st_ino}:{st.st_mtime_ns}:{st.st_size}"
+        except OSError:
+            with self._lock:
+                self._tombstones_cache = None
+            return []
+        cached = self._tombstones_cache
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        entries = coerce_tombstones(self._read_json(self.tombstones_path))
+        with self._lock:
+            self._tombstones_cache = (key, entries)
+        return entries
+
+    def is_revoked(self, token: Optional[str]) -> bool:
+        """Whether this bearer's hash sits in a live (unpruned)
+        tombstone. Falsy tokens answer False; each entry is compared in
+        constant time like every other hash check here."""
+        if not token:
+            return False
+        digest = sha256_hex(token)
+        return any(
+            hashes_equal(t["tokenHash"], digest)
+            for t in prune_tombstones(self._load_tombstones(), self._now())
+        )
 
     # -- enrolment --
 
@@ -783,9 +901,19 @@ class PairingStore:
     # -- revocation --
 
     def revoke(self, label: str) -> bool:
-        """Drop a device by label. False means no such label."""
+        """Drop a device by label. False means no such label.
+
+        POST-11: the revoked credential's HASH is recorded in the
+        bounded tombstone file, so the auth flow can tell a REVOKED
+        token from a merely unknown one (the 403 purge directive)
+        without ever keeping the bearer in the clear — this runs inside
+        ``PairingStore.revoke``, so both the HTTP endpoint and the CLI
+        verb get it. The optional ``on_revoke`` callback (the server
+        wires it to WebPush pruning) runs after the registry write; a
+        callback failure never un-does the revocation."""
         with self._lock:
             current = coerce_registry(self._read_json(self.registry_path))
+            device = next((d for d in current["devices"] if d["label"] == label), None)
             next_registry = remove_device(current, label)
             if next_registry is None:
                 return False
@@ -793,7 +921,38 @@ class PairingStore:
                 self.registry_path,
                 json.dumps(next_registry, ensure_ascii=False, indent=2) + "\n",
             )
+            # Registry first (authority), tombstone second (the purge
+            # directive's memory): a failed tombstone write only
+            # degrades the later 403 to plain "not paired".
+            if device is not None:
+                self._record_tombstone(device["tokenHash"], label)
+            if self.on_revoke is not None:
+                try:
+                    self.on_revoke(label)
+                except Exception:  # noqa: BLE001 — the hook rides the revoke
+                    import logging
+
+                    logging.getLogger("herdr_brain.pairing").warning(
+                        "on_revoke hook failed for %s", label, exc_info=True
+                    )
             return True
+
+    def _record_tombstone(self, token_hash: str, label: str) -> None:
+        """Best-effort tombstone write under the lock, pruned to the
+        bounded retention first so the file never grows without bound."""
+        try:
+            entries = prune_tombstones(self._load_tombstones(), self._now())
+            recorded = record_tombstone(entries, token_hash, self._now(), label=label)
+            self._write_atomic(
+                self.tombstones_path,
+                json.dumps({"revocations": recorded}, ensure_ascii=False, indent=2) + "\n",
+            )
+        except OSError as exc:
+            import logging
+
+            logging.getLogger("herdr_brain.pairing").warning(
+                "could not write revocation tombstone: %s", exc
+            )
 
     # -- token expiry (S11) --
 

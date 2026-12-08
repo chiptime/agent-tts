@@ -131,6 +131,12 @@ EXPECTED_DIGESTS = {
     # extraction is pinned by tests/js/rail.test.js and the geometry by
     # tests/browser/test_adaptive_layout.py. Zero new static files: the
     # sw.js SHELL_ASSETS list stays untouched.
+    # Re-pinned for POST-11 (the revoke purge): the revoked 403 routes
+    # to offerRevoked (purge first, then the pairing hint), the purge
+    # seams (caches/getRegistration/sessionStorage) ride createPairingUI,
+    # a pending purge completes at boot before the first refresh, and
+    # both i18n gain pair.revoked_status/revoked_hint. pairing.js also
+    # changed (the purge flow) but was never pinned here.
     "/": "096480fb5688ed8430027ed3205d68a40d8d05a89811624ee1f95cc2a567f19a",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
@@ -179,7 +185,7 @@ EXPECTED_DIGESTS = {
     # ✕/picker wide routes, Ctrl+B, Pointer Events listeners); re-pinned
     # again for the R1 verifier fix — syncPickerAria keeps the picker's
     # aria-expanded honest on every rail/sheet state change.
-    "/app.js": "8c905484cc5de9cb189c799f2069bb7629934c07f6f4e41eb3996a1dc4d503a6",
+    "/app.js": "63c45feed5a9780b565ef9a6033c29947d6aa102d612518173f416a82c6d5c91",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -218,8 +224,8 @@ EXPECTED_DIGESTS = {
     # Re-pinned for W3-P2: the tabs.files and files.* keys (the
     # «Ficheros» workspace tab label, toolbar, empty/binary/truncated
     # notices and the diff viewer copy).
-    "/i18n/en.js": "f75e57635b83e98138538d7b8d824a73672af30b1d25cebbd3838dfe3e20c985",
-    "/i18n/es.js": "eb601d6329110234f11f05b6e48f98c38fdea3e44ecb7ee0a6f6b6b179cb57b4",
+    "/i18n/en.js": "3ff344a7284a1baeb3e26a35b33fbc01857bc2a405dffd974811a4ab064e1016",
+    "/i18n/es.js": "25c0547dce96c9a6d4c7270a2bd5aa4b5855f8b5790ccbf875e221ae99f04573",
     "/settings.js": "335f4e2aa71cdf4fa05c66cfe9450394257a0453ad806ccf37b37bf536650702",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "9b9ec591709d282c6e673770b2ffc1ed1562650104d8e8393126d186aa764165",

@@ -163,6 +163,25 @@ class SubscriptionStore:
             return True
         return False
 
+    def remove_device(self, device: str) -> List[str]:
+        """POST-11: drops every row attributed to ``device`` — the
+        revoked device's wake channels must die with its credential —
+        and returns the removed endpoints. Rows attributed to OTHER
+        devices are never touched. Idempotent: nothing left answers
+        []."""
+        self._writable()
+        doomed = [
+            endpoint
+            for endpoint, record in self._rows.items()
+            if record.device == device
+        ]
+        if not doomed:
+            return []
+        for endpoint in doomed:
+            del self._rows[endpoint]
+        self._save()
+        return doomed
+
     def record_result(self, endpoint: str, status: int) -> None:
         """One send outcome for one device (``0`` = transport failure)."""
         self._writable()

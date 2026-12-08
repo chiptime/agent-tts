@@ -62,6 +62,18 @@ DEVICE_NOT_PAIRED = "dispositivo no emparejado"
 # Distinct from NOT_PAIRED on purpose: the fix is re-pairing (or the
 # operator extending the deadline), and the PWA says which.
 DEVICE_EXPIRED = "dispositivo caducado"
+# POST-11: a token whose hash sits in a revocation tombstone. Its 403
+# carries the PURGE DIRECTIVE (the middleware adds "purge": true and
+# the X-Herdr-Purge header): the credential did not merely go missing —
+# the operator revoked this device, so the PWA must wipe its local
+# caches/storage/push before offering re-pairing. The directive is
+# born here, in the auth flow — never from page content, so an
+# interposing page cannot forge it.
+DEVICE_REVOKED = "dispositivo revocado"
+# The refusals whose 403 the middleware upgrades with the purge
+# directive. Only the revoked text belongs: "not paired" and "expired"
+# keep their bodies byte-identical to S11.
+PURGE_REFUSALS = frozenset({DEVICE_REVOKED})
 
 
 def _strip_port(host: str) -> str:
@@ -432,6 +444,13 @@ def guard(
         # "not paired" here would hide the one thing the operator set
         # up on purpose (S11.3).
         return None, DEVICE_EXPIRED
+    if needs_device and status == "revoked":
+        # POST-11: the credential was REVOKED — its hash survives in a
+        # tombstone. Distinct from "expired" on purpose: there is
+        # nothing to re-pair INTO yet without purging first, and the
+        # 403 must tell the PWA to wipe its local state (the middleware
+        # reads PURGE_REFUSALS to add the directive).
+        return None, DEVICE_REVOKED
     if needs_device and device is None:
         # Distinct from DEVICE_NOT_AUTHORISED on purpose: "not
         # authorised" is the operator's proxy allowlist, "not paired"

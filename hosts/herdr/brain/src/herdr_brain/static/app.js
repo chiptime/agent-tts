@@ -7373,11 +7373,16 @@
      * S11.3 — the recovery is the same flow) on any route opens the
      * pairing flow (Ajustes) instead of a dead-end toast — the
      * migration path the moment the first device pairs. Cheap: only
-     * 403s are read. */
+     * 403s are read. POST-11: «dispositivo revocado» with the purge
+     * directive purges the device FIRST (local work, offline-safe),
+     * then opens the same flow with the revoked hint. */
     if (!pairingUI || !resp || resp.status !== 403) return Promise.resolve(null);
     return resp.clone().json().then(function (body) {
       if (!body) return null;
-      if (pairingUI.isNotPairedResponse(body)) {
+      if (pairingUI.isRevokedResponse(body)) {
+        pairingUI.offerRevoked();
+        reopenEvents();
+      } else if (pairingUI.isNotPairedResponse(body)) {
         pairingUI.offer();
         /* B1: the credential this transport was built on (or the lack
          * of one) is no longer current — re-derive it. Idempotent: the
@@ -7502,6 +7507,17 @@
       },
       storage: localStorage,
       openSettings: openSettings,
+      /* POST-11 purge seams: the purge is browser-local work (push
+       * unsubscribe, Cache Storage, storage clear), so it needs the
+       * browser's own handles — never a fetch, offline-complete. */
+      caches: ("caches" in window) ? window.caches : null,
+      getRegistration: function () {
+        if (!("serviceWorker" in navigator)) return Promise.resolve(null);
+        return navigator.serviceWorker.getRegistration().catch(function () {
+          return null;
+        });
+      },
+      sessionStorage: sessionStorage,
       onPaired: function () {
         showToast(t("pair.paired_toast"), 4000);
         /* B1: the claim stored a NEW credential — the SSE transport
@@ -7515,6 +7531,13 @@
         reopenEvents();
       }
     });
+    /* POST-11 (S4): a pending purge from a previous session (tab died
+     * mid-purge, or the device booted offline) completes here — pure
+     * local work, no boot traffic — before the first refresh renders
+     * the card. */
+    if (pairingUI.purgePending()) {
+      pairingUI.runPurge();
+    }
     pairingUI.refresh();
   }
 

@@ -163,8 +163,10 @@ def test_valid_token_read_works_and_revoked_device_loses_read_and_write(
 ):
     """S11 refocused the F1 stance ("a revoked device keeps read
     access"): once pairing is enforced, reads carry the device
-    requirement too, so a revoked device loses BOTH doors — same 403
-    text, no restart, the tablet's pairing keeping enforcement on."""
+    requirement too, so a revoked device loses BOTH doors — no restart,
+    the tablet's pairing keeping enforcement on. POST-11 gives the
+    revoked token its OWN 403 text (the tombstone tells it apart from a
+    merely unpaired one) carrying the purge directive."""
     phone_token = pair_device(client, state_dir, label="phone")
     pair_device(client, state_dir, label="tablet")  # keeps enforcement on
     auth = {"Authorization": f"Bearer {phone_token}"}
@@ -177,10 +179,10 @@ def test_valid_token_read_works_and_revoked_device_loses_read_and_write(
 
     resp = client.get("/herd", headers=auth)
     assert resp.status_code == 403
-    assert resp.json()["detail"] == "dispositivo no emparejado"
+    assert resp.json() == {"detail": "dispositivo revocado", "purge": True}
     resp = client.post("/pane/reply", json={"pane_id": "w1:p2", "text": "go"}, headers=auth)
     assert resp.status_code == 403
-    assert resp.json()["detail"] == "dispositivo no emparejado"
+    assert resp.json() == {"detail": "dispositivo revocado", "purge": True}
 
 
 # ── AC4: the pairing exchange ────────────────────────────────────────────────

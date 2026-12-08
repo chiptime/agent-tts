@@ -17,14 +17,25 @@
   "use strict";
 
   var TOKEN_KEY = "herdr_brain_device_token";
+  /* POST-11: the pending-purge write-ahead mark (S4). It lands BEFORE
+   * any destructive purge step, so a tab dying mid-purge — or a device
+   * booting offline with the purge unfinished — retries on the next
+   * revoked 403 or boot until every step settles. */
+  var PURGE_KEY = "herdr_brain_purge_pending";
   /* The exact 403 details the server's pairing gate answers with
    * (access.py). Byte-compared so a "not paired" refusal can be told
    * apart from "host not allowed" — only the pairing ones should open
    * the pairing flow — and an expired token (its own text, S11) can be
    * told apart from a missing one: the fix is the same flow, the words
-   * to the operator are not. */
+   * to the operator are not. The revoked detail (POST-11) arrives with
+   * the purge directive {"purge": true} the auth flow itself adds —
+   * never page content — and demands the local wipe. */
   var NOT_PAIRED_DETAIL = "dispositivo no emparejado";
   var EXPIRED_DETAIL = "dispositivo caducado";
+  var REVOKED_DETAIL = "dispositivo revocado";
+  /* The purge's Cache Storage scope: only the brain's own shell
+   * caches (the sw.js CACHE_PREFIX), never the whole shared origin. */
+  var CACHE_PREFIX = "brain-shell-";
   /* EventSource and <audio> cannot send headers; these two GET
    * transports carry the credential as a query parameter instead
    * (access.py confines it there — the list here mirrors the server's
@@ -42,6 +53,13 @@
      * single source). The device label and the code are DATA — they
      * never translate. */
     var translate = options.t || null;
+    /* POST-11 purge seams: the Cache Storage and service-worker
+     * registration handles the browser owns (app.js injects them like
+     * push.js's getRegistration). All purge work is browser-local —
+     * nothing here fetches, so the purge completes offline (S4, C3). */
+    var caches_ = options.caches || null;
+    var getRegistration = options.getRegistration || null;
+    var sessionStore = options.sessionStorage || null;
 
     function tr(key, fallback) {
       if (!translate) return fallback;
@@ -57,6 +75,9 @@
     var state = { enforced: false, current: null, devices: [] };
     var offerPending = false;
     var expiredPending = false;
+    /* POST-11: this device's credential was revoked — the purge ran
+     * (or is pending) and the pairing card explains why. */
+    var revokedPending = false;
     /* Parity wave 2 S2 (O2): when OUR claim rewrote a corrupt registry,
      * the /pair answer names the backup file. The note stays rendered
      * for the session — the operator needs the name to run
@@ -111,6 +132,96 @@
       return resp.status === undefined || resp.status === 403;
     }
 
+    /* POST-11: the purge directive. Both halves must be present — the
+     * revoked detail byte-compared AND the "purge" flag the auth flow
+     * adds — so only the server-born directive ever wipes this device.
+     * The same 403-status gate as its siblings. */
+    function isRevokedResponse(resp) {
+      if (!resp || resp.detail !== REVOKED_DETAIL || resp.purge !== true) {
+        return false;
+      }
+      return resp.status === undefined || resp.status === 403;
+    }
+
+    /* ---- the local purge (POST-11) ---- */
+
+    function purgePending() {
+      try { return storage.getItem(PURGE_KEY) === "1"; } catch (err) { return false; }
+    }
+
+    /* The write-ahead mark: it MUST land before any destructive step
+     * so an interrupted purge (tab closed, battery, crash) is retried
+     * by the next boot or revoked 403 instead of left half-done. */
+    function markPurgePending() {
+      try { storage.setItem(PURGE_KEY, "1"); } catch (err) { /* private mode */ }
+    }
+
+    function runPurge() {
+      markPurgePending();
+      var failures = 0;
+
+      /* 1. The push wake channel dies with the credential. Fully
+       * browser-local: works offline, and the server-side row (any CLI
+       * revocation left behind) converges later via the push service's
+       * 410 prune. */
+      var pushStep = Promise.resolve(
+        getRegistration ? getRegistration() : null
+      ).then(function (registration) {
+        return registration && registration.pushManager
+          ? registration.pushManager.getSubscription()
+          : null;
+      }).then(function (subscription) {
+        return subscription ? subscription.unsubscribe() : true;
+      }).then(function () {}, function () { failures++; });
+
+      /* 2. The brain's own shell caches. Only the brain-shell-*
+       * namespace: the origin may carry caches this PWA does not own. */
+      var cacheStep = Promise.resolve().then(function () {
+        if (!caches_ || !caches_.keys || !caches_.delete) return null;
+        return caches_.keys().then(function (names) {
+          var doomed = (names || []).filter(function (name) {
+            return String(name).indexOf(CACHE_PREFIX) === 0;
+          });
+          var done = doomed.map(function (name) { return caches_.delete(name); });
+          return Promise.all(done).then(function () {});
+        });
+      }).catch(function () { failures++; });
+
+      return Promise.all([pushStep, cacheStep]).then(function () {
+        /* 3. The credential and every device-local trace, LAST — the
+         * clear also takes the pending mark with it, so it only runs
+         * once the best-effort steps settled, and the mark is
+         * re-written when anything failed (S4: retry until complete).
+         * Never a network call: server data and other devices are out
+         * of reach by construction. */
+        try { storage.removeItem(TOKEN_KEY); } catch (err) { /* noop */ }
+        if (sessionStore) {
+          try { sessionStore.clear(); } catch (err) { failures++; }
+        }
+        var complete = failures === 0;
+        try { storage.clear(); } catch (err) { complete = false; }
+        if (!complete) markPurgePending();
+        return complete;
+      });
+    }
+
+    /* The revoked path of the pairing offer: purge FIRST (the operator
+     * must see a clean device, not a half-wiped one), then open
+     * Ajustes with the revoked hint. Idempotent — every poll re-offers
+     * the same settled state. */
+    function offerRevoked() {
+      if (revokedPending) {
+        openSettings();
+        render();
+        return;
+      }
+      revokedPending = true;
+      runPurge().then(function () {
+        openSettings();
+        render();
+      });
+    }
+
     /* ---- rendering (the whole card lives in #pairing-box) ---- */
 
     function el(tag, className, text) {
@@ -129,6 +240,13 @@
       if (!root) return;
       clear(root);
 
+      if (revokedPending) {
+        root.appendChild(el("div", "pair-hint pair-hint-revoked",
+          tr("pair.revoked_hint",
+            "El operador revocó este dispositivo: se purgaron los datos " +
+            "locales (caché, almacenamiento y avisos push). Pide un código " +
+            "nuevo con `herdr-brain pair` y vuelve a emparejar.")));
+      }
       if (offerPending) {
         root.appendChild(el("div", "pair-hint",
           tr("pair.write_required",
@@ -155,6 +273,8 @@
       if (state.current) {
         status.textContent = tr("pair.paired_status", "📱 Emparejado como «{name}»")
           .replace("{name}", state.current);
+      } else if (revokedPending) {
+        status.textContent = tr("pair.revoked_status", "🧹 Dispositivo revocado: datos locales purgados");
       } else if (expiredPending) {
         status.textContent = tr("pair.expired_status", "🔒 Token caducado: vuelve a emparejar");
       } else if (state.enforced) {
@@ -251,8 +371,16 @@
              * the 403 IS the status payload — "unpaired" (or "your
              * token ran out") rendered locally, no device list needed.
              * The card shows the pairing form; no settings popup from
-             * here: the boot poll must not yank Ajustes open. */
+             * here: the boot poll must not yank Ajustes open. POST-11:
+             * the revoked directive purges BEFORE the payload renders
+             * — the pairing screen the operator sees is a clean one. */
             return resp.json().then(function (body) {
+              if (body && body.detail === REVOKED_DETAIL && body.purge === true) {
+                revokedPending = true;
+                return runPurge().then(function () {
+                  return { enforced: true, current: null, devices: [] };
+                });
+              }
               if (!body || (body.detail !== NOT_PAIRED_DETAIL &&
                             body.detail !== EXPIRED_DETAIL)) {
                 return null;  /* a host/origin 403 is not ours to parse */
@@ -347,6 +475,10 @@
       withQueryToken: withQueryToken,
       isNotPairedResponse: isNotPairedResponse,
       isExpiredResponse: isExpiredResponse,
+      isRevokedResponse: isRevokedResponse,
+      purgePending: purgePending,
+      runPurge: runPurge,
+      offerRevoked: offerRevoked,
       refresh: refresh,
       pair: pair,
       revoke: revokeDevice,
@@ -359,7 +491,10 @@
     createPairingUI: createPairingUI,
     TOKEN_KEY: TOKEN_KEY,
     NOT_PAIRED_DETAIL: NOT_PAIRED_DETAIL,
-    EXPIRED_DETAIL: EXPIRED_DETAIL
+    EXPIRED_DETAIL: EXPIRED_DETAIL,
+    REVOKED_DETAIL: REVOKED_DETAIL,
+    PURGE_KEY: PURGE_KEY,
+    CACHE_PREFIX: CACHE_PREFIX
   };
 
   if (typeof module !== "undefined" && module.exports) {

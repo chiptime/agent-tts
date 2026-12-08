@@ -307,11 +307,22 @@ class AccessMiddleware:
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})
                 return
-            body = json.dumps({"detail": refusal}, ensure_ascii=False).encode("utf-8")
+            # POST-11: a REVOKED token's 403 carries the purge
+            # directive — body flag plus header — born here in the auth
+            # flow, never from page content. Every other refusal keeps
+            # its body byte-identical to doc 01 §5.
+            purge = refusal in access_module.PURGE_REFUSALS
+            payload = {"detail": refusal}
+            if purge:
+                payload["purge"] = True
+            response_headers = [(b"content-type", b"application/json")]
+            if purge:
+                response_headers.append((b"x-herdr-purge", b"revoked"))
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             await send({
                 "type": "http.response.start",
                 "status": 403,
-                "headers": [(b"content-type", b"application/json")],
+                "headers": response_headers,
             })
             await send({"type": "http.response.body", "body": body})
             return
@@ -1743,6 +1754,17 @@ def create_app(
         except VapidError as exc:
             logger.error("web push misconfigured — routes answer 503: %s", exc)
             push_service_ = None
+
+    # POST-11: a device revocation prunes that device's WebPush
+    # subscriptions through the pairing store's on_revoke hook — the
+    # revoking device must not keep a live wake channel. Best-effort by
+    # design: the hook failure is logged inside PairingStore and never
+    # un-does the revocation; a CLI revocation in another process has
+    # no hook wired here and converges later (the purged phone
+    # unsubscribes browser-side, the push service answers 410, the
+    # existing GONE prune drops the row).
+    if push_service_ is not None:
+        pairing_store.on_revoke = push_service_.revoke_device
 
     # Brain messages (S13): the operator/PWA half of the walky service,
     # sharing the audit log. A corrupt ledger must not take the whole

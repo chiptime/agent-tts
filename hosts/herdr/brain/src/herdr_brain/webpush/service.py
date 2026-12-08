@@ -141,6 +141,24 @@ class WebPushService:
             self._audit_record("push.unsubscribe", str(endpoint), device or "")
         return removed
 
+    def revoke_device(self, device: str) -> list:
+        """POST-11: prune every subscription attributed to the revoked
+        ``device`` label (wired from ``PairingStore.on_revoke``).
+        Returns the removed endpoints; a corrupt store answers [] and
+        logs — the revocation is authority and must not fail on a push
+        bookkeeping error (the rows' sends already refuse loudly while
+        the store is corrupt)."""
+        try:
+            removed = self._store.remove_device(str(device or ""))
+        except Exception as exc:  # noqa: BLE001 — StoreError: never fatal here
+            logger.error(
+                "push prune for revoked device %s failed: %s", device, exc
+            )
+            return []
+        for endpoint in removed:
+            self._audit_record("push.revoke_prune", endpoint, str(device or ""))
+        return removed
+
     def subscriptions(self) -> list:
         """Endpoints, oldest first — the ``push list`` view."""
         return [record.endpoint for record in self._store.list()]

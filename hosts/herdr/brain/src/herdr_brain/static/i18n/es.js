@@ -419,6 +419,8 @@
     /* ---- device pairing ---- */
     "pair.paired_status": "📱 Emparejado como «{name}»",
     "pair.expired_status": "🔒 Token caducado: vuelve a emparejar",
+    "pair.revoked_status": "🧹 Dispositivo revocado: datos locales purgados",
+    "pair.revoked_hint": "El operador revocó este dispositivo: se purgaron los datos locales (caché, almacenamiento y avisos push). Pide un código nuevo con `herdr-brain pair` y vuelve a emparejar.",
     "pair.blocked_status": "🔒 Bloqueado: dispositivo no emparejado",
     "pair.open_status": "Sin emparejar (escritura y lectura siguen abiertas)",
     "pair.write_required": "Este brain exige un dispositivo emparejado para escribir. Pide un código con `herdr-brain pair` en la máquina y empareja aquí.",
