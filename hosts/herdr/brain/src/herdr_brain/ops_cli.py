@@ -20,6 +20,7 @@ mirrors the other CLIs: 0 did the job, 1 failure, 2 usage.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import time
@@ -38,26 +39,36 @@ DEFAULT_TAIL_LINES = 20
 # never argv, never logs, never stdout.
 SDK_TOKEN_FILE = "sdk-device-token"
 SDK_DEFAULT_TIMEOUT_S = 30
+# POST-05: a conversational `ask` turn runs LLM+tools and can
+# legitimately exceed the fast-verb budget, so it carries its own,
+# wider default. `--timeout` overrides per request, bounded below.
+SDK_ASK_DEFAULT_TIMEOUT_S = 120
+SDK_MAX_TIMEOUT_S = 600
 
 SDK_USAGE = """usage: herdr-brain sdk <verb> [args]
 
-  pair CODE [--label L] [--url URL]
+  pair CODE [--label L] [--url URL] [--timeout S]
                       spend a pairing code against POST /pair and store
                       the device bearer 0600 in <state_dir>/sdk-device-token
                       (the token is never printed)
-  herd                the whole herd as JSON (GET /sdk/v1/herd)
-  view [PANE_ID] [--modal]
+  herd [--url URL] [--timeout S]
+                      the whole herd as JSON (GET /sdk/v1/herd)
+  view [PANE_ID] [--modal] [--url URL] [--timeout S]
                       one pane's view (GET /sdk/v1/view)
-  ask TEXT [--pane ID] [--session ID] [--reset]
+  ask TEXT [--pane ID] [--session ID] [--reset] [--url URL] [--timeout S]
                       one conversational turn (POST /sdk/v1/ask)
-  approval-current    the live gate or {"approval": null}
-  approval-action GATE_ID {approve|reject}
+  approval-current [--url URL] [--timeout S]
+                      the live gate or {"approval": null}
+  approval-action GATE_ID {approve|reject} [--url URL] [--timeout S]
                       resolve a gate (POST /sdk/v1/approval/{id}/action)
 
 The client talks to the pinned /sdk/v1 surface — same handlers, auth
 and audit as the PWA's HTTP routes. Base URL: --url, HERDR_BRAIN_SDK_URL,
 or http://127.0.0.1:<HERDR_BRAIN_PORT|8741>. Bearer: HERDR_BRAIN_SDK_TOKEN
-or the file `sdk pair` wrote. Exit: 0 ok, 1 failure, 2 usage."""
+or the file `sdk pair` wrote. --timeout S caps one request in seconds
+(finite, in (0, 600]; default 30, 120 for `ask`, whose conversational
+turns run LLM+tools and can legitimately take longer). Exit: 0 ok,
+1 failure, 2 usage."""
 
 USAGE = """usage: herdr-brain <verb> [args]
 
@@ -516,11 +527,41 @@ def _sdk_query(params: dict) -> str:
     return f"?{urlencode(live)}" if live else ""
 
 
+def _sdk_timeout(args, default: float) -> tuple:
+    """Resolve the request timeout for an sdk verb: ``default`` when
+    --timeout is absent, else the given seconds — a finite positive
+    number capped at SDK_MAX_TIMEOUT_S. Returns ``(seconds, None)`` or
+    ``(None, error)``; the error is an EXIT_USAGE message."""
+    raw = getattr(args, "timeout", None)
+    if raw is None:
+        return default, None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = None
+    if (
+        value is None
+        or not math.isfinite(value)
+        or value <= 0
+        or value > SDK_MAX_TIMEOUT_S
+    ):
+        return None, (
+            f"error: --timeout must be a finite number of seconds in "
+            f"(0, {SDK_MAX_TIMEOUT_S}] (got {raw!r})"
+        )
+    return value, None
+
+
 def _sdk_call(args, environ: dict, method: str, path: str,
-              body: Optional[dict] = None) -> int:
+              body: Optional[dict] = None,
+              default_timeout: float = SDK_DEFAULT_TIMEOUT_S) -> int:
     """Shared client path: resolve and VALIDATE the base URL, resolve
     the credential, one request, verbatim JSON to stdout on success,
     `error: HTTP <status>: <detail>` on stderr with exit 1 otherwise."""
+    timeout, timeout_error = _sdk_timeout(args, default_timeout)
+    if timeout_error is not None:
+        _print(timeout_error, sys.stderr)
+        return EXIT_USAGE
     base_url = _sdk_url(args, environ)
     url_error = _sdk_base_url_error(base_url)
     if url_error is not None:
@@ -536,7 +577,7 @@ def _sdk_call(args, environ: dict, method: str, path: str,
         return EXIT_FAIL
     try:
         status, payload = _sdk_http_request(
-            method, base_url, path, token=token, body=body
+            method, base_url, path, token=token, body=body, timeout=timeout
         )
     except OSError as exc:
         _print(f"error: cannot reach the brain at {base_url}: {exc}",
@@ -558,6 +599,10 @@ def _sdk_call(args, environ: dict, method: str, path: str,
 
 
 def _sdk_verb_pair(args, environ: dict) -> int:
+    timeout, timeout_error = _sdk_timeout(args, SDK_DEFAULT_TIMEOUT_S)
+    if timeout_error is not None:
+        _print(timeout_error, sys.stderr)
+        return EXIT_USAGE
     base_url = _sdk_url(args, environ)
     url_error = _sdk_base_url_error(base_url)
     if url_error is not None:
@@ -566,7 +611,7 @@ def _sdk_verb_pair(args, environ: dict) -> int:
     body = {"code": args.code, "label": args.label or "sdk-cli"}
     try:
         status, payload = _sdk_http_request(
-            "POST", base_url, "/pair", body=body
+            "POST", base_url, "/pair", body=body, timeout=timeout
         )
     except OSError as exc:
         _print(f"error: cannot reach the brain at {base_url}: {exc}",
@@ -616,7 +661,10 @@ def _sdk_verb_ask(args, environ: dict) -> int:
         "session_id": getattr(args, "session", None),
         "reset": bool(getattr(args, "reset", False)),
     }
-    return _sdk_call(args, environ, "POST", "/sdk/v1/ask", body=body)
+    return _sdk_call(
+        args, environ, "POST", "/sdk/v1/ask", body=body,
+        default_timeout=SDK_ASK_DEFAULT_TIMEOUT_S,
+    )
 
 
 def _sdk_verb_approval_current(args, environ: dict) -> int:
@@ -738,22 +786,30 @@ def build_parser():
     sdk_pair.add_argument("code")
     sdk_pair.add_argument("--label", default=None)
     sdk_pair.add_argument("--url", default=None)
-    sdk_sub.add_parser("herd").add_argument("--url", default=None)
+    sdk_pair.add_argument("--timeout", default=None)
+    sdk_herd = sdk_sub.add_parser("herd")
+    sdk_herd.add_argument("--url", default=None)
+    sdk_herd.add_argument("--timeout", default=None)
     sdk_view = sdk_sub.add_parser("view")
     sdk_view.add_argument("pane_id", nargs="?", default=None)
     sdk_view.add_argument("--modal", action="store_true")
     sdk_view.add_argument("--url", default=None)
+    sdk_view.add_argument("--timeout", default=None)
     sdk_ask = sdk_sub.add_parser("ask")
     sdk_ask.add_argument("text")
     sdk_ask.add_argument("--pane", default=None)
     sdk_ask.add_argument("--session", default=None)
     sdk_ask.add_argument("--reset", action="store_true")
     sdk_ask.add_argument("--url", default=None)
-    sdk_sub.add_parser("approval-current").add_argument("--url", default=None)
+    sdk_ask.add_argument("--timeout", default=None)
+    sdk_approval_current = sdk_sub.add_parser("approval-current")
+    sdk_approval_current.add_argument("--url", default=None)
+    sdk_approval_current.add_argument("--timeout", default=None)
     sdk_action = sdk_sub.add_parser("approval-action")
     sdk_action.add_argument("gate_id")
     sdk_action.add_argument("decision")
     sdk_action.add_argument("--url", default=None)
+    sdk_action.add_argument("--timeout", default=None)
     skills_parser = sub.add_parser("skills")
     skills_sub = skills_parser.add_subparsers(dest="skills_verb")
     skills_sync_p = skills_sub.add_parser("sync")

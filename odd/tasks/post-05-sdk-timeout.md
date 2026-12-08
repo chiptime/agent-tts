@@ -1,0 +1,21 @@
+# POST-05: `herdr-brain sdk ask` timeout
+
+Objective: stop `herdr-brain sdk ask` from timing out on conversational turns that exceed the 30 s fast-verb budget — per-verb defaults (120 s for `ask`), an optional `--timeout` flag on every sdk verb, strict validation, propagation to `_sdk_http_request`.
+Branch: `fix/post-05-sdk-timeout` (base `main` @ `c3225fd`) · Delivery: single work-unit commit on the feature branch, then fleet verifier · Test runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest` (unit/API separated from browser/e2e per C4).
+
+## Specs
+
+- **S1**: Raise the default timeout of `sdk ask` to `120` s via `SDK_ASK_DEFAULT_TIMEOUT_S = 120`, keeping `SDK_DEFAULT_TIMEOUT_S = 30` for the other fast verbs (`herd`, `view`, `pair`, `approval-current`, `approval-action`). Brief verbatim: "Subir el timeout por defecto de `sdk ask` a **`120 s`** (`SDK_ASK_DEFAULT_TIMEOUT_S = 120`), manteniendo `SDK_DEFAULT_TIMEOUT_S = 30` para los demás verbos rápidos (`herd`, `view`, `pair`, `approval-current`, `approval-action`)."
+- **S2**: Add an optional **`--timeout <segundos>`** flag to the verbs of `herdr-brain sdk` and document it in `SDK_USAGE`. Brief verbatim: "Añadir el flag opcional **`--timeout <segundos>`** a los verbos de `herdr-brain sdk` (y documentarlo en `SDK_USAGE`)".
+- **S3**: Strict flag validation: a finite, positive, bounded number of seconds (chosen: `(0, 600]`), rejecting `<=0`, `NaN`, `inf`, and non-numeric values with exit code 2 (`EXIT_USAGE`) and a stderr message, with no HTTP request issued. Brief verbatim: "con validación estricta (número finito positivo acotado, p. ej. `1..600` o `>0` rechazando `<=0`/`NaN`/`inf` con exit code 2 `EXIT_USAGE`)."
+- **S4**: Propagate the resolved timeout from `_sdk_call` (and `_sdk_verb_pair` where applicable) into `_sdk_http_request(..., timeout=...)`. Brief verbatim: "Propagar el timeout resuelto desde `_sdk_call` (y `_sdk_verb_pair` si aplica) hacia `_sdk_http_request(..., timeout=...)`."
+- **S5**: Contracts (roadmap): C1 no token/credential leaks; C2 do NOT touch `hosts/herdr/brain/src/herdr_brain/static/`; C4 tests run from `hosts/herdr/brain/` via `uv run --extra dev python -m pytest` (unit/API separate from browser/e2e); C5 work only in this worktree; C6 keep the configured model.
+
+## Tasks
+
+- T1 (S1-S5, route: inline): RED tests in `hosts/herdr/brain/tests/test_sdk.py` (new `TestSdkCliTimeout`; `_stub_http` records `timeout` kwarg) → GREEN implementation in `hosts/herdr/brain/src/herdr_brain/ops_cli.py` (constants, `_sdk_timeout` resolver, flag on all six subparsers, propagation in `_sdk_call` + `_sdk_verb_pair`, `SDK_USAGE` doc) → focused tests + C4 unit/API suite → single work-unit commit on `fix/post-05-sdk-timeout`. **Evidence**: RED observed (`AttributeError: SDK_ASK_DEFAULT_TIMEOUT_S`); `tests/test_sdk.py` 49/49 green after implementation; C4 suite `5226 passed, 1 failed` — the sole failure is the documented baseline `test_an_accepted_encoded_query_token_is_redacted` (`KeyError: raw_path`, server-side, untouched by this diff). Two argparse-behavior notes pinned in tests: `--timeout -inf` is refused by argparse itself (SystemExit 2, same contract as an unknown subverb); `--timeout=-inf` reaches the handler and returns EXIT_USAGE 2.
+
+## Log
+
+- L1 (2026-12-08, verbatim origin): fleet dossier `~/.local/state/herdr-fleet/parity-post/dossiers/sdktimeout.md` — "Fix operativo de **POST-05 (`herdr-brain sdk ask` timeout)** del roadmap `odd/roadmaps/parity-post/ROADMAP.md` (tipo: `bug`, bajo riesgo, comportamiento ya acordado por el operador)." Live evidence 2026-11-29: `herd` fast, `ask` exhausts `SDK_DEFAULT_TIMEOUT_S = 30` because an LLM+tools conversational turn can exceed 30 s. Operator behavior agreed in the brief; no approval pause needed.
+- L2 (2026-12-08, verifier verdict): independent fleet verifier `sdktimeout-v` (read-only over `41d0196`) returned **PASS S1-S5, no blockers**: 49/49 `test_sdk.py` + 46/46 independent probes — `ask` default 120, other verbs 30, `--timeout` present on all 6 subparsers rejecting `0`/`-1`/`nan`/`inf`/`601`/`abc` with exit 2 and no HTTP emitted, timeout propagated in both `_sdk_call` and `_sdk_verb_pair`, protected routes untouched. Docs-only commit records this verdict; no code change.

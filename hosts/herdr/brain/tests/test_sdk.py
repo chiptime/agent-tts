@@ -569,11 +569,11 @@ class TestSdkCli:
     def _stub_http(monkeypatch, status=200, payload=b"{}", calls=None):
         from herdr_brain import ops_cli
 
-        def fake(method, url, path, *, token=None, body=None):
+        def fake(method, url, path, *, token=None, body=None, timeout=None):
             if calls is not None:
                 calls.append({
                     "method": method, "url": url, "path": path,
-                    "token": token, "body": body,
+                    "token": token, "body": body, "timeout": timeout,
                 })
             return status, payload
 
@@ -767,7 +767,7 @@ class TestSdkCli:
     def test_unreachable_brain_exit_1(self, tmp_path, monkeypatch, capsys):
         from herdr_brain import ops_cli
 
-        def boom(method, url, path, *, token=None, body=None):
+        def boom(method, url, path, *, token=None, body=None, timeout=None):
             raise OSError("connection refused")
 
         monkeypatch.setattr(ops_cli, "_sdk_http_request", boom)
@@ -906,3 +906,142 @@ class TestSdkCli:
         with pytest.raises(SystemExit) as excinfo:
             ops_cli.main(["sdk", "bogus"], env=self._env(tmp_path))
         assert excinfo.value.code == 2
+
+
+class TestSdkCliTimeout:
+    """POST-05: per-verb default timeouts (30 s fast verbs, 120 s
+    `ask` — a conversational turn runs LLM+tools and can legitimately
+    exceed the fast-verb budget), the optional --timeout flag on every
+    sdk verb, strict finite-positive-bounded validation with the
+    EXIT_USAGE contract, and propagation into
+    `_sdk_http_request(..., timeout=...)`."""
+
+    def test_ask_default_timeout_is_120_and_fast_verbs_stay_30(
+        self, tmp_path, monkeypatch
+    ):
+        from herdr_brain import ops_cli
+
+        assert ops_cli.SDK_ASK_DEFAULT_TIMEOUT_S == 120
+        assert ops_cli.SDK_DEFAULT_TIMEOUT_S == 30
+        calls: list = []
+        TestSdkCli._stub_http(monkeypatch, calls=calls)
+        TestSdkCli._write_token(tmp_path)
+        env = TestSdkCli._env(tmp_path)
+        assert ops_cli.main(["sdk", "ask", "hola"], env=env) == 0
+        assert calls[-1]["timeout"] == 120
+        assert ops_cli.main(["sdk", "herd"], env=env) == 0
+        assert calls[-1]["timeout"] == 30
+        assert ops_cli.main(
+            ["sdk", "approval-action", "gate_1", "approve"], env=env
+        ) == 0
+        assert calls[-1]["timeout"] == 30
+
+    def test_timeout_flag_propagates_from_sdk_call_and_verb_pair(
+        self, tmp_path, monkeypatch
+    ):
+        from herdr_brain import ops_cli
+
+        calls: list = []
+        TestSdkCli._stub_http(
+            monkeypatch,
+            payload=b'{"token": "fresh", "label": "sdk-cli"}',
+            calls=calls,
+        )
+        TestSdkCli._write_token(tmp_path)
+        env = TestSdkCli._env(tmp_path)
+        assert ops_cli.main(
+            ["sdk", "ask", "hola", "--timeout", "90"], env=env
+        ) == 0
+        assert calls[-1]["timeout"] == 90
+        assert ops_cli.main(
+            ["sdk", "herd", "--timeout", "7.5"], env=env
+        ) == 0
+        assert calls[-1]["timeout"] == 7.5
+        # `_sdk_verb_pair` bypasses `_sdk_call` and carries the flag too.
+        assert ops_cli.main(
+            ["sdk", "pair", "ABCD-1234", "--timeout", "5"], env=env
+        ) == 0
+        assert calls[-1]["timeout"] == 5
+
+    def test_timeout_flag_accepted_on_every_sdk_verb(
+        self, tmp_path, monkeypatch
+    ):
+        from herdr_brain import ops_cli
+
+        calls: list = []
+        TestSdkCli._stub_http(
+            monkeypatch,
+            payload=b'{"token": "fresh", "label": "sdk-cli"}',
+            calls=calls,
+        )
+        TestSdkCli._write_token(tmp_path)
+        env = TestSdkCli._env(tmp_path)
+        argvs = [
+            ["sdk", "herd", "--timeout", "4"],
+            ["sdk", "view", "--timeout", "4"],
+            ["sdk", "ask", "hola", "--timeout", "4"],
+            ["sdk", "approval-current", "--timeout", "4"],
+            ["sdk", "approval-action", "gate_1", "approve", "--timeout", "4"],
+            ["sdk", "pair", "ABCD-1234", "--timeout", "4"],
+        ]
+        for argv in argvs:
+            assert ops_cli.main(argv, env=env) == 0, argv
+            assert calls[-1]["timeout"] == 4, argv
+
+    def test_invalid_timeout_values_are_usage_exit_2(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        from herdr_brain import ops_cli
+
+        calls: list = []
+        TestSdkCli._stub_http(monkeypatch, calls=calls)
+        TestSdkCli._write_token(tmp_path)
+        env = TestSdkCli._env(tmp_path)
+        # Values argparse itself refuses to bind after a flag ("expected
+        # one argument") still exit 2 — argparse's own usage refusal,
+        # same contract as an unknown subverb.
+        with pytest.raises(SystemExit) as excinfo:
+            ops_cli.main(["sdk", "herd", "--timeout", "-inf"], env=env)
+        assert excinfo.value.code == 2
+        assert calls == []
+        for bad in ("0", "-3", "nan", "inf", "abc", "601"):
+            rc = ops_cli.main(
+                ["sdk", "herd", "--timeout", bad], env=env
+            )
+            assert rc == 2, bad
+            err = capsys.readouterr().err
+            assert "timeout" in err.lower(), bad
+            # No request is issued for an invalid timeout.
+            assert calls == [], bad
+        # The same contract through `_sdk_verb_pair`.
+        rc = ops_cli.main(
+            ["sdk", "pair", "ABCD-1234", "--timeout", "nan"], env=env
+        )
+        assert rc == 2
+        assert calls == []
+        # The `--opt=value` form reaches the handler for any value.
+        rc = ops_cli.main(
+            ["sdk", "herd", "--timeout=-inf"], env=env
+        )
+        assert rc == 2
+        assert "timeout" in capsys.readouterr().err.lower()
+        assert calls == []
+
+    def test_timeout_boundaries_are_accepted(self, tmp_path, monkeypatch):
+        from herdr_brain import ops_cli
+
+        calls: list = []
+        TestSdkCli._stub_http(monkeypatch, calls=calls)
+        TestSdkCli._write_token(tmp_path)
+        env = TestSdkCli._env(tmp_path)
+        for value in ("0.5", "600"):
+            assert ops_cli.main(
+                ["sdk", "view", "--timeout", value], env=env
+            ) == 0, value
+            assert calls[-1]["timeout"] == float(value), value
+
+    def test_sdk_usage_documents_the_timeout_flag(self):
+        from herdr_brain import ops_cli
+
+        assert "--timeout" in ops_cli.SDK_USAGE
+        assert "120" in ops_cli.SDK_USAGE
