@@ -4122,16 +4122,25 @@
           var button = document.createElement("button");
           button.type = "button";
           button.setAttribute("data-index", String(option.index));
+          var structuredOption = (structured.options || [])[option.index];
           if (dialogMultiSelection) {
-            /* The checkbox rows carry their terminal state; the toggle
-             * is local and posts nothing. */
-            button.setAttribute(
-              "aria-pressed", String(option.checked === true));
+            if (!structuredOption || structuredOption.checked == null) {
+              /* POST-06B: the walk/submit row of a multiselect (checked
+               * null) is not a checkbox — a dead checkbox-lookalike
+               * invites a tap that can never do anything. Render it
+               * disabled; the card's own submit button is the commit
+               * affordance (doc S7). */
+              button.disabled = true;
+            } else {
+              /* The checkbox rows carry their terminal state; the toggle
+               * is local and posts nothing. */
+              button.setAttribute(
+                "aria-pressed", String(option.checked === true));
+            }
           }
           /* A free-text row opens the card's editor on tap (S3): it
            * never posts by itself — the typed answer goes out as
            * {option, text} from the editor's explicit send. */
-          var structuredOption = (structured.options || [])[option.index];
           if (structuredOption && structuredOption.free_text === true) {
             button.setAttribute("data-free-text", "1");
           }
@@ -4179,6 +4188,23 @@
           dialogButtonsBox.insertBefore(
             abortCard, dialogButtonsBox.firstChild);
           setDialogStatus(window.Dialogs.wizardChangedMessage());
+        }
+      } else if (dialogMultiSelection &&
+                 window.Dialogs.isMultiselect(structured)) {
+        /* POST-06B: the v2.1.328 dialog flips its boxes WITHOUT moving
+         * the fingerprint (POST-06 pins that invariance), so a re-read
+         * of the SAME dialog lands here and the marks must follow the
+         * agent's rendered screen. Locally-edited boxes keep their mark
+         * until the submit resolves (per-box merge, doc S2/S9). */
+        if (dialogMultiSelection.sync(structured.options)) {
+          var boxes = dialogButtonsBox.querySelectorAll("button[data-index]");
+          for (var bi = 0; bi < boxes.length; bi++) {
+            var boxIndex = parseInt(boxes[bi].getAttribute("data-index"), 10);
+            if (!isNaN(boxIndex)) {
+              boxes[bi].setAttribute(
+                "aria-pressed", String(dialogMultiSelection.isSelected(boxIndex)));
+            }
+          }
         }
       }
       dialogButtonsBox.classList.remove("hidden");
@@ -4548,6 +4574,9 @@
       })
       .then(function (result) {
         if (result.ok) {
+          /* The choreography consumed the selection: the agent's screen
+           * is the truth from now on (per-box merge, doc S2/S9). */
+          dialogMultiSelection.settle();
           setDialogStatus(window.Dialogs.statusFor({ ok: true }, labels));
           /* F7d fix: a verified answer consumed the picker — the held
            * modal card must not outlive it. */

@@ -124,6 +124,42 @@ test("choicesPayload: the exact body the endpoint expects", () => {
     { pane_id: "w1:p3", fingerprint: "m1234", choices: [0, 2] });
 });
 
+/* POST-06B (S2): the v2.1.328 dialog flips its boxes WITHOUT moving the
+ * fingerprint, so the card re-reads the SAME dialog constantly and the
+ * model re-syncs from the agent's fresh state. Per-box merge: a box the
+ * user tapped keeps its local mark until the submit resolves. */
+
+test("selectionModel sync: untouched boxes follow the agent's fresh state", () => {
+  const model = Dialogs.selectionModel(MULTI.options);
+  const fresh = MULTI.options.map((option, index) =>
+    index === 0 ? { ...option, checked: true } : { ...option });
+  assert.equal(model.sync(fresh), true);
+  assert.deepEqual(model.choices(), [0, 1]);
+});
+
+test("selectionModel sync: a locally-edited box keeps its mark until settle", () => {
+  const model = Dialogs.selectionModel(MULTI.options);
+  model.toggle(0);  // Cheese tapped locally (seed unchecked → mark on)
+  const fresh = MULTI.options.map(
+    (option) => ({ ...option, checked: false }));  // the agent shows all boxes OFF
+  assert.equal(model.sync(fresh), true);
+  assert.equal(model.isSelected(0), true);   // the local edit wins
+  assert.equal(model.isSelected(1), false);  // the untouched box follows the agent
+  assert.equal(model.sync(fresh), false);    // nothing new to adopt
+  model.settle();  // the submit resolved: every pending edit is consumed
+  assert.equal(model.sync(fresh), true);
+  assert.equal(model.isSelected(0), false);  // now the agent wins
+});
+
+test("selectionModel sync: no drift reports false and null rows stay null", () => {
+  const model = Dialogs.selectionModel(MULTI.options);
+  const fresh = MULTI.options.map((option) => ({ ...option }));
+  assert.equal(model.sync(fresh), false);
+  assert.deepEqual(model.choices(), [1]);
+  /* The submit row is not a checkbox: sync never adopts into it. */
+  assert.equal(model.isSelected(3), false);
+});
+
 test("submitLabel: explicit submit chrome, translated when injected", () => {
   assert.equal(Dialogs.submitLabel(), "Enviar selección");
 });

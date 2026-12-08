@@ -11,7 +11,9 @@ digit row.
 from __future__ import annotations
 
 import json
+import time
 
+import pytest
 from playwright.sync_api import expect
 
 BLOCKED_CLAUDE = [
@@ -164,3 +166,164 @@ def test_a_digit_tap_posts_that_digit(karaoke_app):
         page.locator('#pane-keys button[data-key="3"]').click()
 
     assert json.loads(captured.value.post_data) == {"pane_id": "w1:p3", "keys": ["3"]}
+
+
+# POST-06B: the REAL Claude Code v2.1.328 multiselect (the shape
+# fixtures/dialogs/claude-multi-v21328.txt pins server-side). Four
+# checkbox rows plus the UNNUMBERED Submit row the walk commits on.
+MULTI_V2 = {
+    "agent": "claude",
+    "kind": "multiselect",
+    "question": "¿Qué tipos de pruebas quieres ejecutar en este repo?",
+    "options": [
+        {
+            "label": "Engine (pytest)",
+            "description": "Tests del motor TTS Python en engine/",
+            "checked": False,
+        },
+        {
+            "label": "Herdr Brain",
+            "description": "Tests unitarios/API y JS de hosts/herdr/brain",
+            "checked": False,
+        },
+        {
+            "label": "TTS plugin (Bash)",
+            "description": "Suite Bash de hosts/herdr/tts-plugin",
+            "checked": False,
+        },
+        {"label": "Type something", "description": "", "checked": False},
+        {"label": "Submit", "description": "", "checked": None},
+    ],
+    "fingerprint": "fp-multi-v2",
+    "recipe": "keys",
+}
+
+VIEW_MULTI = {
+    "status": {"active": True, "pane_id": "w1:p3", "agent": "claude",
+               "agent_status": "blocked"},
+    "screen": "multiselect",
+    "transcript": None,
+    "structured": MULTI_V2,
+    "pending": {"detected": True, "kind": "question", "excerpt": "multiselect"},
+}
+
+
+def _view_reads(harness):
+    return [r for r in harness.requests if r.url.endswith("/view")]
+
+
+def _wait_for_view_reads(harness, minimum):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if len(_view_reads(harness)) >= minimum:
+            return
+        harness.page.wait_for_timeout(250)
+    pytest.fail("the PWA never re-read /view")
+
+
+def test_multiselect_marks_follow_the_agent_repaint(karaoke_app):
+    """The v2.1.328 dialog flips ``[ ]``→``[✔]`` WITHOUT moving the
+    fingerprint (POST-06 pins that invariance on purpose), so the card
+    must re-sync its marks from every re-read — a box the AGENT checked
+    shows checked even though the dialog identity never changed."""
+    harness = karaoke_app()
+    harness.respond("/herd", BLOCKED_CLAUDE)
+    harness.respond("/view", VIEW_MULTI, query=("pane_id",))
+    harness.respond("/pane/permission", {"pending": None}, query=("pane_id",))
+    page = harness.load().page
+
+    reads = len(_view_reads(harness))
+    engine = page.locator('#dialog-buttons button[data-index="0"]')
+    expect(engine).to_have_attribute("aria-pressed", "false")
+
+    flipped = {
+        **MULTI_V2,
+        "options": [
+            {**MULTI_V2["options"][0], "checked": True},
+            *MULTI_V2["options"][1:],
+        ],
+    }
+    harness.respond(
+        "/view", {**VIEW_MULTI, "structured": flipped}, query=("pane_id",))
+    _wait_for_view_reads(harness, reads + 1)
+
+    expect(engine).to_have_attribute("aria-pressed", "true")
+
+
+def test_multiselect_local_edit_survives_a_same_fingerprint_repaint(karaoke_app):
+    """Per-box merge (doc S2/S9): a box the user tapped keeps its mark
+    on the next same-fingerprint re-read, while untouched boxes follow
+    the agent."""
+    harness = karaoke_app()
+    harness.respond("/herd", BLOCKED_CLAUDE)
+    harness.respond("/view", VIEW_MULTI, query=("pane_id",))
+    harness.respond("/pane/permission", {"pending": None}, query=("pane_id",))
+    page = harness.load().page
+
+    reads = len(_view_reads(harness))
+    engine = page.locator('#dialog-buttons button[data-index="0"]')
+    herdr = page.locator('#dialog-buttons button[data-index="1"]')
+    herdr.click()  # local mark, nothing posted
+    expect(herdr).to_have_attribute("aria-pressed", "true")
+
+    flipped = {
+        **MULTI_V2,
+        "options": [
+            {**MULTI_V2["options"][0], "checked": True},
+            *MULTI_V2["options"][1:],
+        ],
+    }
+    harness.respond(
+        "/view", {**VIEW_MULTI, "structured": flipped}, query=("pane_id",))
+    _wait_for_view_reads(harness, reads + 1)
+
+    expect(engine).to_have_attribute("aria-pressed", "true")
+    expect(herdr).to_have_attribute("aria-pressed", "true")
+
+
+def test_multiselect_walk_row_renders_disabled(karaoke_app):
+    """Doc S7: the unnumbered Submit walk-row (checked null) is not a
+    checkbox — a dead checkbox-lookalike would invite a tap that can
+    never do anything. The card's own «Enviar selección» is the commit
+    affordance; the walk-row stays visible as a disabled row."""
+    page = _load(karaoke_app, view=VIEW_MULTI).page
+
+    walk_row = page.locator('#dialog-buttons button[data-index="4"]')
+    expect(walk_row).to_be_disabled()
+    expect(walk_row).to_contain_text("Submit")
+    assert walk_row.get_attribute("aria-pressed") is None
+    # Every real checkbox row stays enabled and toggle-styled.
+    enabled = page.locator(
+        '#dialog-buttons button[data-index]:not([data-index="4"])')
+    for index in range(enabled.count()):
+        assert enabled.nth(index).is_enabled()
+
+
+def test_multiselect_tap_posts_nothing_and_submit_posts_the_selection(karaoke_app):
+    """Doc S1/S3: a checkbox tap is LOCAL state only — the selection
+    reaches the agent ONLY on Submit, as one exact {choices} POST."""
+    harness = karaoke_app()
+    harness.respond("/herd", BLOCKED_CLAUDE)
+    harness.respond("/view", VIEW_MULTI, query=("pane_id",))
+    harness.respond("/pane/permission", {"pending": None}, query=("pane_id",))
+    harness.respond(
+        "/pane/dialog/answer", {"ok": True, "choices": [0, 2]}, method="POST")
+    page = harness.load().page
+
+    page.locator('#dialog-buttons button[data-index="0"]').click()
+    page.locator('#dialog-buttons button[data-index="2"]').click()
+    # A wire-per-tap design (Plan B, out of scope) would have posted by now.
+    page.wait_for_timeout(400)
+    posts = [r for r in harness.requests
+             if r.method == "POST" and r.url.endswith("/pane/dialog/answer")]
+    assert posts == []
+
+    with page.expect_request(
+        lambda request: request.url.endswith("/pane/dialog/answer")
+        and request.method == "POST"
+    ) as captured:
+        page.locator("#dialog-buttons button[data-submit]").click()
+
+    assert json.loads(captured.value.post_data) == {
+        "pane_id": "w1:p3", "fingerprint": "fp-multi-v2", "choices": [0, 2],
+    }

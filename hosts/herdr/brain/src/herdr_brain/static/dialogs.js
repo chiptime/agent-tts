@@ -86,20 +86,54 @@
   /* The local selection state, seeded from the terminal's own checked
    * glyphs. Rows without a checkbox (the submit row, checked == null)
    * are never selectable. Owns no payload or network surface of its
-   * own: only choicesPayload below turns a selection into a POST. */
+   * own: only choicesPayload below turns a selection into a POST.
+   *
+   * POST-06B: the v2.1.328 dialog flips its boxes WITHOUT moving the
+   * fingerprint (POST-06 pins that invariance so the server's
+   * choreography works), so the card re-reads the SAME dialog on every
+   * poll beat. `sync` adopts the agent's fresh checked state for every
+   * box without a PENDING local edit — the marks follow the agent's
+   * rendered screen, not only local optimism — while a box the user
+   * tapped keeps its mark until the submit resolves (`settle`). */
   function selectionModel(options) {
     var state = (options || []).map(function (option) {
       return option && option.checked === true;
     });
+    var edited = (options || []).map(function () { return false; });
     return {
       toggle: function (index) {
         if (index >= 0 && index < state.length &&
             options[index] && options[index].checked != null) {
           state[index] = !state[index];
+          edited[index] = true;
         }
       },
       isSelected: function (index) {
         return state[index] === true;
+      },
+      /* Follow the agent's fresh options for untouched boxes; checkbox
+       * rows only (a checked == null row is never adopted into).
+       * Returns whether any mark changed. */
+      sync: function (freshOptions) {
+        var changed = false;
+        var fresh = freshOptions || [];
+        var shared = Math.min(state.length, fresh.length);
+        for (var i = 0; i < shared; i++) {
+          if (edited[i] || !options[i] || options[i].checked == null) {
+            continue;
+          }
+          var agentChecked = !!(fresh[i] && fresh[i].checked === true);
+          if (state[i] !== agentChecked) {
+            state[i] = agentChecked;
+            changed = true;
+          }
+        }
+        return changed;
+      },
+      /* The submit resolved: the agent's screen is the truth from now
+       * on, so every pending local edit is consumed. */
+      settle: function () {
+        for (var i = 0; i < edited.length; i++) edited[i] = false;
       },
       choices: function () {
         var out = [];

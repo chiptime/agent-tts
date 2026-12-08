@@ -185,7 +185,9 @@ EXPECTED_DIGESTS = {
     # ✕/picker wide routes, Ctrl+B, Pointer Events listeners); re-pinned
     # again for the R1 verifier fix — syncPickerAria keeps the picker's
     # aria-expanded honest on every rail/sheet state change.
-    "/app.js": "45602191bac06764c1e334c3b245c8f7190844940607b4d641b03474ef62b5bd",
+    # POST-06B: re-pinned for the multiselect card (same-fingerprint
+    # mark re-sync + disabled walk row) — see /dialogs.js below.
+    "/app.js": "8de44533f64e8a43a012f7dd4be5b8604eaa26bd39d4f4a32703e7eb849dfbbe",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -198,7 +200,11 @@ EXPECTED_DIGESTS = {
     # card in app.js. Re-pinned for POST-09 (agy 1.5.18, live-verified
     # 2026-11-26): antigravity/agy join MODEL_SWITCH_COMMANDS (/model)
     # and antigravity joins CATALOG_HARNESSES.
-    "/dialogs.js": "2390a1a928101ee909d6a16e39fd9c0976c61a459422093fd7c588ffa830e6d9",
+    # POST-06B: app.js + dialogs.js re-pinned for the v2.1.328
+    # multiselect card — same-fingerprint mark re-sync (selectionModel
+    # sync/settle + the same-identity repaint branch) and the disabled
+    # walk-row rendering.
+    "/dialogs.js": "cce8801dd912343a90bde4a7fcb9bfdcd60f1e4ebf03c30ed9077ae801725c27",
     "/herd-group.js": "de284c825e3c99aef07db2dd53198484ec8b7ceba94dd97dbbae0303560df399",
     "/toast.js": "cbccb72b22530ff8f83250bebd8d498ca20977db9536aa094aa759bb9632357e",
     "/reader.js": "b99edccdba5adb1c407ebc3064f7045214c0152677a1da2cfa2c388393792989",
