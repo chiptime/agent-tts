@@ -667,3 +667,52 @@ def test_voice_hold_without_device_keeps_the_voice_fallback():
     outcome = json.loads(tools.answer_hold("dale", turn_text="dale"))
     assert outcome["outcome"] == "answered"
     assert broker.get(held.request_id).decided_by == "voice"
+
+
+# -- app shutdown wiring (hook_socket.stop) -------------------------------------
+
+
+def test_app_shutdown_stops_the_hook_socket(tmp_path, monkeypatch):
+    """create_app must register hook_socket.stop for lifespan shutdown.
+    FastAPI removed add_event_handler, so the old ``hasattr`` guard
+    silently dropped the registration and the unix hook socket (its
+    accept thread and socket path) leaked past shutdown — the same
+    router-level wiring loadmon.stop already uses. The socket instance
+    is not exposed on app.state, so a spy subclass records the stop
+    call and the real-side effects are asserted directly."""
+    created = []
+
+    class _SpyHookSocketServer(HookPermissionSocketServer):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.stop_calls = 0
+            created.append(self)
+
+        def stop(self):
+            self.stop_calls += 1
+            super().stop()
+
+    monkeypatch.setattr(
+        server_module, "HookPermissionSocketServer", _SpyHookSocketServer
+    )
+    state_dir = tmp_path / "state"
+    app = server_module.create_app(
+        settings=Settings(
+            **{
+                **_route_settings_kwargs(),
+                "state_dir": str(state_dir),
+                "audio_dir": str(tmp_path / "audio"),
+            }
+        )
+    )
+    socket_path = default_socket_path(state_dir)
+    assert socket_path.exists()  # started eagerly at create_app time
+
+    with TestClient(app):
+        pass  # lifespan: startup + shutdown
+
+    assert len(created) == 1
+    assert created[0].stop_calls == 1
+    assert created[0]._stopping.is_set()
+    assert created[0]._thread is not None and not created[0]._thread.is_alive()
+    assert not socket_path.exists()  # real stop unlinks the unix path

@@ -74,7 +74,14 @@ def test_an_accepted_encoded_query_token_is_redacted(
     with client.stream("GET", "/events?device%5Ftoken=" + token) as resp:
         assert resp.status_code == 200
 
-    scope = {"path": "/events", "query_string": ("device%5Ftoken=" + token).encode()}
+    # The REAL uvicorn h11 scope shape: raw_path is the raw request-target
+    # path bytes (pre-unquote) and path is its unquoted str —
+    # get_path_with_query_string reads scope["raw_path"] directly.
+    scope = {
+        "path": "/events",
+        "raw_path": b"/events",
+        "query_string": ("device%5Ftoken=" + token).encode(),
+    }
     record = logging.LogRecord(
         "uvicorn.access", logging.INFO, __file__, 1,
         '%s - "%s %s HTTP/%s" %d',

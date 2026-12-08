@@ -1996,8 +1996,12 @@ def create_app(
     app.state.watcher = watcher
     app.state.send_tracker = send_tracker
     app.state.hook_broker = hook_broker_
-    if hook_socket is not None and hasattr(app, "add_event_handler"):
-        app.add_event_handler("shutdown", hook_socket.stop)
+    if hook_socket is not None:
+        # Same router-level API as loadmon.stop below: FastAPI removed
+        # add_event_handler, and the old hasattr guard silently dropped
+        # this registration, leaking the hook socket's accept thread
+        # and unix path past shutdown.
+        app.router.on_shutdown.append(hook_socket.stop)
     app.state.daemon_watcher = daemon_watcher
     app.state.loadmon = loadmon
     if hasattr(loadmon, "stop"):
