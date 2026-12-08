@@ -1,0 +1,10 @@
+Switch Model
+
+  Search: Hydrogen
+          ────────────────────
+
+> Gemini 4 Hydrogen (current)
+
+Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Clear search
+
+🤖 Gemini 4 Neon (Medium) | 📁 /tmp/opencode | 📊 Tokens: 0 (0%) | ⚡ Quotas: [ Gemini: 11% ↻ 58m (sem: 66%) | 3P: 100%

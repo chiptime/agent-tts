@@ -88,6 +88,15 @@ CORPUS = {
         # claim, nor destabilize, the picker's identity.
         "agy-model-picker.txt",
         "agy-model-picker-moved.txt",
+        # POST-09 fix (LIVE 2026-11-30, agy 1.5.20): the panel BELOW the
+        # family rows varies with the highlighted row — `Orchestrator`
+        # paints a Planner/Executor section with its own footer,
+        # single-effort models paint no section at all, and a Search
+        # query collapses the list to one row with `esc Clear search`.
+        # See provenance.md.
+        "agy-model-picker-orchestrator.txt",
+        "agy-model-picker-single-effort.txt",
+        "agy-model-picker-search-filtered.txt",
     ),
     "kiro": ("kiro-approval.txt", "kiro-trust.txt"),
     # parity-f7e S2: the dangerous-command approval panel, derived from
@@ -887,11 +896,78 @@ class TestAntigravity:
         assert model.selected == 0
 
 
+_AGY_MODELS = [
+    "Gemini 4 Neon", "Gemini 4 Carbon", "Gemini 4 Argon",
+    "Gemini 4 Hydrogen", "Orchestrator", "Gemini 3.8 Flash",
+    "Claude Opus 5.5", "Claude Sonnet 5.5", "GPT-OSS 120B (Medium)",
+]
+
+
+def _agy_point(screen: str, label: str) -> str:
+    """Repaints the column-0 pointer onto one family row, the way the
+    real picker moves it (the `(current)` mark stays on Neon; only the
+    two-char glyph prefix changes, every row's own bytes stay). Used
+    for the frames that differ from the base capture ONLY by the
+    pointer; the frames whose whole bottom section changes have their
+    own fixtures."""
+    lines = screen.splitlines()
+    for index, line in enumerate(lines):
+        pointed = line.startswith("> ")
+        rest = line[2:]  # both prefixes (`> `, `  `) are two chars wide
+        body = rest.strip()
+        if body.endswith("(current)"):
+            body = body[: -len("(current)")].strip()
+        if body == label:
+            lines[index] = "> " + rest
+        elif pointed:
+            lines[index] = "  " + rest
+    return "\n".join(lines)
+
+
+class _AgyWalkPane:
+    """A real agy 1.5.20 `/model` walk: every read returns the frame
+    for the highlighted row, and the frame carries the bottom section
+    and footer THAT row paints (Orchestrator -> Planner/Executor,
+    GPT-OSS 120B (Medium) -> nothing, everything else -> Effort)."""
+
+    def __init__(self, frames, cursor):
+        self._frames = frames
+        self.cursor = cursor
+        self.keys: list = []
+
+    def read(self, _pane_id, _lines):
+        return self._frames[self.cursor]
+
+    def send(self, _pane_id, keys):
+        self.keys.append(list(keys))
+        for key in keys:
+            if key == "up":
+                self.cursor -= 1
+            elif key == "down":
+                self.cursor += 1
+
+
+def _agy_guard_detect(screen):
+    """The answer flow's own detect: raw pane text -> guard model."""
+    from herdr_brain.dialogs import recognize
+
+    model = recognize("antigravity", screen or "")
+    if model is None or model.unread:
+        return None
+    return model.as_guard_model()
+
+
 class TestAntigravityModelPicker:
     """The REAL `/model` picker (LIVE capture 2026-11-26, agy 1.5.18;
     fixtures/dialogs/provenance.md). Walk-class ALWAYS (ADR 0009): the
     rows are unnumbered, so the recipe is arrows plus Enter, never a
-    digit; the `(current)` mark rides on its option only."""
+    digit; the `(current)` mark rides on its option only.
+
+    POST-09 fix (LIVE 2026-11-30, agy 1.5.20): the panel BELOW the
+    family rows mutates with the highlighted row — `Orchestrator`
+    paints Planner/Executor with its own footer, single-effort models
+    paint nothing, a Search query collapses the list — and NONE of it
+    is part of the claim nor the fingerprint."""
 
     def test_the_real_picker_reads_a_walk_recipe(self):
         model = detect("antigravity", fixture("agy-model-picker.txt"))
@@ -921,12 +997,17 @@ class TestAntigravityModelPicker:
         assert labels(moved) == labels(base)
 
     def test_a_broken_footer_stays_unclaimed(self):
-        """Fail-closed: any footer word this agy build does not print is
-        another version's shape, never ours."""
+        """Fail-closed: any footer wording this agy build does not print
+        is another version's shape, never ours. Each alternative below
+        breaks exactly one pinned segment (Planner NEEDS `tab Next
+        Field`; the tab hint never stands alone)."""
         for broken in (
-            "Keyboard: ↑/↓ Navigate  enter Select  esc Go Back",
             "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Cancel",
+            "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Choose  esc Go Back",
             "↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back",
+            "Keyboard: ↑/↓ Navigate  ←/→ Planner  enter Select  esc Go Back",
+            "Keyboard: ↑/↓ Navigate  tab Next Field  enter Select  esc Go Back",
+            "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Close",
         ):
             screen = fixture("agy-model-picker.txt").replace(
                 "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back",
@@ -950,15 +1031,257 @@ class TestAntigravityModelPicker:
         )
         assert detect("antigravity", screen) is None
 
-    def test_a_picker_without_the_effort_row_fails_closed(self):
-        """The Effort slider is part of the pinned panel: an older
-        build's footer alone is not this picker."""
+    def test_the_effort_row_is_no_longer_required(self):
+        """1.5.20 variance: the panel below the family rows mutates with
+        the highlighted row (Orchestrator paints Planner/Executor,
+        single-effort models paint nothing), so the Effort slider is NO
+        LONGER part of the claim — a frame without it still reads."""
         screen = "\n".join(
             line
             for line in fixture("agy-model-picker.txt").splitlines()
             if not line.strip().startswith("Effort")
         )
+        model = detect("antigravity", screen)
+
+        assert model is not None and model.kind == "model_picker"
+        assert len(model.options) == 9
+
+    def test_the_orchestrator_frame_reads_a_walk_recipe(self):
+        """LIVE 1.5.20: the pointer ON `Orchestrator` replaces the
+        Effort slider with the Planner/Executor section and its own
+        footer — the frame the old detector fail-closed on mid-walk."""
+        model = detect("antigravity", fixture("agy-model-picker-orchestrator.txt"))
+
+        assert model.kind == "model_picker"
+        assert model.question == "Switch Model"
+        assert labels(model) == _AGY_MODELS
+        assert recipes(model) == [()] * 9
+        assert model.nav_keys == ("up", "down")
+        assert model.commit_keys == ("enter",)
+        assert model.selected == 4
+        assert [i for i, option in enumerate(model.options) if option.current] == [0]
+        assert model.hint == (
+            "Keyboard: ↑/↓ Navigate  ←/→ Planner  tab Next Field"
+            "  enter Select  esc Go Back"
+        )
+        assert model.fingerprint
+
+    def test_the_single_effort_frame_reads_a_walk_recipe(self):
+        """LIVE 1.5.20: `GPT-OSS 120B (Medium)` paints NO section at all
+        and a footer without the Effort hint — still this picker."""
+        model = detect("antigravity", fixture("agy-model-picker-single-effort.txt"))
+
+        assert model.kind == "model_picker"
+        assert labels(model) == _AGY_MODELS
+        assert model.selected == 8
+        assert model.hint == "Keyboard: ↑/↓ Navigate  enter Select  esc Go Back"
+
+    def test_the_filtered_single_result_frame_reads_a_walk_recipe(self):
+        """LIVE 1.5.20: a Search query collapses the list to ONE row,
+        painted with a SINGLE space before `(current)`, under an
+        `esc Clear search` footer — all three used to fail closed."""
+        model = detect("antigravity", fixture("agy-model-picker-search-filtered.txt"))
+
+        assert model.kind == "model_picker"
+        assert labels(model) == ["Gemini 4 Hydrogen"]
+        assert model.options[0].current is True
+        assert model.selected == 0
+        assert model.hint == (
+            "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Clear search"
+        )
+
+    def test_the_fingerprint_ignores_the_section_below_the_rows(self):
+        """The fingerprint covers ONLY the title + family rows (S5):
+        repainting the pointer onto the same row in a frame whose whole
+        bottom section and footer differ keeps the identity."""
+        base = detect("antigravity", fixture("agy-model-picker.txt"))
+        repaint = (
+            fixture("agy-model-picker-orchestrator.txt")
+            .replace("> Orchestrator", "  Orchestrator")
+            .replace(
+                "  Gemini 4 Neon         (current)",
+                "> Gemini 4 Neon         (current)",
+            )
+        )
+        moved_back = detect("antigravity", repaint)
+
+        assert moved_back is not None
+        assert moved_back.hint != base.hint, "the fixture really differs below"
+        assert moved_back.fingerprint == base.fingerprint
+
+    def test_the_fingerprint_covers_only_the_panel_even_with_history(self):
+        """Verifier R1 (S5): the row-block indices are WINDOW relative.
+        On a real pane read the picker sits below dozens of transcript
+        lines (footer_at >= 40, so the window starts above 0) — the
+        fingerprint must still hash exactly the title + family rows:
+        equal to the bare picker's, stable when the transcript above
+        churns, and still moving when the pointer moves."""
+        def padded(churn: bool) -> str:
+            history = [
+                f"history line {index} of the live session" for index in range(60)
+            ]
+            if churn:
+                history[10] = "history line 10 CHURNED ◌ quota tokens moved"
+            return "\n".join(history + fixture("agy-model-picker.txt").splitlines())
+
+        bare = detect("antigravity", fixture("agy-model-picker.txt"))
+        settled = detect("antigravity", padded(churn=False))
+        churned = detect("antigravity", padded(churn=True))
+        moved = detect("antigravity", _agy_point(padded(churn=False), "Gemini 4 Carbon"))
+
+        assert settled is not None and settled.selected == 0
+        assert settled.fingerprint == bare.fingerprint
+        assert churned.fingerprint == settled.fingerprint
+        assert moved.selected == 1
+        assert moved.fingerprint != settled.fingerprint
+
+    def test_identity_holds_across_the_cursor_walk(self):
+        """The guard's identity comparison (title, nav keys, option
+        labels) is stable across every frame shape the walk crosses,
+        while the pointer still moves the strict signature."""
+        from herdr_brain.dialog import same_dialog_identity
+
+        base = detect("antigravity", fixture("agy-model-picker.txt"))
+        orchestrator = detect(
+            "antigravity", fixture("agy-model-picker-orchestrator.txt")
+        )
+        single = detect("antigravity", fixture("agy-model-picker-single-effort.txt"))
+
+        assert same_dialog_identity(base.as_guard_model(), orchestrator.as_guard_model())
+        assert same_dialog_identity(base.as_guard_model(), single.as_guard_model())
+        assert base.fingerprint != single.fingerprint
+
+    def test_a_single_row_with_an_empty_search_fails_closed(self):
+        """One visible row is only a picker when a Search query explains
+        it: a 1-row list under an empty Search is not a shape agy
+        paints, so it stays unclaimed (row-count rule)."""
+        screen = (
+            fixture("agy-model-picker-search-filtered.txt")
+            .replace("  Search: Hydrogen", "  Search:")
+            .replace("esc Clear search", "esc Go Back")
+        )
         assert detect("antigravity", screen) is None
+
+    def test_a_stray_line_inside_the_row_run_fails_closed(self):
+        """The block is the contiguous row run: a non-row line before
+        the first blank gap is a screen this read does not understand."""
+        screen = fixture("agy-model-picker.txt").replace(
+            "  Gemini 4 Argon", "  Gemini 4 Argon\nEffort note without glyphs", 1
+        )
+        assert detect("antigravity", screen) is None
+
+    def test_a_row_after_the_blank_gap_is_not_an_option(self):
+        """The run ends at the first blank line: whatever agy paints
+        below it (slider, Planner rows, anything) is never an option."""
+        screen = fixture("agy-model-picker-single-effort.txt").replace(
+            "\n\nKeyboard:", "\n\n  Phantom row\n\nKeyboard:", 1
+        )
+        model = detect("antigravity", screen)
+
+        assert model is not None and model.kind == "model_picker"
+        assert len(model.options) == 9
+        assert "Phantom row" not in labels(model)
+
+    def test_the_clear_search_tail_demands_a_query(self):
+        """`esc Clear search` is the FILTERED footer: with an empty
+        Search row the frame is a hybrid agy never paints — fail
+        closed."""
+        screen = fixture("agy-model-picker-search-filtered.txt").replace(
+            "  Search: Hydrogen", "  Search:"
+        )
+        assert detect("antigravity", screen) is None
+
+    def test_the_go_back_tail_refuses_a_query(self):
+        """`esc Go Back` is the UNFILTERED footer: a frame that carries
+        both a Search query and the Go Back tail is unobserved — fail
+        closed."""
+        screen = fixture("agy-model-picker-search-filtered.txt").replace(
+            "esc Clear search", "esc Go Back"
+        )
+        assert detect("antigravity", screen) is None
+
+    def test_the_walk_crosses_orchestrator_end_to_end(self):
+        """THE live bug, end to end (S6): from `Gemini 3.8 Flash` the
+        guarded walk UP to `Gemini 4 Hydrogen` must cross the pointer
+        over `Orchestrator` — Planner footer frame and all — and
+        commit. The old detector refused this walk with `changed`."""
+        from herdr_brain.dialog import answer_dialog
+
+        base = fixture("agy-model-picker.txt")
+        pane = _AgyWalkPane(
+            {
+                5: _agy_point(base, "Gemini 3.8 Flash"),
+                4: fixture("agy-model-picker-orchestrator.txt"),
+                3: _agy_point(base, "Gemini 4 Hydrogen"),
+            },
+            cursor=5,
+        )
+        tapped = _agy_guard_detect(pane.read("w1:p3", 40))
+
+        outcome = answer_dialog(
+            pane.read, pane.send, "w1:p3", 40, tapped, 3, _agy_guard_detect,
+            sleep=lambda _s: None,
+        )
+
+        assert outcome.sent is True
+        assert pane.keys == [["up"], ["up"], ["enter"]]
+
+    def test_the_walk_descends_to_the_single_effort_row(self):
+        """The same walk DOWN to `GPT-OSS 120B (Medium)`: eight downs
+        crossing Orchestrator land on the section-less frame, whose
+        identity still matches, and Enter commits."""
+        from herdr_brain.dialog import answer_dialog
+
+        base = fixture("agy-model-picker.txt")
+        frames = {
+            index: _agy_point(base, label)
+            for index, label in enumerate(_AGY_MODELS)
+            if index not in (4, 8)
+        }
+        frames[4] = fixture("agy-model-picker-orchestrator.txt")
+        frames[8] = fixture("agy-model-picker-single-effort.txt")
+        pane = _AgyWalkPane(frames, cursor=0)
+        tapped = _agy_guard_detect(pane.read("w1:p3", 40))
+
+        outcome = answer_dialog(
+            pane.read, pane.send, "w1:p3", 40, tapped, 8, _agy_guard_detect,
+            sleep=lambda _s: None,
+        )
+
+        assert outcome.sent is True
+        assert pane.keys == [["down"]] * 8 + [["enter"]]
+
+    def test_the_filtered_frame_commits_without_walking(self):
+        """A filtered picker's single row already holds the pointer:
+        the walk commits with Enter alone."""
+        from herdr_brain.dialog import answer_dialog
+
+        screen = fixture("agy-model-picker-search-filtered.txt")
+        pane = _AgyWalkPane({0: screen}, cursor=0)
+        tapped = _agy_guard_detect(screen)
+
+        outcome = answer_dialog(
+            pane.read, pane.send, "w1:p3", 40, tapped, 0, _agy_guard_detect,
+            sleep=lambda _s: None,
+        )
+
+        assert outcome.sent is True
+        assert pane.keys == [["enter"]]
+
+    def test_the_no_slider_wording_claims_without_inspecting_below(self):
+        """The conscious loosening (feature doc Log L2c): the region
+        between the family rows and the footer is NOT inspected — the
+        same trust model as the quota statusline — so the slider-less
+        footer wording claims on a valid row block. Pinned so the
+        decision stays visible instead of accidental."""
+        screen = fixture("agy-model-picker.txt").replace(
+            "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back",
+            "Keyboard: ↑/↓ Navigate  enter Select  esc Go Back",
+        )
+        model = detect("antigravity", screen)
+
+        assert model is not None and model.kind == "model_picker"
+        assert len(model.options) == 9
 
     def test_the_effort_description_row_is_never_an_option(self):
         """The slider's description text sits OUTSIDE the row block (it
