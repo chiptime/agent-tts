@@ -140,7 +140,9 @@ def test_a_focus_poll_cannot_answer_a_different_visible_dialog(karaoke_app):
     )
 
     expect(page.locator("#pane-picker-label")).to_have_text(B, timeout=7000)
-    expect(page.locator("#view-screen")).to_contain_text("PERMISSION FOR " + A)
+    # The /view screen paints into the Terminal tab's mirror; it repaints
+    # on every response whether or not that tab is the visible one.
+    expect(page.locator("#mirror-screen")).to_contain_text("PERMISSION FOR " + A)
 
     button = page.locator('#pane-keys [data-key="enter"]')
     # Hiding or disabling the pad until the new pane renders is also safe.

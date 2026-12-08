@@ -5,8 +5,10 @@ were written by an independent verifier while rechecking the fix for a pad
 that could answer a pane other than the one whose permission screen was on
 display. The invariant they pin is that the pad's frozen target
 (``#pane-reply-keys[data-pane]``) and the painted screen
-(``#view-screen``) ALWAYS agree — a late or out-of-order ``/view`` may
-repaint older state, but it repaints the screen and the target together.
+(``#mirror-screen``, the Terminal tab's mirror that every ``/view``
+response repaints regardless of the visible tab) ALWAYS agree — a late or
+out-of-order ``/view`` may repaint older state, but it repaints the screen
+and the target together.
 
 The verifier's fourth probe (asserting exact prose inside a PRD) is
 deliberately NOT committed here: it pins wording rather than behaviour and
@@ -61,7 +63,7 @@ def load(karaoke_app):
     })
     harness.load()
     expect(harness.page.locator("#pane-keys")).to_be_visible()
-    expect(harness.page.locator("#view-screen")).to_have_text("PERMISSION FOR " + A)
+    expect(harness.page.locator("#mirror-screen")).to_have_text("PERMISSION FOR " + A)
 
     held, sends = [], []
     harness.context.route("**/view*", lambda route: held.append(route))
@@ -76,10 +78,10 @@ def select(page, pane):
 
 def aligned(page, pane):
     """The pad's target and the painted screen name the SAME pane."""
-    expect(page.locator("#view-screen")).to_have_text("PERMISSION FOR " + pane)
+    expect(page.locator("#mirror-screen")).to_have_text("PERMISSION FOR " + pane)
     assert page.evaluate(
         """() => ({
-            screen: document.getElementById('view-screen').textContent,
+            screen: document.getElementById('mirror-screen').textContent,
             target: document.getElementById('pane-reply-keys').getAttribute('data-pane')
         })"""
     ) == {"screen": "PERMISSION FOR " + pane, "target": pane}
