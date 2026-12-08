@@ -86,6 +86,7 @@ from .secrets_mask import mask_text
 from .send_tracking import TRACKED_OUTCOMES, SendTracker
 from .send_receipts import SendReceiptStore
 from .sent_log import SentLog
+from .support_report import build_support_report
 from .spoken_lexicon import (
     DEFAULT_LOCALE,
     LOCALES as SPOKEN_LOCALES,
@@ -4556,6 +4557,32 @@ def create_app(
             "detail": {"removed": removed},
         })
         return {"ok": True, "removed": removed}
+
+    # ── Support report (POST-13 Fase A, doc 13 §12) ─────────────────────
+    #
+    # A locally composed, ready-to-copy problem report: build stamp,
+    # herd/pane status, recent receipts and audit events for one pane —
+    # every section masked (C1) BEFORE truncating and the final
+    # markdown re-masked and capped on the way out. Nothing ever leaves
+    # the machine: the PWA (Fase B) will show it for the operator to
+    # paste into an issue manually. Read-only: it rides the ordinary
+    # read gate (device-gated once pairing is enforced).
+
+    @app.get("/support/report")
+    def support_report(
+        pane_id: Optional[str] = Query(
+            default=None, max_length=MAX_SESSION_ID_CHARS
+        ),
+    ) -> dict:
+        """The copyable support report (POST-13 Fase A, doc 13 §12)."""
+        return build_support_report(
+            pane_id,
+            build=build,
+            receipt_store=receipt_store,
+            send_tracker=send_tracker,
+            audit_path=cfg.state_dir / "audit.log",
+            herd_fn=tools.herd,
+        )
 
     # ── Device pairing (F1 security; access.py classifies the
     # levels: /pair takes the write Host/Origin gate but no device
