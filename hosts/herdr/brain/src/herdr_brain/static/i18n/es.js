@@ -513,6 +513,21 @@
     "track.stalled": "Parece colgado (3 min sin actividad)",
     "track.dismiss": "Cerrar",
 
+    /* ---- informe de soporte (POST-13B) — la tarjeta de 3 envíos
+     * fallidos y el modal on-demand con el reporte enmascarado. */
+    "supportReport.card.title": "¿Preparar informe?",
+    "supportReport.card.fails": "Fallaron {count} envíos consecutivos.",
+    "supportReport.card.prepare": "Preparar informe",
+    "supportReport.aria": "Informe de soporte",
+    "supportReport.modal.title": "Informe de soporte",
+    "supportReport.modal.copy": "Copiar",
+    "supportReport.modal.copied": "¡Copiado!",
+    "supportReport.modal.loading": "Generando informe…",
+    "supportReport.modal.empty": "El informe llegó vacío.",
+    "supportReport.masking_off": "El enmascarado de secretos está DESACTIVADO: el informe puede contener secretos en claro — revísalo antes de compartirlo.",
+    "supportReport.report_failed": "No se pudo preparar el informe de soporte",
+    "supportReport.close_title": "Cerrar",
+
     /* ---- diagnostics ---- */
     "diag.title": "Diagnóstico de voz",
     "diag.close": "✕ Cerrar",

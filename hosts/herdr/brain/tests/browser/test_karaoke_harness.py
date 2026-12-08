@@ -137,13 +137,13 @@ EXPECTED_DIGESTS = {
     # a pending purge completes at boot before the first refresh, and
     # both i18n gain pair.revoked_status/revoked_hint. pairing.js also
     # changed (the purge flow) but was never pinned here.
-    "/": "096480fb5688ed8430027ed3205d68a40d8d05a89811624ee1f95cc2a567f19a",
+    "/": "6673460ff3aef7424ed52ef262f4fd8a6271c1f50acf6cc4fac90cdca515872b",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
     # bounded per-pane memory of dismissed receipt ids (a dismissed
     # receipt stays dismissed; only a new id shows a card again).
-    "/send-track.js": "21b8fba1b449b14e66cc295ddfe5f829b4b7786a0cf4d86ee1fc9270a247050b",
+    "/send-track.js": "876ce38b43801dc1e9d841888919b89676862155ff54d5ed606d20d899a451c2",
     # app.js re-pinned for the held-card visibility fix (F7d phone
     # report): renderPermission no longer re-hides the #pane-reply-keys
     # wrapper an idle pane's held picker card just opened (modalKeysPane
@@ -185,7 +185,7 @@ EXPECTED_DIGESTS = {
     # ✕/picker wide routes, Ctrl+B, Pointer Events listeners); re-pinned
     # again for the R1 verifier fix — syncPickerAria keeps the picker's
     # aria-expanded honest on every rail/sheet state change.
-    "/app.js": "63c45feed5a9780b565ef9a6033c29947d6aa102d612518173f416a82c6d5c91",
+    "/app.js": "49be65c604ea48664a825491e0f028247dde7d77cf8168d22a08d91f18f29136",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -224,8 +224,8 @@ EXPECTED_DIGESTS = {
     # Re-pinned for W3-P2: the tabs.files and files.* keys (the
     # «Ficheros» workspace tab label, toolbar, empty/binary/truncated
     # notices and the diff viewer copy).
-    "/i18n/en.js": "3ff344a7284a1baeb3e26a35b33fbc01857bc2a405dffd974811a4ab064e1016",
-    "/i18n/es.js": "25c0547dce96c9a6d4c7270a2bd5aa4b5855f8b5790ccbf875e221ae99f04573",
+    "/i18n/en.js": "73e38383c59c567a49bd817bba88878652e817df676a3157906f21d8dd596174",
+    "/i18n/es.js": "9e32e5b862c78622b9de00d9a1167f1800ae8b39c255daa92bb8b3b903507dae",
     "/settings.js": "335f4e2aa71cdf4fa05c66cfe9450394257a0453ad806ccf37b37bf536650702",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "9b9ec591709d282c6e673770b2ffc1ed1562650104d8e8393126d186aa764165",

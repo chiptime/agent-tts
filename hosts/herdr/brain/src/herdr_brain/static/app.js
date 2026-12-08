@@ -104,6 +104,19 @@
   var trackStateEl = $("pane-track-state");
   var trackElapsedEl = $("pane-track-elapsed");
   var trackDismissBtn = $("pane-track-dismiss");
+  /* Support report offer (POST-13B): the 3-failure streak card + its
+   * on-demand modal. */
+  var supportCard = $("pane-support-report");
+  var supportFailsEl = $("pane-support-fails");
+  var supportPrepareBtn = $("pane-support-prepare");
+  var supportDiscardBtn = $("pane-support-discard");
+  var supportBackdrop = $("support-report-backdrop");
+  var supportModal = $("support-report-modal");
+  var supportWarningEl = $("support-report-warning");
+  var supportMetaEl = $("support-report-meta-text");
+  var supportTextEl = $("support-report-text");
+  var supportCopyBtn = $("support-report-copy");
+  var supportCloseBtn = $("support-report-close");
   /* Brain message (S13): the small operator composer for the viewed pane. */
   var paneMsgBtn = $("pane-msg");
   var paneMsgForm = $("pane-msg-form");
@@ -2884,6 +2897,11 @@
     trackViewedPane = viewed;
     paintTrackCard();
 
+    /* POST-13B: the support-report offer follows the same viewed-pane
+     * rule — a pane switch repaints that pane's own offer. */
+    supportViewedPane = viewed;
+    paintSupportCard();
+
     /* Brain message (S13): addressable whenever the viewed pane has a
      * live agent session (the walky address pins that session — a
      * replaced agent refuses the message instead of receiving it).
@@ -2966,6 +2984,9 @@
              * starts the tracker card that follows this send to its
              * outcome; untracked outcomes leave any older tracker be. */
             startSendTracking(paneId, receipt);
+            /* POST-13B: the reply left the phone — the streak resets
+             * (typed_not_submitted included: the POST itself was ok). */
+            recordSendOutcome(paneId, true);
             return null;
           }, function () { return null; });
         }
@@ -2975,10 +2996,14 @@
           function () { return null; }
         ).then(function (detail) {
           showToast(t("reply.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }), 6000);
+          /* POST-13B: a rejected reply feeds the failure streak. */
+          recordSendOutcome(paneId, false);
         });
       })
       .catch(function () {
         showToast(t("reply.fail_offline"), 6000);
+        /* POST-13B: the request never left — also a streak failure. */
+        recordSendOutcome(paneId, false);
       })
       .then(function () { replySend.disabled = false; });
   }
@@ -3095,6 +3120,125 @@
       })
       .catch(function () { /* offline: SSE and the next tick retry */ });
   }
+
+  /* ---------------- support report offer (POST-13B) ----------------
+   * Three consecutive composer send failures for a pane open the
+   * "¿Preparar informe?" card; the pure streak counter lives in
+   * send-track.js (window.SendTrack.createFailureStreaks) — a success
+   * resets it, a dismiss holds until a success resets the streak.
+   * Prepare fetches GET /support/report ONLY here, on the tap — never
+   * at boot (C3) — and paints report_md as one text node (already
+   * masked server-side; the raw JSON pane_id echo is never rendered).
+   * Copy rides the clipboard with a textarea fallback and NEVER
+   * touches the network. */
+  var supportStreaks = window.SendTrack
+    ? window.SendTrack.createFailureStreaks({ threshold: 3 })
+    : null;
+  var supportViewedPane = null;   /* the pane the offer card follows */
+
+  function recordSendOutcome(paneId, ok) {
+    if (!supportStreaks || !paneId) return;
+    if (ok) supportStreaks.recordSuccess(paneId);
+    else supportStreaks.recordFailure(paneId);
+    if (supportViewedPane === paneId) paintSupportCard();
+  }
+
+  function paintSupportCard() {
+    if (!supportCard || !supportStreaks) return;
+    var offer = supportViewedPane && supportStreaks.shouldOffer(supportViewedPane);
+    if (!offer) {
+      supportCard.classList.add("hidden");
+      return;
+    }
+    supportFailsEl.textContent = t("supportReport.card.fails", {
+      count: supportStreaks.count(supportViewedPane),
+    });
+    supportCard.classList.remove("hidden");
+  }
+
+  supportDiscardBtn.addEventListener("click", function () {
+    if (!supportStreaks || !supportViewedPane) return;
+    supportStreaks.dismiss(supportViewedPane);
+    paintSupportCard();
+  });
+
+  function closeSupportReport() {
+    supportModal.classList.add("hidden");
+    supportModal.setAttribute("inert", "");
+    supportBackdrop.classList.add("hidden");
+  }
+
+  supportCloseBtn.addEventListener("click", closeSupportReport);
+  supportBackdrop.addEventListener("click", closeSupportReport);
+
+  function openSupportReport(paneId) {
+    if (!paneId) return;
+    supportTextEl.textContent = t("supportReport.modal.loading");
+    supportMetaEl.textContent = "";
+    supportWarningEl.classList.add("hidden");
+    supportBackdrop.classList.remove("hidden");
+    supportModal.classList.remove("hidden");
+    supportModal.removeAttribute("inert");
+    readFetch("/support/report?pane_id=" + encodeURIComponent(paneId))
+      .then(function (resp) { return resp.ok ? resp.json() : null; })
+      .then(function (body) {
+        if (!body) {
+          supportTextEl.textContent = t("supportReport.report_failed");
+          return;
+        }
+        /* report_md is masked server-side and rendered as one text
+         * node; the JSON pane_id echo (the raw param) never shows. */
+        supportTextEl.textContent = body.report_md || t("supportReport.modal.empty");
+        supportMetaEl.textContent = [body.build, body.generated_at, body.platform]
+          .filter(function (part) { return !!part; }).join(" · ");
+        supportWarningEl.classList.toggle("hidden", body.masking_active !== false);
+      })
+      .catch(function () {
+        supportTextEl.textContent = t("supportReport.report_failed");
+      });
+  }
+
+  supportPrepareBtn.addEventListener("click", function () {
+    openSupportReport(supportViewedPane);
+  });
+
+  /* Same seam as mermaid-viewer's copy: clipboard first, offscreen
+   * textarea fallback second; the text never leaves via the network. */
+  function copySupportReport() {
+    var text = supportTextEl.textContent || "";
+    if (!text) return;
+    var done = function () {
+      supportCopyBtn.textContent = t("supportReport.modal.copied");
+      setTimeout(function () {
+        supportCopyBtn.textContent = t("supportReport.modal.copy");
+      }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(function () {
+        fallbackCopyText(text);
+        done();
+      });
+    } else {
+      fallbackCopyText(text);
+      done();
+    }
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "absolute";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (e) { /* fail-soft: the report stays reviewable */ }
+  }
+
+  supportCopyBtn.addEventListener("click", copySupportReport);
 
   /* Rides the always-on 1s tick (no second interval): repaints the
    * elapsed second and, when a fetch is due — 1.5 s inside the hot
@@ -11303,6 +11447,8 @@
       paintStopIdle();
       renderHerd(lastHerd, lastPeers);
       paintHistoryFindCount();
+      /* POST-13B: the offer's dynamic count line follows the locale. */
+      paintSupportCard();
       refreshState();
       /* Boot registration runs before statusCards exists; the guard
        * covers the initial subscribe call, later switches repaint. */

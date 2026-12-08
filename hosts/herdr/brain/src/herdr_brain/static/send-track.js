@@ -331,6 +331,49 @@
     return span >= every;
   }
 
+  /* POST-13B: the volatile per-pane streak of consecutive composer
+   * send failures behind the "Prepare support report?" card. No
+   * persistence: a page reload resets every streak (the offer is a
+   * hint about the CURRENT session, not state worth keeping). A
+   * success resets the streak AND clears the dismissal, so a dismissed
+   * card can only return after things worked again and broke once
+   * more; an extra failure past a dismissal keeps counting (an honest
+   * streak) but never re-nags until that reset. */
+  function createFailureStreaks(options) {
+    var threshold = options && typeof options.threshold === "number" &&
+        options.threshold >= 1 ? options.threshold : 3;
+    var byPane = {};
+    function entry(paneId) {
+      var key = String(paneId);
+      if (!byPane[key]) byPane[key] = { streak: 0, dismissed: false };
+      return byPane[key];
+    }
+    return {
+      recordFailure: function (paneId) {
+        var e = entry(paneId);
+        e.streak += 1;
+        return e.streak;
+      },
+      recordSuccess: function (paneId) {
+        var e = entry(paneId);
+        e.streak = 0;
+        e.dismissed = false;
+        return 0;
+      },
+      count: function (paneId) {
+        var e = byPane[String(paneId)];
+        return e ? e.streak : 0;
+      },
+      shouldOffer: function (paneId) {
+        var e = entry(paneId);
+        return e.streak >= threshold && !e.dismissed;
+      },
+      dismiss: function (paneId) {
+        entry(paneId).dismissed = true;
+      },
+    };
+  }
+
   var api = {
     NON_TERMINAL_STATES: NON_TERMINAL_STATES,
     TERMINAL_STATES: TERMINAL_STATES,
@@ -347,6 +390,7 @@
     cardModel: cardModel,
     initialTrack: initialTrack,
     createPaneTracks: createPaneTracks,
+    createFailureStreaks: createFailureStreaks,
     fetchDue: fetchDue,
   };
 

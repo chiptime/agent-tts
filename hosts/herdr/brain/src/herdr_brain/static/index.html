@@ -810,6 +810,44 @@
     }
     #pane-track.terminal { border-color: var(--accent); }
     #pane-track .track-dismiss.hidden { display: none; }
+    /* Support report offer (POST-13B): after 3 consecutive composer
+     * send failures for the viewed pane, offer the local masked report.
+     * Same visual language as the tracker card; the accent border marks
+     * the actionable question. */
+    #pane-support-report {
+      margin: 0 10px var(--sp-2);
+      padding: var(--sp-2) var(--sp-3);
+      border: 1px solid var(--accent);
+      border-radius: 12px;
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: var(--fs-sm);
+      line-height: 1.45;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+    }
+    #pane-support-report.hidden { display: none; }
+    #pane-support-title { font-weight: 700; flex-basis: 100%; }
+    #pane-support-fails { color: var(--muted); flex: 1; min-width: 0; }
+    #pane-support-report .support-report-actions {
+      display: flex;
+      gap: 8px;
+      flex-basis: 100%;
+      margin-top: var(--sp-2);
+    }
+    #pane-support-report .support-report-actions button {
+      flex: 1;
+      min-height: 44px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--bg);
+      color: var(--text);
+      font: inherit;
+      font-weight: 600;
+    }
+    #pane-support-report .support-prepare { border-color: var(--accent); }
     /* Stop (S12): double-tap arming — the first tap arms (the button says
      * so), only the second tap inside the window sends the interrupt. Inline in composer. */
     #pane-stop {
@@ -1797,6 +1835,62 @@
       .mm-head { padding: 8px 10px; }
       .mm-btn { min-width: 30px; height: 30px; padding: 0 6px; font-size: 12px; }
       .mm-title { font-size: 13.5px; }
+    }
+    /* Support report modal (POST-13B): same shell as the mermaid
+     * lightbox; the body is a scrolling <pre> holding the server-masked
+     * report, with the masking-off banner above it. */
+    .support-report-modal {
+      position: fixed;
+      inset: 12px;
+      z-index: 101;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px;
+      overflow: hidden;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+      max-width: 860px;
+      margin: 0 auto;
+    }
+    .support-report-modal.hidden { display: none; }
+    .support-report-warning {
+      flex-shrink: 0;
+      padding: 8px 12px;
+      border: 1px solid var(--accent);
+      border-radius: 10px;
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .support-report-warning.hidden { display: none; }
+    .support-report-meta {
+      flex-shrink: 0;
+      color: var(--muted);
+      font-size: 12px;
+      min-height: 1em;
+    }
+    .support-report-text {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      margin: 0;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+    }
+    @media (max-width: 480px) {
+      .support-report-modal { inset: 6px; padding: 8px; }
     }
     #glance-empty {
       padding: var(--sp-3);
@@ -3832,6 +3926,19 @@
       <span id="pane-track-elapsed" class="track-elapsed" aria-hidden="true"></span>
       <button id="pane-track-dismiss" type="button" class="track-dismiss hidden" aria-label="Cerrar" data-i18n-aria-label="track.dismiss">✕</button>
     </div>
+    <!-- Support report offer (POST-13B): after 3 consecutive composer
+         send failures for THIS pane, offer the local masked support
+         report. Volatile counter in send-track.js — a success resets
+         it; a dismiss holds until a success resets the streak. app.js
+         paints text nodes only. -->
+    <div id="pane-support-report" class="hidden" aria-live="polite">
+      <span id="pane-support-title" data-i18n="supportReport.card.title">¿Preparar informe?</span>
+      <span id="pane-support-fails"></span>
+      <div class="support-report-actions">
+        <button id="pane-support-prepare" type="button" class="support-prepare" data-i18n="supportReport.card.prepare">Preparar informe</button>
+        <button id="pane-support-discard" type="button" data-i18n="common.discard">Descartar</button>
+      </div>
+    </div>
     <!-- Operator dock (S3): quick replies / commands / key presets /
          launchers from the operator's TOML, rendered by dock.js. Text
          nodes only — an operator label is data, never markup. -->
@@ -4200,6 +4307,25 @@
     <div class="mm-footer">
       <span class="mm-hint" data-i18n="mermaid.hint">Arrastra para mover · Rueda o botones para zoom</span>
     </div>
+  </section>
+
+  <!-- Support report modal (POST-13B): opens ONLY from the offer
+       card's Prepare tap — the fetch is on-demand, never at boot (C3).
+       report_md is already masked server-side and renders as one text
+       node; the raw JSON pane_id echo is never displayed. The banner
+       shows when masking_active is false; Copy never touches the net. -->
+  <div id="support-report-backdrop" class="mermaid-backdrop hidden" aria-hidden="true"></div>
+  <section id="support-report-modal" class="support-report-modal hidden" role="dialog" aria-modal="true" aria-label="Informe de soporte" data-i18n-aria-label="supportReport.aria" inert>
+    <div class="mm-head">
+      <span class="mm-title" data-i18n="supportReport.modal.title">Informe de soporte</span>
+      <div class="mm-actions">
+        <button id="support-report-copy" type="button" class="mm-btn" data-i18n="supportReport.modal.copy">Copiar</button>
+        <button id="support-report-close" type="button" class="mm-btn mm-close-btn" title="Cerrar" data-i18n-title="supportReport.close_title">✕</button>
+      </div>
+    </div>
+    <div id="support-report-warning" class="support-report-warning hidden" role="alert" data-i18n="supportReport.masking_off"></div>
+    <div class="support-report-meta"><span id="support-report-meta-text"></span></div>
+    <pre id="support-report-text" class="support-report-text"></pre>
   </section>
 
   <audio id="player"></audio>

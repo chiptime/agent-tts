@@ -513,6 +513,21 @@
     "track.stalled": "Looks stuck (3 min without activity)",
     "track.dismiss": "Close",
 
+    /* ---- support report (POST-13B) — the 3-failure offer card and
+     * the on-demand modal with the masked report. */
+    "supportReport.card.title": "Prepare a support report?",
+    "supportReport.card.fails": "{count} consecutive sends failed.",
+    "supportReport.card.prepare": "Prepare report",
+    "supportReport.aria": "Support report",
+    "supportReport.modal.title": "Support report",
+    "supportReport.modal.copy": "Copy",
+    "supportReport.modal.copied": "Copied!",
+    "supportReport.modal.loading": "Generating report…",
+    "supportReport.modal.empty": "The report came back empty.",
+    "supportReport.masking_off": "Secret masking is OFF: the report may contain plaintext secrets — review it before sharing.",
+    "supportReport.report_failed": "Could not prepare the support report",
+    "supportReport.close_title": "Close",
+
     /* ---- diagnostics ---- */
     "diag.title": "Voice diagnostics",
     "diag.close": "✕ Close",
