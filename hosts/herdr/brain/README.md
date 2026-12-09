@@ -74,6 +74,7 @@ daemons do not source them, so the env file is the single stable contract.
 | `HERDR_BRAIN_WHISPER_HEALTH_URL` | `http://127.0.0.1:8766/health` | llm-hub-whisper health endpoint |
 | `HERDR_BRAIN_LIVE_STT_MODEL` / `DEVICE` / `COMPUTE` / `FALLBACK_MODEL` | `large-v3` / `cuda` / `int8_float16` / `small` | Local live-model settings used only when `HERDR_BRAIN_STT_BACKEND=builtin` |
 | `HERDR_BRAIN_LIVE_STT_VOCABULARY` | `commit, push, PR, rama, herdr, opencode` | technical-vocabulary recognition hint for live partial transcription (D8): comma/space separated terms, whitespace-only disables the hint; bounded to 60 terms / 300 characters |
+| `HERDR_BRAIN_LIVE_STT_PROMPT_STYLE` | *(unset; `legacy`)* | prompt-formatting toggle for localized live STT (`es`/`en`): `natural` selects `"Conversación técnica en español: …."` / `"Technical conversation in English: …."`; unset, `legacy`, or unknown values keep the legacy `"También hablamos de …"` / `"We discuss …"` phrasing (unsupported/unset locales always use the bare term list). Rollback: unset or set `legacy` and restart |
 | `HERDR_BRAIN_PROMPT_TIMEOUT_MS` | `180000` | default wait for `send_to_session` |
 | `HERDR_BRAIN_MAX_TOOL_ROUNDS` | `4` | LLM tool-loop guard |
 | `HERDR_BRAIN_SCREEN_LINES` | `40` | default visible lines for `read_screen` |

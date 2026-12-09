@@ -632,6 +632,80 @@ class TestLiveStreamingHints:
         assert "\n" not in hint
         assert "\t" not in hint
 
+    @pytest.mark.parametrize("language, expected", [
+        ("es", "Conversación técnica en español: commit, push, PR, rama, herdr, opencode."),
+        ("en", "Technical conversation in English: commit, push, PR, rama, herdr, opencode."),
+    ])
+    def test_natural_prompt_style_localized_default(
+        self, monkeypatch, language, expected
+    ):
+        from herdr_brain.stt import live_vocabulary_hint
+
+        monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", raising=False)
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", "natural")
+        assert live_vocabulary_hint(language) == expected
+
+    @pytest.mark.parametrize("style", [None, "legacy", "unknown", "", "NATURAL", " natural "])
+    @pytest.mark.parametrize("language, expected", [
+        ("es", "También hablamos de commit, push, PR, rama, herdr y opencode."),
+        ("en", "We discuss commit, push, PR, rama, herdr and opencode."),
+        (None, "commit push PR rama herdr opencode"),
+        ("fr", "commit push PR rama herdr opencode"),
+    ])
+    def test_prompt_style_legacy_and_unknown_preserve_legacy_output(
+        self, monkeypatch, style, language, expected
+    ):
+        from herdr_brain.stt import live_vocabulary_hint
+
+        monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", raising=False)
+        if style is None:
+            monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", raising=False)
+        else:
+            monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", style)
+        assert live_vocabulary_hint(language) == expected
+
+    @pytest.mark.parametrize("language", [None, "fr", ""])
+    def test_natural_prompt_style_unsupported_or_none_locale_stays_bare_list(
+        self, monkeypatch, language
+    ):
+        from herdr_brain.stt import live_vocabulary_hint
+
+        monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", raising=False)
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", "natural")
+        assert live_vocabulary_hint(language) == "commit push PR rama herdr opencode"
+
+    def test_natural_prompt_style_override_disable_and_bounds(self, monkeypatch):
+        from herdr_brain.stt import live_vocabulary_hint
+
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", "natural")
+
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", "k8s, deploy, staging")
+        assert (
+            live_vocabulary_hint("es")
+            == "Conversación técnica en español: k8s, deploy, staging."
+        )
+        assert (
+            live_vocabulary_hint("en")
+            == "Technical conversation in English: k8s, deploy, staging."
+        )
+        assert live_vocabulary_hint() == "k8s deploy staging"
+
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", "   ,  ")
+        assert live_vocabulary_hint("es") is None
+        assert live_vocabulary_hint("en") is None
+        assert live_vocabulary_hint() is None
+
+        monkeypatch.setenv(
+            "HERDR_BRAIN_LIVE_STT_VOCABULARY",
+            "ok\n" + "x" * 500 + "\t " + " ".join(["term"] * 400),
+        )
+        hint = live_vocabulary_hint("es")
+        assert hint is not None
+        assert hint.startswith("Conversación técnica en español: ")
+        assert len(hint) <= 300
+        assert "\n" not in hint
+        assert "\t" not in hint
+
 
 class _OOMOnPurpose:
     def transcribe(self, path, language=None, initial_prompt=None):

@@ -69,6 +69,7 @@ LIVE_NOTICE_MODEL_ABSENT = "live_stt_fallback_model_absent"
 # separated; whitespace-only disables the hint entirely).
 DEFAULT_LIVE_VOCABULARY = ("commit", "push", "PR", "rama", "herdr", "opencode")
 LIVE_VOCABULARY_ENV = "HERDR_BRAIN_LIVE_STT_VOCABULARY"
+LIVE_PROMPT_STYLE_ENV = "HERDR_BRAIN_LIVE_STT_PROMPT_STYLE"
 _MAX_VOCAB_TERMS = 60
 _MAX_VOCAB_TERM_CHARS = 40
 _MAX_VOCAB_PROMPT_CHARS = 300
@@ -105,10 +106,18 @@ def live_vocabulary_hint(language: Optional[str] = None) -> Optional[str]:
     if not terms:
         return None
     if language in ("es", "en"):
-        prefix = "También hablamos de " if language == "es" else "We discuss "
-        conjunction = " y " if language == "es" else " and "
-        body = terms[0] if len(terms) == 1 else ", ".join(terms[:-1]) + conjunction + terms[-1]
-        prompt = prefix + body + "."
+        if os.environ.get(LIVE_PROMPT_STYLE_ENV) == "natural":
+            prefix = (
+                "Conversación técnica en español: "
+                if language == "es"
+                else "Technical conversation in English: "
+            )
+            prompt = prefix + ", ".join(terms) + "."
+        else:
+            prefix = "También hablamos de " if language == "es" else "We discuss "
+            conjunction = " y " if language == "es" else " and "
+            body = terms[0] if len(terms) == 1 else ", ".join(terms[:-1]) + conjunction + terms[-1]
+            prompt = prefix + body + "."
     else:
         prompt = " ".join(terms)
     if len(prompt) > _MAX_VOCAB_PROMPT_CHARS:
