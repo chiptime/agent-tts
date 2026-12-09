@@ -58,7 +58,51 @@ INIT_SCRIPT = r"""
         stop() { this.emit('end'); }
         abort() { this.stop(); }
     }
+    class BlockedWebSocket extends FixtureEvents {
+        static CONNECTING = 0;
+        static OPEN = 1;
+        static CLOSING = 2;
+        static CLOSED = 3;
+        CONNECTING = 0;
+        OPEN = 1;
+        CLOSING = 2;
+        CLOSED = 3;
+        constructor(url, protocols = []) {
+            super();
+            this.url = new URL(url, location.href).href;
+            this.protocols = Array.isArray(protocols) ? protocols : (protocols ? [protocols] : []);
+            this.protocol = '';
+            this.extensions = '';
+            this.bufferedAmount = 0;
+            this.binaryType = 'blob';
+            this.readyState = 0;
+            const fail = () => {
+                if (this.readyState === 3) return;
+                this.readyState = 3;
+                this.emit('error');
+                this.emit('close', { code: 1006, reason: 'blocked', wasClean: false });
+            };
+            // Wait for the Python binding to record the blocked URL before firing
+            // error/close so teardown sees blocked_requests deterministically,
+            // and never invoke route.close() from Playwright's sync route handler
+            // (which deadlocks on dispatcher_fiber in Playwright < 1.65.3).
+            if (typeof window.__karaokeBlockWebSocket === 'function') {
+                Promise.resolve(window.__karaokeBlockWebSocket(this.url)).then(fail, fail);
+            } else {
+                setTimeout(fail, 0);
+            }
+        }
+        send() {
+            throw new DOMException('WebSocket is not open', 'InvalidStateError');
+        }
+        close(code = 1000, reason = '') {
+            if (this.readyState === 3) return;
+            this.readyState = 3;
+            setTimeout(() => this.emit('close', { code, reason, wasClean: true }), 0);
+        }
+    }
     window.EventSource = FixtureEventSource;
+    window.WebSocket = BlockedWebSocket;
     window.SpeechRecognition = window.webkitSpeechRecognition = FixtureRecognition;
     // Web Push boundary (S5): a real phone starts at "default" — the
     // blocked-SW harness context reports "denied", which the Avisos
@@ -276,6 +320,7 @@ class KaraokeHarness:
         self.blocked_requests = []
         self.expected_blocks = []
         self.page_errors = []
+        self.blocker_errors = []
         self.static_responses = {}
         self.tts_replies = []
         self.api = {}
@@ -378,6 +423,7 @@ class KaraokeHarness:
         )
         context.route("**/*", self._route)
         context.route_web_socket("**/*", self._block_socket)
+        context.expose_function("__karaokeBlockWebSocket", self._record_blocked_socket)
         if real_mic:
             # The fake-device launch flags from audio_capture_context are
             # real: keep the native getUserMedia instead of the harness
@@ -404,14 +450,20 @@ class KaraokeHarness:
         self.blocked_requests.append({"method": route.request.method, "url": route.request.url})
         route.abort("blockedbyclient")
 
+    def _record_blocked_socket(self, url):
+        try:
+            self.blocked_requests.append({"method": "WEBSOCKET", "url": url})
+        except Exception as exc:
+            self.blocker_errors.append(f"WebSocket blocker failed for {url}: {exc!r}")
+            raise
+
     def _block_socket(self, route):
         self.blocked_requests.append({"method": "WEBSOCKET", "url": route.url})
         try:
-            route._impl_obj._channel.send_may_fail(
-                "closePage", None, {"code": 1008, "reason": "blocked", "wasClean": False}
-            )
-        except Exception:
-            pass
+            route.close(code=1008, reason="blocked")
+        except Exception as exc:
+            self.blocker_errors.append(f"WebSocket blocker failed for {route.url}: {exc!r}")
+            raise
 
     def _route(self, route):
         request = route.request
@@ -541,6 +593,7 @@ def karaoke_app(browser, pytestconfig):
     for harness in harnesses:
         assert harness.blocked_requests == harness.expected_blocks, "Undeclared traffic was blocked"
         assert not harness.page_errors, harness.page_errors
+        assert not harness.blocker_errors, harness.blocker_errors
 
 
 @pytest.fixture
