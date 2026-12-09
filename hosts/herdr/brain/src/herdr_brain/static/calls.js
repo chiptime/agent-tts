@@ -345,13 +345,15 @@
       return turnEl;
     }
 
-    function mount(targetContainer) {
+    function mount(targetContainer, opts) {
       container = targetContainer;
       while (container.children && container.children.length > 0) {
         container.removeChild(container.children[0]);
       }
       container.appendChild(root);
-      fetchList();
+      if (!opts || opts.fetch !== false) {
+        fetchList();
+      }
       return api;
     }
 

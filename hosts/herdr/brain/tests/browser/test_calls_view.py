@@ -155,3 +155,30 @@ def test_calls_error_state_renders(karaoke_app):
     err = page.locator("#calls-container .calls-error")
     expect(err).to_be_visible()
     expect(err).to_contain_text("Error al cargar las llamadas")
+
+
+def test_uncredentialed_boot_does_not_fetch_calls(karaoke_app):
+    harness = _harness(karaoke_app)
+    calls = [r for r in harness.requests if r.url.endswith("/calls")]
+    assert calls == []
+
+
+def test_credentialed_calls_sheet_open_loads_calls_with_bearer(karaoke_app):
+    harness = karaoke_app()
+    harness.static["/calls.js"] = "calls.js"
+    harness.respond("/calls", {"calls": CALLS_FIXTURE, "has_more": False}, query=("before", "limit"))
+    harness.context.add_init_script(
+        "localStorage.setItem('herdr_brain_device_token', 'fixture-token')"
+    )
+    page = harness.load().page
+
+    # Zero /calls at boot even with a credential; opens on demand.
+    assert [r for r in harness.requests if r.url.endswith("/calls")] == []
+
+    page.locator("#calls-open").evaluate("el => el.click()")
+    items = page.locator("#calls-container .call-item")
+    expect(items).to_have_count(2)
+
+    calls = [r for r in harness.requests if r.url.endswith("/calls")]
+    assert len(calls) == 1
+    assert calls[0].headers.get("authorization") == "Bearer fixture-token"

@@ -187,3 +187,22 @@ def test_report_fetch_failure_says_so_in_the_modal(karaoke_app):
     expect(page.locator("#support-report-modal")).to_be_visible()
     expect(page.locator("#support-report-text")).to_contain_text(
         "No se pudo preparar el informe")
+
+
+def test_ok_with_invalid_json_counts_as_failure(karaoke_app):
+    harness, page = _page(karaoke_app)
+    # Override /pane/reply to answer HTTP 200 with invalid JSON (e.g. proxy HTML).
+    page.route(
+        "**/pane/reply",
+        lambda route: route.fulfill(
+            status=200, body="<html>not json</html>", content_type="text/html"
+        ),
+    )
+    card = page.locator("#pane-support-report")
+    expect(card).to_be_hidden()
+
+    for _ in range(3):
+        _send(page)
+
+    expect(card).to_be_visible()
+    expect(page.locator("#pane-support-fails")).to_contain_text("3")

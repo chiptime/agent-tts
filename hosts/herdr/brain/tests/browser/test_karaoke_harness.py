@@ -189,7 +189,7 @@ EXPECTED_DIGESTS = {
     # aria-expanded honest on every rail/sheet state change.
     # POST-06B: re-pinned for the multiselect card (same-fingerprint
     # mark re-sync + disabled walk row) — see /dialogs.js below.
-    "/app.js": "8de44533f64e8a43a012f7dd4be5b8604eaa26bd39d4f4a32703e7eb849dfbbe",
+    "/app.js": "97f7fcea7ba2de9e3dcb33f3aee75c9956769969a22249739ba9c8b1f1528ec4",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -236,7 +236,7 @@ EXPECTED_DIGESTS = {
     "/i18n/es.js": "2379aa2b1830fa13d17725ab0f114733d789b0c44eefa58043be6d7a63074e17",
     "/settings.js": "a7f9d9d678415362f71d4e7eb6c9980b7790ae659d79c2783a2a11875f158191",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
-    "/calls.js": "9b9ec591709d282c6e673770b2ffc1ed1562650104d8e8393126d186aa764165",
+    "/calls.js": "d4953931054b225aa29b305951b111ce440fa1cd85d3a60037102ce359b76004",
     # On-demand static assets (not fetched at boot, pinned so any byte edit
     # fails the harness until re-pinned).
     "/destructive.js": "0f219120c9a0154ac63f64388cefbfd068391ff9a16a018fa78262bc95f8842a",

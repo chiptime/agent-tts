@@ -411,3 +411,24 @@ test("tapping a call opens detail view with transcript turns and back button", a
   assert.ok(listView);
   assert.equal(listView.classList.contains("hidden"), false);
 });
+
+test("mount with fetch: false defers /calls until refresh()", async () => {
+  const doc = makeDoc();
+  const t = makeTranslator();
+  const fetched = [];
+  const http = (url) => {
+    fetched.push(url);
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({ calls: [], has_more: false }) });
+  };
+
+  const container = doc.createElement("div");
+  const ui = CallsModule.createCallsUI({ doc, http, t });
+  ui.mount(container, { fetch: false });
+
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(fetched, []);
+
+  ui.refresh();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(fetched, ["/calls"]);
+});

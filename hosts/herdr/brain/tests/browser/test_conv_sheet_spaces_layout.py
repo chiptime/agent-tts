@@ -175,6 +175,8 @@ def test_startup_calls_request_carries_the_device_bearer(karaoke_app):
     harness = karaoke_app()
     harness.context.add_init_script("localStorage.setItem('herdr_brain_device_token', 'fixture-token')")
     page = harness.load().page
+    assert [r for r in harness.requests if r.url.endswith('/calls')] == []
+    page.locator("#calls-open").evaluate("el => el.click()")
     page.wait_for_function("() => __karaokeHarness.fetchCalls.includes('/calls')")
     calls = [r for r in harness.requests if r.url.endswith('/calls')]
     assert len(calls) == 1
@@ -184,6 +186,8 @@ def test_startup_calls_request_carries_the_device_bearer(karaoke_app):
 def test_unpaired_startup_calls_request_stays_unauthenticated(karaoke_app):
     harness = karaoke_app()
     page = harness.load().page
+    assert [r for r in harness.requests if r.url.endswith('/calls')] == []
+    page.locator("#calls-open").evaluate("el => el.click()")
     page.wait_for_function("() => __karaokeHarness.fetchCalls.includes('/calls')")
     calls = [r for r in harness.requests if r.url.endswith('/calls')]
     assert len(calls) == 1

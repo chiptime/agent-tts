@@ -2996,7 +2996,12 @@
              * (typed_not_submitted included: the POST itself was ok). */
             recordSendOutcome(paneId, true);
             return null;
-          }, function () { return null; });
+          }, function () {
+            /* POST-13B (ff2d6b14): HTTP 200 with invalid JSON is still a
+             * failed send — record the failure so the streak sees it. */
+            recordSendOutcome(paneId, false);
+            return null;
+          });
         }
         maybeOfferPairing(resp);
         return resp.json().then(
@@ -7735,9 +7740,8 @@
   /* Call history (S6/S7): the calls module is dependency-injected and
    * mounted ONCE into the Llamadas POPUP (#calls-section sheet, opened
    * with the 🕘 drawer-head button); refresh() runs every time the
-   * sheet opens, so the list is current without a poll. Mounted AFTER the
-   * pairing UI: mount() fetches the list, and that read must already carry
-   * the device bearer (a paired device would otherwise get a 403). */
+   * sheet or drawer opens, so the list loads on demand without a boot
+   * fetch (an unpaired device would otherwise hit /calls before pairing). */
   var callsUI = null;
   if (window.Calls) {
     var callsContainer = document.getElementById("calls-container");
@@ -7751,7 +7755,7 @@
           resumeCall(call.call_id);
         }
       });
-      callsUI.mount(callsContainer);
+      callsUI.mount(callsContainer, { fetch: false });
     }
   }
 
