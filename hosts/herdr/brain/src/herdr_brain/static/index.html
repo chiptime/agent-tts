@@ -1453,18 +1453,12 @@
     :is(#glance-turns, #conversation) .reader-content .tts-sent,
     :is(#glance-turns, #conversation) .reader-content .tts-sent-cont {
       border-radius: 4px;
-      cursor: pointer;          /* manual sentence selection (glance) */
     }
     :is(#glance-turns, #conversation) .reader-content .tts-selected {
       background: var(--accent);
       color: var(--panel);
     }
     :is(#glance-turns, #conversation) .reader-content a { color: var(--accent); font-weight: 700; }
-    /* The drawer mounts the payload read-only: its sentence anchors are
-     * not card controls there (the glance owns the click/keyboard TTS
-     * path), so they keep the default cursor and never pose as buttons. */
-    #conversation .reader-content .tts-sent,
-    #conversation .reader-content .tts-sent-cont { cursor: default; }
 
     /* ---- Karaoke Interactivo (RFC-02: Client-Side Web Speech) ---- */
     .tts-sentence {
@@ -3299,10 +3293,14 @@
       outline: 2px solid var(--accent);
       outline-offset: 3px;
     }
-    #glance-turns .gturn.assistant .reader-content [role="button"] {
+    #glance-turns .gturn.assistant .reader-content [role="button"],
+    #conversation .turn.brain .reader-content .tts-sent[role="button"],
+    #conversation .turn.brain .reader-content .tts-sent-cont[role="button"] {
       cursor: pointer;
     }
-    #glance-turns .gturn.assistant .reader-content [role="button"]:focus-visible {
+    #glance-turns .gturn.assistant .reader-content [role="button"]:focus-visible,
+    #conversation .turn.brain .reader-content .tts-sent[role="button"]:focus-visible,
+    #conversation .turn.brain .reader-content .tts-sent-cont[role="button"]:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 3px;
     }
