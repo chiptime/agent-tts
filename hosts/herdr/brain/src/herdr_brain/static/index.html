@@ -749,14 +749,13 @@
       padding: var(--sp-2) var(--sp-3);
       border: 1px solid var(--line);
       border-radius: 12px;
-      background: var(--panel-2);
+      background: var(--panel-2, var(--chip-bg));
       color: var(--text);
       font-size: var(--fs-sm);
       line-height: 1.45;
     }
     #pane-receipt.hidden { display: none; }
     #pane-receipt .receipt-label { font-weight: 700; }
-    #pane-receipt .receipt-detail { color: var(--muted); }
     #pane-receipt .receipt-actions {
       display: flex;
       gap: 8px;
@@ -785,7 +784,7 @@
       padding: var(--sp-2) var(--sp-3);
       border: 1px solid var(--line);
       border-radius: 12px;
-      background: var(--panel-2);
+      background: var(--panel-2, var(--chip-bg));
       color: var(--text);
       font-size: var(--fs-sm);
       line-height: 1.45;
@@ -795,7 +794,7 @@
     }
     #pane-track.hidden { display: none; }
     #pane-track .track-state { font-weight: 700; flex: 1; min-width: 0; }
-    #pane-track .track-elapsed { color: var(--muted); white-space: nowrap; }
+    #pane-track .track-elapsed { white-space: nowrap; }
     #pane-track .track-dismiss {
       flex: none;
       min-width: 36px;
@@ -819,7 +818,7 @@
       padding: var(--sp-2) var(--sp-3);
       border: 1px solid var(--accent);
       border-radius: 12px;
-      background: var(--panel-2);
+      background: var(--panel-2, var(--chip-bg));
       color: var(--text);
       font-size: var(--fs-sm);
       line-height: 1.45;
@@ -830,7 +829,11 @@
     }
     #pane-support-report.hidden { display: none; }
     #pane-support-title { font-weight: 700; flex-basis: 100%; }
-    #pane-support-fails { color: var(--muted); flex: 1; min-width: 0; }
+    #pane-support-fails { flex: 1; min-width: 0; }
+    /* Keep secondary text >= 4.5:1 on --chip-bg in both light and dark themes. */
+    #pane-receipt .receipt-detail,
+    #pane-track .track-elapsed,
+    #pane-support-fails { color: color-mix(in srgb, var(--muted), var(--text) 7%); }
     #pane-support-report .support-report-actions {
       display: flex;
       gap: 8px;
@@ -1861,7 +1864,7 @@
       padding: 8px 12px;
       border: 1px solid var(--accent);
       border-radius: 10px;
-      background: var(--panel-2);
+      background: var(--panel-2, var(--chip-bg));
       color: var(--text);
       font-size: 13px;
       line-height: 1.45;
@@ -3589,7 +3592,7 @@
     #settings-close {
       min-width: 44px; min-height: 44px;
       border: 1px solid var(--line); border-radius: 10px;
-      background: var(--panel-2); color: var(--text);
+      background: var(--panel-2, var(--chip-bg)); color: var(--text);
       font-size: 15px; cursor: pointer;
     }
     .s-body {
@@ -3617,7 +3620,7 @@
     .pair-form input {
       min-height: 44px; padding: 0 12px;
       border: 1px solid var(--line); border-radius: 10px;
-      background: var(--panel-2); color: var(--text);
+      background: var(--panel-2, var(--chip-bg)); color: var(--text);
       font-size: 15px; text-transform: uppercase;
     }
     .pair-form input.pair-label { text-transform: none; }
@@ -3633,7 +3636,7 @@
     .pair-device button {
       min-height: 40px; padding: 0 12px;
       border: 1px solid var(--line); border-radius: 10px;
-      background: var(--panel-2); color: var(--text);
+      background: var(--panel-2, var(--chip-bg)); color: var(--text);
       font-size: 13px; cursor: pointer;
     }
     /* Web Push card (S5): rides the pairing box's visual language. */
@@ -3643,7 +3646,7 @@
     .push-actions button {
       min-height: 40px; padding: 0 12px;
       border: 1px solid var(--line); border-radius: 10px;
-      background: var(--panel-2); color: var(--text);
+      background: var(--panel-2, var(--chip-bg)); color: var(--text);
       font-size: 13px; cursor: pointer;
     }
     .push-actions button:disabled { opacity: 0.55; }
@@ -3656,7 +3659,7 @@
     .cards-refresh {
       min-width: 44px; min-height: 44px; padding: 0 12px;
       border: 1px solid var(--line); border-radius: 10px;
-      background: var(--panel-2); color: var(--text);
+      background: var(--panel-2, var(--chip-bg)); color: var(--text);
       font-size: 13px; cursor: pointer;
     }
     .cards-refresh:disabled { opacity: 0.55; }

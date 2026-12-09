@@ -139,7 +139,7 @@ EXPECTED_DIGESTS = {
     # a pending purge completes at boot before the first refresh, and
     # both i18n gain pair.revoked_status/revoked_hint. pairing.js also
     # changed (the purge flow) but was never pinned here.
-    "/": "29c1bedd944804e39b8003c2da27780690c928c47d1289c196e444ebffc337d1",
+    "/": "f16dc2f2d50a1ec0c8635a15f2dc641a89af63b379e735f9326323b05a2e94ec",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a

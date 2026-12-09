@@ -31,9 +31,9 @@ function ruleBlock(selector) {
   return INDEX.slice(at, end + 1);
 }
 
-function rootTokens() {
-  const block = ruleBlock(":root");
-  assert.ok(block, "the :root token block exists");
+function themeTokens(selector) {
+  const block = ruleBlock(selector);
+  assert.ok(block, `the ${selector} token block exists`);
   const tokens = {};
   const re = /--([a-z][a-z0-9-]*):\s*([^;]+);/g;
   let match;
@@ -41,14 +41,71 @@ function rootTokens() {
   return tokens;
 }
 
+function rootTokens() {
+  return themeTokens(":root");
+}
+
 /* ---- WCAG 2.1 relative luminance / contrast (same math as fase A) ---- */
 
 function channels(color) {
+  if (Array.isArray(color)) return color;
   const hex = color.toLowerCase();
   const full = hex.length === 4
     ? "#" + hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3]
     : hex;
   return [1, 3, 5].map((at) => parseInt(full.slice(at, at + 2), 16) / 255);
+}
+
+function resolveColorExpr(expr, tokens) {
+  const trimmed = expr.trim();
+  const varMatch = trimmed.match(/^var\(--([a-z0-9-]+)\)$/);
+  if (varMatch) {
+    assert.ok(tokens[varMatch[1]], `token --${varMatch[1]} exists`);
+    return channels(tokens[varMatch[1]]);
+  }
+  const mixMatch = trimmed.match(
+    /^color-mix\(\s*in\s+srgb\s*,\s*([^,]+?)\s*(?:(\d+(?:\.\d+)?)%)?\s*,\s*([^,]+?)\s*(?:(\d+(?:\.\d+)?)%)?\s*\)$/
+  );
+  if (mixMatch) {
+    const [, c1Expr, p1Str, c2Expr, p2Str] = mixMatch;
+    const c1 = resolveColorExpr(c1Expr, tokens);
+    const c2 = resolveColorExpr(c2Expr, tokens);
+    let p1, p2;
+    if (p1Str !== undefined && p2Str !== undefined) {
+      const sum = parseFloat(p1Str) + parseFloat(p2Str);
+      p1 = parseFloat(p1Str) / sum;
+      p2 = parseFloat(p2Str) / sum;
+    } else if (p2Str !== undefined) {
+      p2 = parseFloat(p2Str) / 100;
+      p1 = 1 - p2;
+    } else if (p1Str !== undefined) {
+      p1 = parseFloat(p1Str) / 100;
+      p2 = 1 - p1;
+    } else {
+      p1 = 0.5;
+      p2 = 0.5;
+    }
+    return [0, 1, 2].map((i) => c1[i] * p1 + c2[i] * p2);
+  }
+  return channels(trimmed);
+}
+
+function declaredColorForSelector(targetSelector) {
+  const styleStart = INDEX.indexOf("<style>");
+  const styleEnd = INDEX.indexOf("</style>", styleStart);
+  const css = INDEX.slice(styleStart, styleEnd).replace(/\/\*[\s\S]*?\*\//g, "");
+  const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+  let colorExpr = null;
+  let match;
+  while ((match = ruleRe.exec(css))) {
+    const selectors = match[1].split(",").map((s) => s.trim().replace(/\s+/g, " "));
+    if (selectors.includes(targetSelector)) {
+      const colorMatch = match[2].match(/(?:^|;)\s*color\s*:\s*([^;]+)/);
+      if (colorMatch) colorExpr = colorMatch[1].trim();
+    }
+  }
+  assert.ok(colorExpr, `color declaration found for ${targetSelector}`);
+  return colorExpr;
 }
 
 function luminance(color) {
@@ -89,5 +146,35 @@ test("the light theme clears the same v1 WCAG matrix imports face (S9)", () => {
   for (const [fg, bg] of controlPairs) {
     const r = ratio(t[fg], t[bg]);
     assert.ok(r >= 3.0, `${fg}/${bg} measured ${r.toFixed(2)}:1 must be >= 3.0:1`);
+  }
+});
+
+test("every var(--panel-2) usage in index.html carries a fallback (exactly 9)", () => {
+  const usages = INDEX.match(/var\(--panel-2\b[^)]*\)/g) || [];
+  assert.strictEqual(usages.length, 9, `expected 9 var(--panel-2...) usages, found ${usages.length}`);
+  for (const u of usages) {
+    assert.match(u, /^var\(--panel-2,/, `${u} must provide a fallback`);
+  }
+});
+
+test("secondary texts on --chip-bg clear 4.5:1 WCAG AA in both light and dark themes", () => {
+  const light = themeTokens(":root");
+  const dark = { ...light, ...themeTokens(':root[data-theme="dark"]') };
+  const selectors = [
+    "#pane-receipt .receipt-detail",
+    "#pane-track .track-elapsed",
+    "#pane-support-fails",
+  ];
+  for (const [themeName, tokens] of [["light", light], ["dark", dark]]) {
+    for (const sel of selectors) {
+      const expr = declaredColorForSelector(sel);
+      const fg = resolveColorExpr(expr, tokens);
+      const bg = resolveColorExpr("var(--chip-bg)", tokens);
+      const r = ratio(fg, bg);
+      assert.ok(
+        r >= 4.5,
+        `${themeName} ${sel} (${expr}) on --chip-bg measured ${r.toFixed(2)}:1 must be >= 4.5:1`
+      );
+    }
   }
 });
