@@ -42,6 +42,14 @@ cd <repo>/hosts/herdr/brain    # <repo> = your agent-tts checkout
 scripts/bootstrap.sh          # creates .venv, installs deps, runs tests
 ```
 
+Browser and e2e tests also need the Playwright browser build (its version
+is pinned to `playwright==1.65.3` in the `pyproject.toml` `dev` extra and
+asserted by `tests/test_dependency_pins.py` — a stale venv fails loudly):
+
+```bash
+.venv/bin/python -m playwright install chromium
+```
+
 ### Environment variables
 
 Put your key in `~/.config/herdr-brain/env` (outside the repo, mode 600 —
