@@ -432,3 +432,42 @@ test("mount with fetch: false defers /calls until refresh()", async () => {
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(fetched, ["/calls"]);
 });
+
+test("mount with fetch: false renders the empty state without any request", async () => {
+  const doc = makeDoc();
+  const t = makeTranslator();
+  const fetched = [];
+  const http = (url) => {
+    fetched.push(url);
+    return Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        calls: [{
+          call_id: "call-10",
+          started_at: "2026-11-03T10:00:00Z",
+          ended_at: "2026-11-03T10:01:00Z",
+          duration_s: 60.0,
+          turn_count: 1,
+          status: "ended",
+        }],
+        has_more: false,
+      }),
+    });
+  };
+
+  const container = doc.createElement("div");
+  const ui = CallsModule.createCallsUI({ doc, http, t });
+  ui.mount(container, { fetch: false });
+
+  assert.deepEqual(fetched, []);
+  const emptyEl = container.querySelector(".calls-empty");
+  assert.ok(emptyEl);
+  assert.equal(emptyEl.classList.contains("hidden"), false);
+  assert.equal(emptyEl.textContent, "[calls.empty]");
+
+  ui.refresh();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(fetched, ["/calls"]);
+  assert.equal(emptyEl.classList.contains("hidden"), true);
+  assert.equal(container.querySelectorAll(".call-item").length, 1);
+});

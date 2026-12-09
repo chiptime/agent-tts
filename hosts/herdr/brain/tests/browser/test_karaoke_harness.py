@@ -236,7 +236,7 @@ EXPECTED_DIGESTS = {
     "/i18n/es.js": "2379aa2b1830fa13d17725ab0f114733d789b0c44eefa58043be6d7a63074e17",
     "/settings.js": "a7f9d9d678415362f71d4e7eb6c9980b7790ae659d79c2783a2a11875f158191",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
-    "/calls.js": "d4953931054b225aa29b305951b111ce440fa1cd85d3a60037102ce359b76004",
+    "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",
     # On-demand static assets (not fetched at boot, pinned so any byte edit
     # fails the harness until re-pinned).
     "/destructive.js": "0f219120c9a0154ac63f64388cefbfd068391ff9a16a018fa78262bc95f8842a",

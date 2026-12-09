@@ -105,6 +105,8 @@ def test_installed_shell_mounts_calls_when_offline(browser):
         expect(page.locator("#offline-banner")).to_have_text("Sin conexión")
         expect(page.locator("#offline-banner")).to_be_visible()
         assert calls.locator(".calls-root").count() == 1, errors
+        expect(calls.locator(".calls-empty:not(.hidden)")).to_have_count(1)
+        page.locator("#calls-open").evaluate("el => el.click()")
         expect(calls.locator(".calls-error:not(.hidden)")).to_have_text("Error al cargar las llamadas")
         assert not errors, errors
     finally:

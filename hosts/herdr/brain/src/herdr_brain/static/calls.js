@@ -217,27 +217,37 @@
       fetchDetail(call.call_id);
     }
 
+    function clearListItems() {
+      while (listItemsContainer.children && listItemsContainer.children.length > 0) {
+        listItemsContainer.removeChild(listItemsContainer.children[0]);
+      }
+    }
+
+    function renderCallsList(calls) {
+      listLoading.classList.add("hidden");
+      listError.classList.add("hidden");
+      listEmpty.classList.add("hidden");
+      clearListItems();
+      if (!calls || calls.length === 0) {
+        listEmpty.classList.remove("hidden");
+        return;
+      }
+      for (var i = 0; i < calls.length; i++) {
+        var item = renderCallItem(calls[i]);
+        listItemsContainer.appendChild(item);
+      }
+    }
+
     function fetchList() {
       listLoading.classList.remove("hidden");
       listError.classList.add("hidden");
       listEmpty.classList.add("hidden");
-      while (listItemsContainer.children && listItemsContainer.children.length > 0) {
-        listItemsContainer.removeChild(listItemsContainer.children[0]);
-      }
+      clearListItems();
 
       http("/calls")
         .then(unwrapJson)
         .then(function (data) {
-          listLoading.classList.add("hidden");
-          var calls = (data && data.calls) || [];
-          if (calls.length === 0) {
-            listEmpty.classList.remove("hidden");
-            return;
-          }
-          for (var i = 0; i < calls.length; i++) {
-            var item = renderCallItem(calls[i]);
-            listItemsContainer.appendChild(item);
-          }
+          renderCallsList((data && data.calls) || []);
         })
         .catch(function (err) {
           listLoading.classList.add("hidden");
@@ -353,6 +363,8 @@
       container.appendChild(root);
       if (!opts || opts.fetch !== false) {
         fetchList();
+      } else {
+        renderCallsList([]);
       }
       return api;
     }
