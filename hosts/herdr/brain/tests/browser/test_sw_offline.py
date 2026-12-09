@@ -109,5 +109,14 @@ def test_installed_shell_mounts_calls_when_offline(browser):
         page.locator("#calls-open").evaluate("el => el.click()")
         expect(calls.locator(".calls-error:not(.hidden)")).to_have_text("Error al cargar las llamadas")
         assert not errors, errors
+
+        # Cold open of a fresh tab/window while already offline: SW serves
+        # the shell and the "Sin conexión" banner appears immediately.
+        cold_page = context.new_page()
+        cold_response = cold_page.goto(origin + "/", wait_until="load")
+        assert cold_response.from_service_worker
+        expect(cold_page.locator("#offline-banner")).to_have_text("Sin conexión")
+        expect(cold_page.locator("#offline-banner")).to_be_visible()
+        cold_page.close()
     finally:
         context.close()

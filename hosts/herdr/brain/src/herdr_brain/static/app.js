@@ -1453,8 +1453,20 @@
   /* ---------------- diagnostics ---------------- */
 
   var diag = { lastPoll: null, errorKey: "diag.none" };
+  var pollNetworkFailures = 0;
+  var pollUnreachable = false;
+  var paintOfflineBanner = function () {};
+
+  function noteServerReachable() {
+    pollNetworkFailures = 0;
+    if (pollUnreachable) {
+      pollUnreachable = false;
+      paintOfflineBanner();
+    }
+  }
 
   function markPollOk() {
+    noteServerReachable();
     diag.lastPoll = new Date();
     diag.errorKey = "diag.none";
     renderDiag();
@@ -1465,6 +1477,14 @@
     diag.lastPoll = new Date();
     diag.lastError = scope + ": " + msg;
     renderDiag();
+    if ((scope === "view" || scope === "conversación" || scope === "herd") &&
+        msg.indexOf("HTTP ") !== 0) {
+      pollNetworkFailures += 1;
+      if (pollNetworkFailures >= 2 && !pollUnreachable) {
+        pollUnreachable = true;
+        paintOfflineBanner();
+      }
+    }
   }
 
   function renderDiag() {
@@ -7549,6 +7569,7 @@
    * a READ opens the same recovery flow the writes already offered. */
   function readFetch(url, options) {
     return fetch(url, withDeviceAuth(options)).then(function (resp) {
+      noteServerReachable();
       maybeOfferPairing(resp);
       return resp;
     });
@@ -8326,7 +8347,7 @@
         }
         if (err && /timeout/.test(String(err.message || err))) {
           showBanner(t("brain.timeout"));
-        } else if (navigator.onLine !== false) {
+        } else if (navigator.onLine !== false && !pollUnreachable) {
           /* Offline (airplane mode) is already reported by #offline-banner;
            * a second "network error" banner would only repeat it. */
           showBanner(t("brain.network"));
@@ -11472,12 +11493,18 @@
 
   var offlineBannerEl = $("offline-banner");
   if (offlineBannerEl) {
-    var paintOffline = function () {
-      offlineBannerEl.classList.toggle("hidden", navigator.onLine !== false);
+    paintOfflineBanner = function () {
+      var isOffline = navigator.onLine === false || pollUnreachable;
+      offlineBannerEl.classList.toggle("hidden", !isOffline);
     };
-    window.addEventListener("online", paintOffline);
-    window.addEventListener("offline", paintOffline);
-    paintOffline();
+    window.addEventListener("online", function () {
+      pollNetworkFailures = 0;
+      pollUnreachable = false;
+      paintOfflineBanner();
+      refreshState();
+    });
+    window.addEventListener("offline", paintOfflineBanner);
+    paintOfflineBanner();
   }
 
   /* The newer modules keep their built-in Spanish lines as fallbacks;

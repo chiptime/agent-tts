@@ -189,7 +189,7 @@ EXPECTED_DIGESTS = {
     # aria-expanded honest on every rail/sheet state change.
     # POST-06B: re-pinned for the multiselect card (same-fingerprint
     # mark re-sync + disabled walk row) — see /dialogs.js below.
-    "/app.js": "97f7fcea7ba2de9e3dcb33f3aee75c9956769969a22249739ba9c8b1f1528ec4",
+    "/app.js": "e4dea93eff9edaceadae340eb72a8f0050acae766101051ebd229c3d308c65e5",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",

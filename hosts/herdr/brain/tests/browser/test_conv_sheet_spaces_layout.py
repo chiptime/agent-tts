@@ -164,11 +164,20 @@ def test_pending_sheet_reaches_the_viewport_floor(phone_app):
         sheet.removeAttribute('inert');
     }""")
     page.wait_for_timeout(350)
-    geo = page.evaluate("""() => ({
-        bottom: document.getElementById('pending-sheet').getBoundingClientRect().bottom,
-        viewport: window.innerHeight,
-    })""")
+    geo = page.evaluate("""() => {
+        const sheet = document.getElementById('pending-sheet');
+        const s = sheet.getBoundingClientRect();
+        const b = document.getElementById('call-btn').getBoundingClientRect();
+        const hit = document.elementFromPoint(
+            b.left + b.width / 2, b.top + b.height / 2);
+        return {
+            bottom: s.bottom,
+            viewport: window.innerHeight,
+            coversFooter: !!hit && sheet.contains(hit),
+        };
+    }""")
     assert abs(geo["bottom"] - geo["viewport"]) <= 2, geo
+    assert geo["coversFooter"], geo
 
 
 def test_startup_calls_request_carries_the_device_bearer(karaoke_app):

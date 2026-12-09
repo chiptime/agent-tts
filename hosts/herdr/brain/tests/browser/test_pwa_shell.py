@@ -18,6 +18,8 @@ these tests pin the PAGE half of doc 09:
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from playwright.sync_api import expect
 
 
@@ -79,6 +81,26 @@ def test_offline_banner_follows_connectivity(karaoke_harness):
     assert page.locator("#offline-banner").text_content() == "Sin conexión"
     harness.context.set_offline(False)
     expect(page.locator("#offline-banner")).to_be_hidden()
+
+
+def test_offline_banner_appears_when_boot_polls_fail_with_network_errors(karaoke_app):
+    harness = karaoke_app()
+    page = harness.page
+
+    def abort_api(route):
+        path = urlsplit(route.request.url).path
+        if path == "/" or path.endswith((".js", ".css", ".svg", ".webmanifest")):
+            return route.fallback()
+        return route.abort("connectionrefused")
+
+    page.route("**/*", abort_api)
+    harness.load()
+    expect(page.locator("#offline-banner")).to_be_visible(timeout=5000)
+    expect(page.locator("#offline-banner")).to_have_text("Sin conexión")
+    page.unroute("**/*", abort_api)
+    # Next poll / resume succeeds -> banner hides again while navigator.onLine is true.
+    page.evaluate("() => window.dispatchEvent(new Event('online'))")
+    expect(page.locator("#offline-banner")).to_be_hidden(timeout=5000)
 
 
 def test_newer_build_shows_one_reload_toast(karaoke_app):
