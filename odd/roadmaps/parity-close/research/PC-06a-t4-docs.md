@@ -9,15 +9,17 @@
 
 | Metric | Count |
 |---|---|
-| Boxes marked `- [x]` (YA_HECHO, evidence re-checked) | **64** |
-| Boxes annotated OBSOLETO (box left `- [ ]`) | **7** |
-| Evidence notes appended (`— verificado 2026-12-10: …`) | 64 |
-| Obsolete notes appended (`— OBSOLETA (triage 2026-12-09): …`) | 7 |
+| Boxes marked `- [x]` (YA_HECHO, evidence re-checked) | **66** (64 paridad on disk + 2 PRD in worktree) |
+| Boxes annotated OBSOLETO (box left `- [ ]`) | **8** (7 paridad + 1 PRD) |
+| Evidence notes appended (`— verificado 2026-12-10: …`) | 66 |
+| Obsolete notes appended (`— OBSOLETA (triage 2026-12-09): …`) | 8 |
 | Discrepancies (triage claim no longer holding on `main`) | **0** |
 | CHECK_LOCAL / EXTERNO / INCLARO boxes touched | **0** |
-| Other prose rewritten | **0** (diff = exactly 71 old lines → 71 new lines) |
+| Other prose rewritten | **0** (paridad diff = exactly 71 old → 71 new lines; PRD = exactly 3 lines, in worktree) |
 
-Paridad totals: unchecked `- [ ]` **126 → 62**; checked `- [x]` **50 → 114**. Composition of the 62 remaining unchecked: 33 CHECK_LOCAL + 19 EXTERNO + 3 INCLARO + 7 OBSOLETO (annotated, left open by design). The triage's remaining 2 YA_HECHO + 1 OBSOLETO live in `docs/prds/` — outside this zone (see below).
+Paridad totals: unchecked `- [ ]` **126 → 62**; checked `- [x]` **50 → 114**. Composition of the 62 remaining unchecked: 33 CHECK_LOCAL + 19 EXTERNO + 3 INCLARO + 7 OBSOLETO (annotated, left open by design).
+
+**Zone extension (lead-authorized after disk verification):** the triage's remaining 2 YA_HECHO + 1 OBSOLETO live in `docs/prds/herdr-brain-on-demand-context.md` (tracked in git). Applied in **this worktree** with the exact notes proposed below: unchecked 7 → **5** (3 CHECK_LOCAL + 1 EXTERNO + 1 OBSOLETO annotated), checked 0 → **2**. Grand totals now match the triage's 66 YA_HECHO marked / 8 OBSOLETO annotated.
 
 ## Backup (taken BEFORE any edit)
 
@@ -62,6 +64,7 @@ Paridad totals: unchecked `- [ ]` **126 → 62**; checked `- [x]` **50 → 114**
 | `fases-posteriores/12-reportes.md` | 7, 8, 9 | done |
 | `fases-posteriores/13-lineas-enviadas.md` | 7, 8, 9 | done |
 | `fases-posteriores/14-purga-dispositivo.md` | 7, 8, 9 | done |
+| `docs/prds/herdr-brain-on-demand-context.md` *(worktree, lead-authorized zone extension)* | 274; 276, 277 | 1 OBSOLETO; 2 done |
 
 ## Box counts per file (before → after), `rg`-verified
 
@@ -136,14 +139,15 @@ Checked `- [x]`:
 
 (Files with 0 checked both before and after — `06-windows.md`, `07-canales-rollback.md`, `04-launchers-worktrees.md`, `README.md` — omitted from the checked table; they have no `- [x]` lines.)
 
-## Out-of-zone rows verified read-only (for the lead — NOT edited)
+Out-of-paridad file (worktree, after lead zone extension): `docs/prds/herdr-brain-on-demand-context.md` unchecked `7 → 5`, checked `0 → 2`, 1 OBSOLETO annotated.
 
-`docs/prds/herdr-brain-on-demand-context.md` holds 2 YA_HECHO + 1 OBSOLETO of the triage's totals (its remaining 4 boxes are CHECK_LOCAL/EXTERNO). Verified read-only so the lead can apply them without re-research:
+## PRD rows — verified read-only, then applied after lead zone extension
 
-- **L276** (YA_HEDO → mark): `test_security_access_regressions.py` exists (4 tests) + `access.py` write rules verified above; C4 unit suite green includes it (5291, 2026-12-08, FIX-C4).
-- **L277** (YA_HECHO → mark): `526e8a6` patch-equivalent in `main` (`git cherry` 0 `+`, subject «add reportstore with 24h retention and atomic revision publish»); `reportstore.py` + `test_reportstore.py` (38 tests) exist.
-- **L274** (OBSOLETO → annotate): single delivery 30-09/01-10 with coverage map — `hosts/herdr/brain/docs/on-demand-context-coverage.md` exists; no per-milestone gates protocol was used.
-- Proposed notes (Spanish, ficha language): L276 `— verificado 2026-12-10: test_security_access_regressions.py + reglas de escritura vigentes en access.py; suite C4 5291 (2026-12-08) la incluye.` · L277 `— verificado 2026-12-10: 526e8a6 («24h retention and atomic revision publish», parche-equivalente en main) + tests/test_reportstore.py.` · L274 `— OBSOLETA (triage 2026-12-09): entrega única (30-09/01-10) con registro de entrega y mapa de cobertura (on-demand-context-coverage.md); reconstruir gates retroactivos no añade valor.`
+`docs/prds/herdr-brain-on-demand-context.md` held 2 YA_HECHO + 1 OBSOLETO of the triage's totals (its remaining 4 boxes are CHECK_LOCAL/EXTERNO). Verified read-only first, then **applied in this worktree** (the file is git-tracked; the main checkout copy was not touched) with exactly these notes:
+
+- **L276** (YA_HECHO → marked): `— verificado 2026-12-10: test_security_access_regressions.py + reglas de escritura vigentes en access.py; suite C4 5291 (2026-12-08) la incluye.` — evidence: `tests/test_security_access_regressions.py` exists (4 tests) + `access.py` write rules verified above; C4 unit suite green includes it (5291, 2026-12-08, FIX-C4).
+- **L277** (YA_HECHO → marked): `— verificado 2026-12-10: 526e8a6 («24h retention and atomic revision publish», parche-equivalente en main) + tests/test_reportstore.py.` — evidence: `526e8a6` patch-equivalent in `main` (`git cherry` 0 `+`, subject «add reportstore with 24h retention and atomic revision publish»); `reportstore.py` + `test_reportstore.py` (38 tests) exist.
+- **L274** (OBSOLETO → annotated, unchecked): `— OBSOLETA (triage 2026-12-09): entrega única (30-09/01-10) con registro de entrega y mapa de cobertura (on-demand-context-coverage.md); reconstruir gates retroactivos no añade valor.` — evidence: single delivery 30-09/01-10 with coverage map — `hosts/herdr/brain/docs/on-demand-context-coverage.md` exists; no per-milestone gates protocol was used.
 
 ## Zone-interpretation note (lead, please confirm)
 
@@ -157,6 +161,7 @@ The governance rule "Do NOT edit any `ROADMAP.md` (single writer: the lead)" was
 - Content greps in `hosts/herdr/brain` (worktree = `main` content) → all cited symbols present (details in §Verification method).
 - `python3 /tmp/opencode/t4docs_apply.py` → 71/71 rows applied, 24 files; abort-on-ambiguity design, no rewrites needed.
 - `diff -r` backup-extract vs live tree → exactly 71 changed lines (71 old + 71 new), 24 files.
+- Lead zone extension: `Edit` on `docs/prds/herdr-brain-on-demand-context.md` (worktree) → exactly 3 lines changed (L274 annotated unchecked, L276/L277 marked); `rg` after: `- [ ]` 7→4, `- [x]` 0→2.
 
 ## Scratch (left in place, not deleted)
 
@@ -166,5 +171,6 @@ The governance rule "Do NOT edit any `ROADMAP.md` (single writer: the lead)" was
 ## Known gaps
 
 - Triage row fases/11 L8 cites "863/863 JS + 41/41 Playwright"; the recorded POST-03 evidence says 863/863 JS and R2 17/17 + 88/88 Playwright. The ficha note cites the recorded numbers (no functional impact).
-- `docs/prds/herdr-brain-on-demand-context.md` (3 rows) and `docs/voice-stack/**` + `docs/prds/herdr-brain-karaoke-fragments.md` (all-EXTERNO rows) are outside the zone: untouched; PRD rows verified read-only above, voice-stack/karaoke rows need no action (T5).
-- The 62 remaining unchecked paridad boxes = 33 CHECK_LOCAL (T4 probes/suites, runnable) + 19 EXTERNO (T5) + 3 INCLARO (operator decisions) + 7 OBSOLETO (annotated, lead may close/archive at ficha-update time).
+- `docs/voice-stack/**` + `docs/prds/herdr-brain-karaoke-fragments.md` rows are all EXTERNO (T5): untouched, no action needed.
+- Remaining unchecked overall: 62 paridad (33 CHECK_LOCAL + 19 EXTERNO + 3 INCLARO + 7 OBSOLETO annotated) + 5 PRD (3 CHECK_LOCAL + 1 EXTERNO + 1 OBSOLETO annotated) + 10 voice-stack + 5 PRD-karaoke (all EXTERNO) = 82 boxes, exactly 148 − 66 marked.
+- The PRD edit lives in this worktree's git branch (lead-authorized zone extension); the main checkout's copy of `docs/prds/herdr-brain-on-demand-context.md` is untouched and will pick the changes up on merge.

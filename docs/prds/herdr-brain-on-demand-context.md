@@ -271,10 +271,10 @@ Primary: scripted deterministic harness (fake clock, fixture sources with inject
 
 - [ ] Deterministic harness green across every cluster in the Requirement-to-Test Matrix
 - [ ] Optional real-model eval set executed with recorded scores (no invented baselines)
-- [ ] Milestone gates deterministic and recorded per milestone
+- [ ] Milestone gates deterministic and recorded per milestone — OBSOLETA (triage 2026-12-09): entrega única (30-09/01-10) con registro de entrega y mapa de cobertura (on-demand-context-coverage.md); reconstruir gates retroactivos no añade valor.
 - [ ] All-features acceptance checklist executed end-to-end
-- [ ] No mutation-approval regression (existing gated paths still gated)
-- [ ] Report store retention/cleanup verified bounded under sustained use
+- [x] No mutation-approval regression (existing gated paths still gated) — verificado 2026-12-10: test_security_access_regressions.py + reglas de escritura vigentes en access.py; suite C4 5291 (2026-12-08) la incluye.
+- [x] Report store retention/cleanup verified bounded under sustained use — verificado 2026-12-10: 526e8a6 («24h retention and atomic revision publish», parche-equivalente en main) + tests/test_reportstore.py.
 - [ ] Followup pane-isolation asserted across the full followup battery
 
 ## Assumptions (honest, non-blocking)
