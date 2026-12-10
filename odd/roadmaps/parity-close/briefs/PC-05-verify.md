@@ -1,7 +1,7 @@
 ## Context
 
 Verify milestone **PC-05 `deps-dev`** of `odd/roadmaps/parity-close/ROADMAP.md`. Change kind: external tool or environment (dependency pins), HIGH RISK item 5.
-- Writer worktree (read-only for you): `/home/bruno/Code/personal/agent-tts-worktrees/pc-05-deps-dev`, branch `chore/pc-05-deps-dev` @ `17d639e`. Baseline: `d4672ce`.
+- Writer worktree (read-only for you): `/home/bruno/Code/personal/agent-tts-worktrees/pc-05-deps-dev`, branch `chore/pc-05-deps-dev` @ `17d639e`. Baseline: `ae885fb`.
 - Feature document: `odd/tasks/pc-05-deps-dev.md` (read ALL, including `## Log`). Brief: `odd/roadmaps/parity-close/briefs/PC-05.md`; research: `odd/roadmaps/parity-close/research/PC-01-e2e.md` (main checkout, read-only).
 - Operator decisions: **D3** exact pins (`==`) for `pytest`, `pytest-playwright`, `coverage` at proven-green versions (lead chose the main-venv set 9.1.1 / 0.7.2 / 7.16.2); `uv.lock` stays unversioned. **D4** `av>=18.1.1` runtime floor (18.1.0 yanked); upgrading the service venv + restart is the operator's step.
 

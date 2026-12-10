@@ -1,7 +1,7 @@
 # PC-06c — t4-live: live tmux/zellij probes and disposable harness sessions
 
 Milestone PC-06c `t4-live` of `odd/roadmaps/parity-close/ROADMAP.md` (type:
-research — run live probes, never fix). Base `main` @ `ff663a7`, branch
+research — run live probes, never fix). Base `main` @ `758d15f`, branch
 `research/pc-06c-t4-live`, worktree
 `agent-tts-worktrees/pc-06c-t4-live`. Executed 2026-12-10, 15:29–18:20 CET,
 under the operator's live-probe authorization ("autorizo PC-06c"). Settles

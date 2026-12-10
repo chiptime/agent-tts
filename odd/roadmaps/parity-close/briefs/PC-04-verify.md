@@ -1,7 +1,7 @@
 ## Context
 
 Verify milestone **PC-04 `call-routes`** of `odd/roadmaps/parity-close/ROADMAP.md`. Change kind: other code (access guard), HIGH RISK items 2 and 3.
-- Writer worktree (read-only for you): `/home/bruno/Code/personal/agent-tts-worktrees/pc-04-call-routes`, branch `fix/pc-04-call-routes` @ `ea2358d`. Baseline: `6895daf`.
+- Writer worktree (read-only for you): `/home/bruno/Code/personal/agent-tts-worktrees/pc-04-call-routes`, branch `fix/pc-04-call-routes` @ `ea2358d`. Baseline: `a3d9f3f`.
 - Feature document: `odd/tasks/pc-04-call-routes.md` in that worktree. Read ALL of it, including `## Log`. The writer's dossier is `odd/roadmaps/parity-close/briefs/PC-04.md` in the main checkout (read-only).
 - Operator decision D2 (verbatim intent): both `POST /call/start` and `POST /call/end` are classified as writes; `POST /call/context` stays a read; condition: a browser test with pairing enforced is green for start and end of a call, and NO file under `static/` changes.
 

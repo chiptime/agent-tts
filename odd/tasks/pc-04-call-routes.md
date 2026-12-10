@@ -1,7 +1,7 @@
 # PC-04 `call-routes` — POST /call/start and /call/end become writes
 
 Objective: classify `POST /call/start` and `POST /call/end` as writes in `access.py` (`_WRITE_RULES`), keeping `POST /call/context` a read; prove the PWA keeps working with pairing enforced without any `static/` change.
-Branch: `fix/pc-04-call-routes` (worktree `/home/bruno/Code/personal/agent-tts-worktrees/pc-04-call-routes`) · Base: `main` @ `6895daf`
+Branch: `fix/pc-04-call-routes` (worktree `/home/bruno/Code/personal/agent-tts-worktrees/pc-04-call-routes`) · Base: `main` @ `a3d9f3f`
 Test runner: `uv run --extra dev python -m pytest` from `hosts/herdr/brain/` (C4: each suite in its own process)
 
 ## Specs
@@ -19,7 +19,7 @@ Test runner: `uv run --extra dev python -m pytest` from `hosts/herdr/brain/` (C4
 - T2 [S2] Browser: pairing-enforced start/end from the PWA (bearer on both POSTs, flow green) in `tests/browser/test_call_session_browser.py` — inline — DONE: `test_paired_call_start_and_end_carry_the_device_bearer` (condition-proof, not RED-distinguishing: the PWA side already attached the bearer; the gate delta is invisible to the stubbed harness). Exact-count assertion corrected after a debug run: this mic-less harness self-ends each dial via `enterTextMode` → `endCall` (text-mode), so the test asserts one bearer on every call POST, both routes present — sequencing belongs to the live-engine suite
 - T3 [S3] GREEN: the two `_WRITE_RULES` entries + comment — inline — DONE: focused access/security file pair 16/16 green
 - T4 [S4] Checks — inline — DONE: unit/API `tests/ --ignore=tests/browser --ignore=tests/e2e`: 5329 passed (177.7 s); `tests/browser/test_call_session_browser.py`: 3 passed; `tests/browser/test_karaoke_harness.py`: 12 passed (digests untouched — zero static/ changes, C2 holds)
-- T5 [S5] Differential classification check vs base — inline — DONE: `/tmp/opencode/diff_classify_pc04.py` compares base `6895daf` vs current `classify`/`is_device_exempt`/`query_token_allowed` over 53 (method, path) pairs (all `_WRITE_RULES` routes + read sample): diffs exactly `[('POST', '/call/start', 'read', 'write'), ('POST', '/call/end', 'read', 'write')]`, nothing else. `/calls/{id}/resume` stays read (named by ficha 01 L12 but NOT covered by D2 — flagged to the lead as the remaining ficha item, not implemented here)
+- T5 [S5] Differential classification check vs base — inline — DONE: `/tmp/opencode/diff_classify_pc04.py` compares base `a3d9f3f` vs current `classify`/`is_device_exempt`/`query_token_allowed` over 53 (method, path) pairs (all `_WRITE_RULES` routes + read sample): diffs exactly `[('POST', '/call/start', 'read', 'write'), ('POST', '/call/end', 'read', 'write')]`, nothing else. `/calls/{id}/resume` stays read (named by ficha 01 L12 but NOT covered by D2 — flagged to the lead as the remaining ficha item, not implemented here)
 
 ## Log
 

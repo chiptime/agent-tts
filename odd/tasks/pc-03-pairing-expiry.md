@@ -2,7 +2,7 @@
 
 Objective: an expired device frees its label — re-pairing with an expired
 entry's label replaces it atomically; live/no-expiry duplicates stay rejected.
-Branch: `fix/pc-03-pairing-expiry` (base `main` @ `6895daf`). Delivery: single
+Branch: `fix/pc-03-pairing-expiry` (base `main` @ `a3d9f3f`). Delivery: single
 work-unit commit on this branch (fleet; lead integrates). Test runner:
 `cd hosts/herdr/brain && uv run --extra dev python -m pytest` (each suite in
 its own process).
@@ -91,7 +91,7 @@ verifier is the lead's call.
   environment-dependent baseline failures all pass in this environment).
   Ruff: SKIPPED — no `[tool.ruff]` section in `hosts/herdr/brain/pyproject.toml`
   (ruff is configured for `engine/` only), per the dossier's skip clause.
-- L6 (differential, base `main` @ 6895daf vs change, scratch
+- L6 (differential, base `main` @ a3d9f3f vs change, scratch
   `/tmp/opencode/pc03-diff`): scripted probe ran identical steps on both
   packages (CLI subprocesses + FastAPI TestClient route), timestamps scrubbed.
   ONLY differences = the authorized D1 delta: `pair.expired.status` 400→200;

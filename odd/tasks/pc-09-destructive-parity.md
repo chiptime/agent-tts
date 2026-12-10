@@ -3,7 +3,7 @@
 Objective: automate that the PWA analyzer (`static/destructive.js`) and the
 Python twin (`approval_lexicon.destructive_text_reason`) return identical
 verdicts on one shared corpus of hostile and benign shell lines.
-Branch: `test/pc-09-destructive-parity` · Base: `main` @ `681536c` · Type: bug/D2, test-only.
+Branch: `test/pc-09-destructive-parity` · Base: `main` @ `0d64f9a` · Type: bug/D2, test-only.
 Test runner: `hosts/herdr/brain` via `uv run --extra dev python -m pytest` (own processes).
 
 ## Specs
@@ -36,7 +36,7 @@ Test runner: `hosts/herdr/brain` via `uv run --extra dev python -m pytest` (own 
   - `uv run --extra dev python -m pytest tests/test_destructive_parity.py -q` → 80 passed (76 parity + 2 corpus integrity + 2 rule catalog), 0.11s
   - `node --test tests/js/destructive.test.js` → tests 14, pass 14, fail 0
   - `uv run --extra dev python -m pytest tests/test_dialog_guard.py -q` → 13 passed
-  - static byte-identity vs base `681536c`: `git diff --stat 681536c -- hosts/herdr/brain/src/herdr_brain/static/` = empty; per-file sha256 of every base static file == worktree file (0 mismatches).
+  - static byte-identity vs base `0d64f9a`: `git diff --stat 0d64f9a -- hosts/herdr/brain/src/herdr_brain/static/` = empty; per-file sha256 of every base static file == worktree file (0 mismatches).
 
 ## Log
 
