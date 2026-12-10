@@ -12,8 +12,10 @@ Monorepo with three main components:
 - **Herdr Brain**: run from `hosts/herdr/brain/` in **separate processes** (mixing Playwright and API tests breaks both and exceeds 15 min):
   - Unit/API: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e`
   - Browser / E2E: `uv run --extra dev python -m pytest tests/browser` and `uv run --extra dev python -m pytest tests/e2e`
+  - E2E engine gate: e2e needs an interpreter that imports `agent_tts.fallback` and the `tts_engine` bridge; in fresh worktrees run `cd engine && uv sync` first. Without it the `engine_python` fixture fails those tests in under a second with the provisioning command; CI installs the engine into the active interpreter.
   - JS unit tests: `node --test tests/js/`
-  - Always invoke via `python -m pytest` (`cwd` on `sys.path`). Pre-existing baseline: 14 environment-dependent failures in `test_doctor`, `test_launcher_repair`, `test_resolve`, and `test_systemd_template` (`herdr-bin`/homebrew discovery) fail identically on base.
+  - Always invoke via `python -m pytest` (`cwd` on `sys.path`). Baseline re-measured 2026-12-10 (fresh worktree): unit/API runs fully green — 5365 passed, 0 failed, 1 warning in 193.93 s; the 14 environment-dependent failures previously reported in `test_doctor`, `test_launcher_repair`, `test_resolve`, and `test_systemd_template` (`herdr-bin`/homebrew discovery) no longer reproduce.
+- **Main checkout service venv**: the main checkout's `hosts/herdr/brain/.venv` runs `herdr-brain.service` (a `systemctl --user` unit); never `uv sync`/`uv run` there (it would upgrade dozens of runtime packages because `uv.lock` is unversioned). Bump one package with `uv pip install --python .venv/bin/python "<pkg>==<ver>"` and restart with `systemctl --user restart herdr-brain.service`.
 - **Herdr TTS plugin**: full Bash suite `bash hosts/herdr/tts-plugin/tests/all_bash_harnesses.sh` (single harness: `bash hosts/herdr/tts-plugin/tests/host_cli_cases.sh`); Python tests under `hosts/herdr/tts-plugin/tests/test_*.py`.
 - **Non-Linux CI uses `continue-on-error`**: `.github/workflows/ci.yml` allows Windows/macOS `engine-tests` to fail without reddening the workflow — always read the pytest summary line, not just the job badge (and use `TMPDIR=/tmp` on macOS to avoid 104-byte `AF_UNIX` socket path overflow).
 

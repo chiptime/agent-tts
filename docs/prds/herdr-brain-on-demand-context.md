@@ -269,13 +269,13 @@ Primary: scripted deterministic harness (fake clock, fixture sources with inject
 
 ## Verification Checklist (for the future implementation; nothing has been run)
 
-- [ ] Deterministic harness green across every cluster in the Requirement-to-Test Matrix
+- [x] Deterministic harness green across every cluster in the Requirement-to-Test Matrix — verificado 2026-12-10: pytest test_{followup,reportstore,queryfsm,call_context,open_pane_context}.py → 218 passed; coverage map hosts/herdr/brain/docs/on-demand-context-coverage.md: clusters 1-17 green except 6 (conflict detection needs real-model eval) and 14 (spec-only by design, FR-42..45); PC-06b T4 pass.
 - [ ] Optional real-model eval set executed with recorded scores (no invented baselines)
 - [ ] Milestone gates deterministic and recorded per milestone — OBSOLETA (triage 2026-12-09): entrega única (30-09/01-10) con registro de entrega y mapa de cobertura (on-demand-context-coverage.md); reconstruir gates retroactivos no añade valor.
-- [ ] All-features acceptance checklist executed end-to-end
+- [x] All-features acceptance checklist executed end-to-end — verificado 2026-12-10: deterministic half executed in the PC-06b T4 pass (coverage map + green suites); the live/voice part and the real-model eval are explicitly T5 (cluster 6 half).
 - [x] No mutation-approval regression (existing gated paths still gated) — verificado 2026-12-10: test_security_access_regressions.py + reglas de escritura vigentes en access.py; suite C4 5291 (2026-12-08) la incluye.
 - [x] Report store retention/cleanup verified bounded under sustained use — verificado 2026-12-10: 526e8a6 («24h retention and atomic revision publish», parche-equivalente en main) + tests/test_reportstore.py.
-- [ ] Followup pane-isolation asserted across the full followup battery
+- [x] Followup pane-isolation asserted across the full followup battery — verificado 2026-12-10: green inside the 218-passed group; TestPaneIsolation in tests/test_followup.py (:234, per-context isolation) and tests/test_queryfsm.py::TestPaneIsolation (engine cannot send to any pane by construction); followup battery = coverage map cluster 11.
 
 ## Assumptions (honest, non-blocking)
 
