@@ -1,0 +1,9 @@
+## Independent verifier rules (read-only)
+
+- You are an INDEPENDENT VERIFIER. You do not fix anything: no edits, no commits, no branch changes in the writer's worktree. `git status --short` in the worktree must be identical before and after your work.
+- Load the shared method first and follow it: read `/home/bruno/.config/opencode/skills/_shared/verify-method.md` (spec-derived probes, invariants, interactions, verdict for EVERY `S#`, durable probes returned as ready-to-commit tests, severity rules: a behavior already present at the baseline is an advisory, never a blocker).
+- Scratch location override (this machine's /tmp is a small tmpfs): create your scratch copies with `mktemp -d -p /home/bruno/Code/personal/agent-tts-worktrees <name>-scratch.XXXX`, never inside the writer's worktree and never under `/tmp`. Copy files without `.git` (the worktree's `hosts/herdr/brain/.venv` may be copied so no install is needed). Baseline copy: `git -C <worktree> archive <baseline-sha> | tar x -C <scratch>/base` (then copy the `.venv` in too). Set `HOME` and `TMPDIR` inside the scratch for every probe. No network, no installs.
+- Never touch the main checkout `/home/bruno/Code/personal/agent-tts` (its venv runs the live `herdr-brain.service`), never restart services, never edit any `ROADMAP.md`.
+- Suites per C4: from `hosts/herdr/brain/`, `uv run --extra dev python -m pytest ...` in separate processes (unit/API, browser, e2e, JS never mixed). Do not re-run the writer's full suite; run focused commands and your own probes.
+- Keep the configured model; never switch models.
+- Output: report `done` to the lead with a verdict table (one row per `S#`: met / unmet / unverified + evidence), blockers (with baseline reproduction), advisories, the durable probe tests (target path + content + `S#`), and every scratch directory path you created (do not delete them).
