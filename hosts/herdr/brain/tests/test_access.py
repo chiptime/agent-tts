@@ -94,6 +94,28 @@ def test_call_routes_follow_the_write_matrix():
     assert access.classify("GET", "/call/end") == "read"
 
 
+def test_call_resume_is_classified_as_write():
+    """PC-04b (D8): resuming a past call reopens its record and makes it
+    the server-side ACTIVE call — the same mutation class as start/end —
+    so it takes the write gate. The context restore and the call reads
+    stay reads."""
+    assert access.classify("POST", "/calls/call-1/resume") == "write"
+    assert access.classify("POST", "/call/context") == "read"
+    assert access.classify("GET", "/calls/call-1") == "read"
+    assert access.is_device_exempt("POST", "/calls/call-1/resume") is False
+    # the write matrix from a remote host, like every other write
+    cfg = gate_settings()
+    level = access.classify("POST", "/calls/call-1/resume")
+    assert access.check_access({"host": "node.tail1234.ts.net"}, level, cfg) == (
+        access.ORIGIN_REQUIRED
+    )
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net", "origin": "https://node.tail1234.ts.net"},
+        level,
+        cfg,
+    ) is None
+
+
 def test_theme_routes_follow_the_write_matrix():
     """POST-04: importing/deleting a theme file mutates the brain's
     config dir — writes behind the device gate and the audit log. The

@@ -298,6 +298,11 @@ _WRITE_RULES = (
     # lines stay handler-side, like for every other write.
     ("POST", re.compile(r"^/call/start$")),
     ("POST", re.compile(r"^/call/end$")),
+    # PC-04b (D8): resuming a past call reopens its record and makes it
+    # the server-side ACTIVE call — the same mutation class as start/end,
+    # so it rides the same write gate and the audit trail. The call
+    # reads (GET /calls, GET /calls/{id}, POST /call/context) stay reads.
+    ("POST", re.compile(r"^/calls/[^/]+/resume$")),
     ("GET", re.compile(r"^/call/stream$")),
     ("WEBSOCKET", re.compile(r"^/call/stream$")),
 )

@@ -122,6 +122,63 @@ def test_paired_call_start_and_end_carry_the_device_bearer(karaoke_app):
     assert not harness.page_errors, harness.page_errors
 
 
+RESUME_CALL = {
+    "call_id": "call-resume-1",
+    "started_at": "2026-12-10T09:00:00Z",
+    "ended_at": "2026-12-10T09:01:30Z",
+    "duration_s": 90.0,
+    "turn_count": 2,
+    "status": "ended",
+}
+
+RESUME_DETAIL = {
+    "call": RESUME_CALL,
+    "turns": [
+        {"ts": "2026-12-10T09:00:05Z", "role": "user", "text": "pregunta inicial"},
+        {"ts": "2026-12-10T09:00:20Z", "role": "brain", "text": "respuesta inicial"},
+    ],
+    "has_more": False,
+}
+
+
+def test_paired_resume_from_the_calls_sheet_carries_the_bearer(karaoke_app):
+    """PC-04b / D8: with pairing enforced, resuming a past call from the
+    Llamadas popup drives the PWA's real resume flow and the
+    POST /calls/{id}/resume carries the device bearer — the new write
+    classification needs no static/ change."""
+    harness = karaoke_app()
+    harness.context.add_init_script(
+        f"localStorage.setItem('herdr_brain_device_token', '{PAIRED_TOKEN}')"
+    )
+    harness.static["/calls.js"] = "calls.js"
+    harness.respond("/calls", {"calls": [RESUME_CALL], "has_more": False}, query=("before", "limit"))
+    harness.respond("/calls/call-resume-1", RESUME_DETAIL, query=("before", "limit"))
+    harness.respond(
+        "/calls/call-resume-1/resume",
+        dict(RESUME_CALL, status="open", ended_at=None),
+        method="POST",
+    )
+    # the resume redials: a refused resume falls back to a fresh start
+    harness.respond("/call/start", {"call_id": "call-resume-2", "started_at": "2026-12-10T09:05:00Z"}, method="POST")
+    harness.respond("/devices", {"enforced": True, "current": "phone", "devices": []})
+    harness.load()
+
+    page = harness.page
+    page.locator("#calls-open").evaluate("el => el.click()")
+    expect(page.locator("#calls-container .call-item")).to_have_count(1)
+    page.locator("#calls-container .call-item").click()
+    resume_btn = page.locator("#calls-container .calls-resume-btn")
+    expect(resume_btn).to_be_visible()
+    resume_btn.click()
+    page.wait_for_function("() => true")  # let the resume POST land
+
+    assert _bearer_of(harness, "/calls/call-resume-1/resume") == [
+        f"Bearer {PAIRED_TOKEN}"
+    ]
+    assert not harness.blocked_requests, harness.blocked_requests
+    assert not harness.page_errors, harness.page_errors
+
+
 def test_ask_switch_pane_applies_the_selection(karaoke_app):
     harness = _harness(karaoke_app)
     page = harness.page

@@ -2410,7 +2410,7 @@ def create_app(
         )
 
     @app.post("/call/start")
-    def call_start() -> dict:
+    def call_start(request: Request) -> dict:
         """Starts a call and records it as the server-side ACTIVE call.
 
         A restart loses the active call holder; subsequent turns outside
@@ -2419,13 +2419,20 @@ def create_app(
         call_id = history.start_call()
         active_call["call_id"] = call_id
         call = history.get_call(call_id)
+        # PC-04b (D7): audited like every other write, after the
+        # successful mutation, attributed to the paired device.
+        audit_log.record({
+            "action": "call.start",
+            "device": audit_device(request),
+            "detail": {"call_id": call_id},
+        })
         return {
             "call_id": call_id,
             "started_at": call["started_at"] if call is not None else _utc_now_iso(),
         }
 
     @app.post("/call/end")
-    def call_end(body: Optional[CallEndRequest] = None) -> dict:
+    def call_end(request: Request, body: Optional[CallEndRequest] = None) -> dict:
         """Finalizes the ACTIVE call (or a body call_id if given).
 
         Fails 404 if no call is active or the specified call is unknown.
@@ -2445,10 +2452,22 @@ def create_app(
         finalized = history.end_call(target_id)
         if active_call.get("call_id") == target_id:
             active_call["call_id"] = None
+        # PC-04b (D7): audited like every other write — the sibling
+        # convention audits the successful mutation only, so the 404/409
+        # refusals above raise before any line exists.
+        audit_log.record({
+            "action": "call.end",
+            "device": audit_device(request),
+            "detail": {
+                "call_id": target_id,
+                "turn_count": finalized.get("turn_count"),
+                "duration_s": finalized.get("duration_s"),
+            },
+        })
         return finalized
 
     @app.post("/calls/{call_id}/resume")
-    def call_resume(call_id: str) -> dict:
+    def call_resume(call_id: str, request: Request) -> dict:
         """Reopens a PREVIOUS call as the ACTIVE call and reseeds the
         conversation ring from its turns («volver a una llamada
         anterior»): the agent answers with that call's context, and new
@@ -2465,6 +2484,13 @@ def create_app(
         store.reset(None)
         for turn in turns:
             store.append(None, turn["role"], turn["text"])
+        # PC-04b (D7/D8): a write since D8 — reopened record + new active
+        # call — audited like start/end after the successful mutation.
+        audit_log.record({
+            "action": "call.resume",
+            "device": audit_device(request),
+            "detail": {"call_id": call_id, "turns": len(turns)},
+        })
         return call
 
     @app.get("/calls")
