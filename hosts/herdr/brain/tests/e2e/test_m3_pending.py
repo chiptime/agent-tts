@@ -49,7 +49,6 @@ from __future__ import annotations
 import itertools
 import json
 import os
-import sys
 import shutil
 import socket
 import sqlite3
@@ -72,16 +71,14 @@ from tests.e2e.conftest import (
     wait_for_sse_subscriber,
 )
 
-# The host pending CLI and the engine venv that can import its engine seam
-# (``import tts_engine`` -> agent_tts). Both resolved from this worktree so
-# the subprocess test runs the REAL production files, never an install.
-REPO_ROOT = Path(__file__).resolve().parents[5]
-HOST_LIB_DIR = REPO_ROOT / "hosts" / "herdr" / "tts-plugin" / "lib"
+# The host pending CLI and the engine interpreter that can import its
+# engine seam (``import tts_engine`` -> agent_tts). Both resolved from this
+# worktree so the subprocess test runs the REAL production files, never an
+# install. The interpreter is gated by the session engine_python fixture
+# (PC-02): the probe runs before any subprocess work.
+from tests.e2e.engine_probe import ENGINE_PY, HOST_LIB_DIR
+
 PENDING_CLI = HOST_LIB_DIR / "pending_queue.py"
-_ENGINE_VENV_PY = REPO_ROOT / "engine" / ".venv" / "bin" / "python"
-# Local checkouts have the engine venv; CI installs the engine into the
-# active interpreter instead, so fall back to it.
-ENGINE_PY = _ENGINE_VENV_PY if _ENGINE_VENV_PY.exists() else Path(sys.executable)
 
 PENDING_STORAGE_KEY = "herdr.speech.pending.v1"
 
@@ -931,10 +928,11 @@ def _parse_reply_line(line: str) -> dict:
     return tokens
 
 
-def test_kill9_host_pending_recovers_uncertain_no_replay(tmp_path):
+def test_kill9_host_pending_recovers_uncertain_no_replay(tmp_path, engine_python):
     """REAL subprocesses of the host pending CLI (the production file, run
-    with the engine venv so its lazy engine seam imports for real), against
-    a tmp HOME ledger and a fake daemon socket:
+    with the engine venv so its engine seam imports for real — tts_engine.py's
+    guarded agent_tts import runs at MODULE-IMPORT time, not lazily —),
+    against a tmp HOME ledger and a fake daemon socket:
 
       - ``admit`` lands a dispatchable record;
       - ``tick`` claims it (pending -> announcing, committed) and blocks on
@@ -945,8 +943,12 @@ def test_kill9_host_pending_recovers_uncertain_no_replay(tmp_path):
         auto-replay (the fake daemon saw exactly the one pre-kill enqueue);
       - the deliberate ``retry`` (with --actor) is what re-queues it, and
         the action is stamped with resolved_by/resolved_ts.
+
+    The session ``engine_python`` fixture (PC-02) replaces the old
+    ``assert ENGINE_PY.exists()`` guard: it probes that the interpreter
+    really imports the engine seam, failing fast with an actionable
+    message when it cannot.
     """
-    assert ENGINE_PY.exists(), f"engine venv python missing: {ENGINE_PY}"
     assert PENDING_CLI.exists(), f"host pending CLI missing: {PENDING_CLI}"
 
     state_dir = tmp_path / "herdr-home"

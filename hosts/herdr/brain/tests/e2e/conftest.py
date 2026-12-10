@@ -20,6 +20,8 @@ from typing import Any, Dict, Iterator
 
 import pytest
 
+from tests.e2e.engine_probe import ENGINE_PY, assert_engine_ready
+
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
@@ -142,6 +144,22 @@ def context(context):
         (out_dir / f"browser-{test_name}-{os_mod.getpid()}.json").write_text(
             json_mod.dumps(merged), encoding="utf-8"
         )
+
+
+# -- PC-02: the engine interpreter gate for engine-subprocess e2e tests ----
+#
+# The M4 double host and the M3 pending CLI run under ENGINE_PY (worktree
+# engine/.venv, else the active interpreter for CI). The session fixture
+# below probes both real import paths ONCE and fails the gated tests in
+# seconds with an actionable provisioning message when the interpreter is
+# unusable — instead of 45 s timeouts on an empty submit log later.
+
+
+@pytest.fixture(scope="session")
+def engine_python() -> Path:
+    """The interpreter for e2e engine subprocesses, probed before any work."""
+    assert_engine_ready()
+    return ENGINE_PY
 
 
 # -- voice-stack M1: the REAL brain app over HTTP with deterministic doubles --

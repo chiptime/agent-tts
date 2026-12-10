@@ -61,7 +61,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 import threading
 import time
 import urllib.parse
@@ -84,15 +83,10 @@ from tests.e2e.conftest import (
     wait_for_sse_subscriber,
 )
 
-# Worktree locations resolved from THIS test file so every subprocess runs
-# the REAL production files of this checkout, never an install.
-REPO_ROOT = Path(__file__).resolve().parents[5]
-ENGINE_SRC = REPO_ROOT / "engine" / "src"
-HOST_LIB_DIR = REPO_ROOT / "hosts" / "herdr" / "tts-plugin" / "lib"
-_ENGINE_VENV_PY = REPO_ROOT / "engine" / ".venv" / "bin" / "python"
-# Local checkouts have the engine venv; CI installs the engine into the
-# active interpreter instead (see .github/workflows/ci.yml), so fall back to it.
-ENGINE_PY = _ENGINE_VENV_PY if _ENGINE_VENV_PY.exists() else Path(sys.executable)
+# Worktree locations for the REAL production files of this checkout (engine
+# src + host lib) and the engine-interpreter gate (PC-02): the fixture
+# engine_python probes the chosen interpreter before any subprocess runs.
+from tests.e2e.engine_probe import ENGINE_PY, ENGINE_SRC, HOST_LIB_DIR
 
 # Locked fallback budget (engine fallback.py: FALLBACK_TOTAL_ATTEMPTS /
 # FALLBACK_LINK_ATTEMPTS). The brain venv cannot import agent_tts, so the
@@ -329,7 +323,7 @@ def m4_segment_audio() -> Path:
 
 
 @pytest.fixture
-def brain_m4(tmp_path, monkeypatch):
+def brain_m4(tmp_path, monkeypatch, engine_python):
     """Real app over HTTP, production speech dispatch, double host binary.
 
     Same shape as the M2 ``brain_v2`` fixture (FakeLLM, un-started watcher
@@ -339,6 +333,11 @@ def brain_m4(tmp_path, monkeypatch):
     The AGENT_TTS socket/lock/pid env defaults are pointed into tmp_path
     so the engine's import-time signal wiring can never touch this
     machine's real herdr-tts daemon state.
+
+    The session ``engine_python`` fixture gates this fixture: the double
+    host runs under a probed interpreter, so an unusable engine
+    environment fails at setup with an actionable message instead of 45 s
+    timeouts on an empty submit log.
     """
     herdr_brain_tts.reset_capabilities_cache()
 
