@@ -375,9 +375,16 @@ def device_expired(device: dict, now: float) -> bool:
 
 
 def add_device(registry: dict, device: dict) -> Optional[dict]:
-    """Add a device, or None when the label is already taken (labels are
-    the revoke handle)."""
-    if any(d["label"] == device["label"] for d in registry["devices"]):
+    """Add a device, or None when the label is already taken by a LIVE
+    device (labels are the revoke handle). The label of an EXPIRED
+    device is free (PC-03, D1): the expired entry is replaced in the
+    same returned registry — exactly one entry with that label remains,
+    the new one — and the caller persists it atomically. The enrolment
+    instant (``device["now"]``) decides expired vs live, the same
+    ``device_expired`` contract the gate enforces."""
+    now = device["now"]
+    if any(d["label"] == device["label"] and not device_expired(d, now)
+           for d in registry["devices"]):
         return None
     entry = {
         "label": device["label"],
@@ -387,7 +394,8 @@ def add_device(registry: dict, device: dict) -> Optional[dict]:
     }
     if device.get("expiresAt") is not None:
         entry["expiresAt"] = device["expiresAt"]
-    return {"devices": [*registry["devices"], entry]}
+    survivors = [d for d in registry["devices"] if d["label"] != device["label"]]
+    return {"devices": [*survivors, entry]}
 
 
 def remove_device(registry: dict, label: str) -> Optional[dict]:

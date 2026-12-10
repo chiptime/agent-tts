@@ -8,6 +8,7 @@ another process applies without a restart.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import stat
 from pathlib import Path
@@ -179,6 +180,169 @@ def test_add_and_remove_device_roundtrip():
     assert pairing.add_device(registry, {"label": "a", "tokenHash": "i" * 64, "now": 6}) is None
     assert pairing.remove_device(registry, "a") == {"devices": []}
     assert pairing.remove_device(registry, "ghost") is None
+
+
+# ── an expired device frees its label (PC-03, D1) ────────────────────────────
+
+
+def _registry_with(*devices):
+    return pairing.coerce_registry({"devices": list(devices)})
+
+
+def test_add_device_replaces_an_expired_entry_sharing_the_label():
+    expired = {"label": "phone", "tokenHash": "h" * 64,
+               "createdAt": 1, "lastSeenAt": 2, "expiresAt": 5}
+    other = {"label": "tablet", "tokenHash": "i" * 64,
+             "createdAt": 3, "lastSeenAt": 4}
+    registry = _registry_with(expired, other)
+
+    replaced = pairing.add_device(
+        registry,
+        {"label": "phone", "tokenHash": "j" * 64, "now": 10, "expiresAt": 100},
+    )
+
+    # Exactly one entry keeps the label: the NEW one; the untouched
+    # device survives verbatim.
+    assert replaced == {"devices": [
+        {"label": "tablet", "tokenHash": "i" * 64, "createdAt": 3, "lastSeenAt": 4},
+        {"label": "phone", "tokenHash": "j" * 64, "createdAt": 10,
+         "lastSeenAt": 10, "expiresAt": 100},
+    ]}
+
+
+def test_add_device_still_refuses_a_live_device_label_duplicate():
+    live = {"label": "phone", "tokenHash": "h" * 64,
+            "createdAt": 1, "lastSeenAt": 2, "expiresAt": 1_000}
+    registry = _registry_with(live)
+    # The deadline has NOT passed at the enrolment instant (now=10),
+    # so the label is still taken: rejected exactly as today.
+    assert pairing.add_device(
+        registry, {"label": "phone", "tokenHash": "i" * 64, "now": 10}
+    ) is None
+
+
+def test_add_device_counts_the_expiry_boundary_as_expired():
+    entry = {"label": "phone", "tokenHash": "h" * 64,
+             "createdAt": 1, "lastSeenAt": 2, "expiresAt": 10}
+    registry = _registry_with(entry)
+
+    replaced = pairing.add_device(
+        registry, {"label": "phone", "tokenHash": "i" * 64, "now": 10}
+    )
+
+    # now == expiresAt is expired (device_expired's own contract), so
+    # the boundary instant replaces instead of refusing...
+    assert replaced is not None
+    assert [d["tokenHash"] for d in replaced["devices"]] == ["i" * 64]
+    # ...and one instant EARLIER the label is still taken (verifier
+    # probe V5): the boundary is inclusive on the expired side only.
+    assert pairing.add_device(
+        registry, {"label": "phone", "tokenHash": "i" * 64, "now": 9.5}
+    ) is None
+
+
+def _registry_snapshot(path: Path) -> tuple:
+    """(sha256, permission bits) of the registry file — refusal must
+    leave the operator-editable file byte-identical (probes V4/V6)."""
+    data = path.read_bytes()
+    return hashlib.sha256(data).hexdigest(), stat.S_IMODE(path.stat().st_mode)
+
+
+def test_claim_counts_the_expiry_boundary_as_expired(tmp_path: Path):
+    """Verifier probe V3: now == expiresAt replaces through the whole
+    store path — the persisted registry keeps exactly one entry, the
+    new credential, and the replaced hash is gone."""
+    stale = {"label": "phone", "tokenHash": pairing.sha256_hex("stale-token"),
+             "createdAt": 1, "lastSeenAt": 2, "expiresAt": 5_000.0}
+    (tmp_path / pairing.DEVICES_FILENAME).write_text(
+        json.dumps(_registry_with(stale)), encoding="utf-8")
+    store = pairing.PairingStore(tmp_path, now=FakeClock(5_000))
+
+    minted = store.mint()
+    status, outcome = store.claim(minted["code"], "phone")
+
+    assert status == "ok"
+    devices = json.loads(
+        (tmp_path / pairing.DEVICES_FILENAME).read_text(encoding="utf-8")
+    )["devices"]
+    assert [d["label"] for d in devices] == ["phone"]
+    assert devices[0]["tokenHash"] == pairing.sha256_hex(outcome["token"])
+    assert store.resolve("stale-token") is None
+
+
+def test_claim_refusal_before_the_boundary_leaves_the_file_untouched(
+    tmp_path: Path,
+):
+    """Verifier probe V4: one instant BEFORE the deadline the label is
+    still taken — the claim fails with duplicate-label, the registry
+    file is byte-identical (same bytes, same mode) and the pending
+    pairing stays alive for a retry."""
+    stale = {"label": "phone", "tokenHash": pairing.sha256_hex("stale-token"),
+             "createdAt": 1, "lastSeenAt": 2, "expiresAt": 5_000.0}
+    registry_path = tmp_path / pairing.DEVICES_FILENAME
+    registry_path.write_text(json.dumps(_registry_with(stale)), encoding="utf-8")
+    registry_path.chmod(0o600)
+    before = _registry_snapshot(registry_path)
+    store = pairing.PairingStore(tmp_path, now=FakeClock(4_999))
+
+    minted = store.mint()
+    status, outcome = store.claim(minted["code"], "phone")
+
+    assert status == "fail"
+    assert outcome == "duplicate-label"
+    assert _registry_snapshot(registry_path) == before
+    assert (tmp_path / pairing.PENDING_FILENAME).exists()
+
+
+def test_add_device_replaces_every_expired_entry_of_a_hand_edited_label():
+    """Verifier probe V8: a hand-edited registry can hold SEVERAL
+    expired entries under one label (coercion dedupes, but add_device
+    must not depend on its caller) — the replacement still leaves
+    exactly one entry with the label, the new one, appended last."""
+    registry = {"devices": [
+        {"label": "phone", "tokenHash": "h" * 64,
+         "createdAt": 1, "lastSeenAt": 2, "expiresAt": 100},
+        {"label": "phone", "tokenHash": "i" * 64,
+         "createdAt": 3, "lastSeenAt": 4, "expiresAt": 200},
+        {"label": "tablet", "tokenHash": "j" * 64,
+         "createdAt": 5, "lastSeenAt": 6},
+    ]}
+
+    replaced = pairing.add_device(
+        registry, {"label": "phone", "tokenHash": "a" * 64, "now": 300}
+    )
+
+    assert replaced is not None
+    labels = [d["label"] for d in replaced["devices"]]
+    assert labels.count("phone") == 1
+    assert replaced["devices"][-1] == {
+        "label": "phone", "tokenHash": "a" * 64,
+        "createdAt": 300, "lastSeenAt": 300,
+    }
+    assert [d["label"] for d in replaced["devices"]] == ["tablet", "phone"]
+
+
+def test_claim_replaces_an_expired_device_with_the_same_label(tmp_path: Path):
+    clock = FakeClock(1_000)
+    store = pairing.PairingStore(tmp_path, now=clock)
+    stale = {"label": "phone", "tokenHash": pairing.sha256_hex("stale-token"),
+             "createdAt": 100, "lastSeenAt": 100, "expiresAt": 500}
+    (tmp_path / pairing.DEVICES_FILENAME).write_text(
+        json.dumps(_registry_with(stale)), encoding="utf-8")
+
+    minted = store.mint(label="phone")
+    status, outcome = store.claim(minted["code"], "phone")
+
+    assert status == "ok"
+    assert outcome["label"] == "phone"
+    devices = json.loads(
+        (tmp_path / pairing.DEVICES_FILENAME).read_text(encoding="utf-8")
+    )["devices"]
+    # Exactly one persisted entry with the label — the new credential.
+    assert [d["label"] for d in devices] == ["phone"]
+    assert devices[0]["tokenHash"] == pairing.sha256_hex(outcome["token"])
+    # The replaced credential is gone from the registry.
+    assert store.resolve("stale-token") is None
 
 
 def test_touch_device_throttles_last_seen_stamps():

@@ -7,6 +7,7 @@ action route keeping HERDR_BRAIN_APPROVAL_TOKEN alone.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import stat
 from pathlib import Path
@@ -271,6 +272,295 @@ def test_pair_bad_label_is_a_validation_error(client, state_dir):
     pairing.PairingStore(state_dir).mint()
     resp = client.post("/pair", json={"code": "AB23CD45", "label": ""})
     assert resp.status_code == 422
+
+
+# ── PC-03: an expired device frees its label ─────────────────────────────────
+
+
+def _write_registry(state_dir: Path, devices: list) -> None:
+    """Seed the operator-editable registry by hand, 0600 like the
+    store's own atomic writes."""
+    path = state_dir / pairing.DEVICES_FILENAME
+    path.write_text(json.dumps({"devices": devices}), encoding="utf-8")
+    path.chmod(0o600)
+
+
+def _registry_snapshot(state_dir: Path) -> tuple:
+    """(sha256, permission bits) of the registry file — a refused claim
+    must leave it byte-identical (verifier probes V4/V6)."""
+    path = state_dir / pairing.DEVICES_FILENAME
+    data = path.read_bytes()
+    return hashlib.sha256(data).hexdigest(), stat.S_IMODE(path.stat().st_mode)
+
+
+def mint_and_post(client, state_dir: Path, label: str, **mint_kwargs):
+    """The operator's shell mints out-of-band; the phone claims."""
+    store = pairing.PairingStore(state_dir)
+    minted = store.mint(**mint_kwargs)
+    return client.post("/pair", json={"code": minted["code"], "label": label})
+
+
+def test_pair_replaces_an_expired_device_label_through_the_route(
+    client, state_dir
+):
+    """PC-03 (D1): claiming a code for the label of an EXPIRED entry
+    succeeds — the expired entry is replaced, exactly one entry with
+    that label persists, and the new bearer works through the gate."""
+    import time as time_module
+
+    stale = {
+        "label": "phone",
+        "tokenHash": pairing.sha256_hex("stale-token"),
+        "createdAt": 1, "lastSeenAt": 1,
+        "expiresAt": time_module.time() - 100,  # already passed
+    }
+    _write_registry(state_dir, [stale])
+
+    store = pairing.PairingStore(state_dir)
+    minted = store.mint(label="phone")
+    resp = client.post("/pair", json={"code": minted["code"], "label": "phone"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert set(body) == {"token", "label"}
+    assert body["label"] == "phone"
+
+    listed = client.get(
+        "/devices", headers={"Authorization": f"Bearer {body['token']}"}
+    )
+    assert listed.status_code == 200
+    payload = listed.json()
+    assert payload["enforced"] is True
+    assert [d["label"] for d in payload["devices"]] == ["phone"]
+    assert payload["current"] == "phone"
+    # The replaced credential is gone from the persisted registry.
+    assert store.resolve("stale-token") is None
+
+
+def test_pair_replacement_leaves_other_devices_and_file_mode_untouched(
+    client, state_dir,
+):
+    """Verifier probe V1: the replacement is surgical — every entry
+    that does not clash keeps its exact tokenHash/stamps/expiry, and
+    the registry file keeps its 0600 mode across the claim."""
+    seeded = [
+        {"label": "phone", "tokenHash": pairing.sha256_hex("old-expired"),
+         "createdAt": 1, "lastSeenAt": 2, "expiresAt": 1_700_000_000.0},
+        {"label": "ghost", "tokenHash": pairing.sha256_hex("expired-ghost"),
+         "createdAt": 1, "lastSeenAt": 2, "expiresAt": 1_700_000_000.0},
+        {"label": "tablet", "tokenHash": pairing.sha256_hex("live-tablet"),
+         "createdAt": 1, "lastSeenAt": 2},
+    ]
+    _write_registry(state_dir, seeded)
+    before = _registry_snapshot(state_dir)
+
+    resp = mint_and_post(client, state_dir, "phone")
+
+    assert resp.status_code == 200
+    after = _registry_snapshot(state_dir)
+    assert after[1] == before[1] == 0o600  # file mode unchanged
+    devices = json.loads(
+        (state_dir / pairing.DEVICES_FILENAME).read_text(encoding="utf-8")
+    )["devices"]
+    labels = [d["label"] for d in devices]
+    assert labels.count("phone") == 1
+    new_phone = devices[labels.index("phone")]
+    assert new_phone["tokenHash"] == pairing.sha256_hex(resp.json()["token"])
+    # The untouched entries survive verbatim.
+    assert [d for d in devices if d["label"] == "ghost"] == [seeded[1]]
+    assert [d for d in devices if d["label"] == "tablet"] == [seeded[2]]
+
+
+def test_pair_replacement_is_audited_like_a_fresh_pair(client, state_dir):
+    """Verifier probe V2 (D1: "the replacement is audited"): the audit
+    trail records the replacement with the SAME pair-line shape as a
+    fresh pairing — same keys, label in the detail."""
+    seeded = [
+        {"label": "phone", "tokenHash": pairing.sha256_hex("old-expired"),
+         "createdAt": 1, "lastSeenAt": 2, "expiresAt": 1_700_000_000.0},
+    ]
+    _write_registry(state_dir, seeded)
+    replaced = mint_and_post(client, state_dir, "phone")
+    assert replaced.status_code == 200
+    fresh = mint_and_post(client, state_dir, "fresh")
+    assert fresh.status_code == 200
+
+    lines = [
+        json.loads(line)
+        for line in (state_dir / "audit.log").read_text(
+            encoding="utf-8"
+        ).splitlines()
+        if line.strip()
+    ]
+    pairs = [line for line in lines if line.get("action") == "pair"]
+    assert [p["detail"]["label"] for p in pairs] == ["phone", "fresh"]
+    assert set(pairs[0]) == set(pairs[1])  # the same line shape
+
+
+def test_pair_duplicate_of_a_live_label_is_refused_through_the_route(
+    client, state_dir
+):
+    """PC-03 (D1): the label of a LIVE device is still taken — 400
+    duplicate-label, the registry unchanged and the pending alive, so a
+    retry under a different label succeeds without re-minting."""
+    phone_token = pair_device(client, state_dir, label="phone")
+    auth = {"Authorization": f"Bearer {phone_token}"}
+    before = client.get("/devices", headers=auth).json()["devices"]
+    file_before = _registry_snapshot(state_dir)
+
+    # UNPINNED code: the request label decides, so the same pending can
+    # be retried under a different label (a pinned label would win).
+    store = pairing.PairingStore(state_dir)
+    minted = store.mint()
+    resp = client.post("/pair", json={"code": minted["code"], "label": "phone"})
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "duplicate-label"
+    after = client.get("/devices", headers=auth).json()["devices"]
+    assert after == before  # exactly one "phone" entry, untouched
+    assert _registry_snapshot(state_dir) == file_before  # byte-identical
+    assert (state_dir / pairing.PENDING_FILENAME).exists()
+
+    retry = client.post(
+        "/pair", json={"code": minted["code"], "label": "tablet"}
+    )
+    assert retry.status_code == 200
+
+
+def test_pair_duplicate_without_expiry_is_refused_through_the_route(
+    client, state_dir,
+):
+    """Verifier probe V7 (D1, rule c): the F1 shape — an entry without
+    an ``expiresAt`` key never expires, so its label stays taken on the
+    route too, with the file byte-identical."""
+    seeded = [{"label": "phone", "tokenHash": pairing.sha256_hex("forever"),
+               "createdAt": 1, "lastSeenAt": 2}]
+    _write_registry(state_dir, seeded)
+    file_before = _registry_snapshot(state_dir)
+
+    resp = mint_and_post(client, state_dir, "phone")
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "duplicate-label"
+    assert _registry_snapshot(state_dir) == file_before
+
+
+def test_pair_duplicate_with_explicit_null_expiry_is_refused(client, state_dir):
+    """Verifier probe V7b: a hand-edited ``expiresAt: null`` is the F1
+    shape ("never runs out"), not an expiry — the label stays taken."""
+    seeded = [{"label": "phone", "tokenHash": pairing.sha256_hex("forever"),
+               "createdAt": 1, "lastSeenAt": 2, "expiresAt": None}]
+    _write_registry(state_dir, seeded)
+
+    resp = mint_and_post(client, state_dir, "phone")
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "duplicate-label"
+
+
+def test_replaced_credential_writes_and_the_stale_one_is_refused(
+    client, state_dir,
+):
+    """Verifier probe V9: after the replacement the NEW bearer authorizes
+    writes through the real gate while the replaced one reads as
+    unpaired, and the persisted registry still holds exactly one phone
+    entry carrying the new hash."""
+    seeded = [
+        {"label": "phone", "tokenHash": pairing.sha256_hex("old-expired"),
+         "createdAt": 1, "lastSeenAt": 2, "expiresAt": 1_700_000_000.0},
+        {"label": "ghost", "tokenHash": pairing.sha256_hex("expired-ghost"),
+         "createdAt": 1, "lastSeenAt": 2, "expiresAt": 1_700_000_000.0},
+        {"label": "tablet", "tokenHash": pairing.sha256_hex("live-tablet"),
+         "createdAt": 1, "lastSeenAt": 2},
+    ]
+    _write_registry(state_dir, seeded)
+    resp = mint_and_post(client, state_dir, "phone")
+    assert resp.status_code == 200
+    new_token = resp.json()["token"]
+
+    stale = client.post(
+        "/pane/reply", json={"pane_id": "w1:p2", "text": "go"},
+        headers={"Authorization": "Bearer old-expired"},
+    )
+    assert stale.status_code == 403
+    assert stale.json()["detail"] == "dispositivo no emparejado"
+    fresh = client.post(
+        "/pane/reply", json={"pane_id": "w1:p2", "text": "go"},
+        headers={"Authorization": f"Bearer {new_token}"},
+    )
+    assert fresh.status_code == 200
+    assert fresh.json() == {"ok": True, "pane_id": "w1:p2"}
+
+    listed = client.get(
+        "/devices", headers={"Authorization": f"Bearer {new_token}"}
+    )
+    payload = listed.json()
+    assert payload["enforced"] is True
+    assert payload["current"] == "phone"
+    devices = json.loads(
+        (state_dir / pairing.DEVICES_FILENAME).read_text(encoding="utf-8")
+    )["devices"]
+    phones = [d for d in devices if d["label"] == "phone"]
+    assert len(phones) == 1
+    assert phones[0]["tokenHash"] == pairing.sha256_hex(new_token)
+
+
+def test_replaced_label_keeps_its_revoke_handle(client, state_dir):
+    """Verifier probe V10: labels are the revoke handle — after a
+    replacement, revoking the label removes exactly the NEW entry, and
+    both the replaced and the stale bearer end refused."""
+    seeded = [
+        {"label": "phone", "tokenHash": pairing.sha256_hex("old-expired"),
+         "createdAt": 1, "lastSeenAt": 2, "expiresAt": 1_700_000_000.0},
+        {"label": "ghost", "tokenHash": pairing.sha256_hex("expired-ghost"),
+         "createdAt": 1, "lastSeenAt": 2, "expiresAt": 1_700_000_000.0},
+        {"label": "tablet", "tokenHash": pairing.sha256_hex("live-tablet"),
+         "createdAt": 1, "lastSeenAt": 2},
+    ]
+    _write_registry(state_dir, seeded)
+    resp = mint_and_post(client, state_dir, "phone")
+    assert resp.status_code == 200
+    new_token = resp.json()["token"]
+
+    revoked = client.post(
+        "/devices/revoke", json={"label": "phone"},
+        headers={"Authorization": f"Bearer {new_token}"},
+    )
+    assert revoked.status_code == 200
+    devices = json.loads(
+        (state_dir / pairing.DEVICES_FILENAME).read_text(encoding="utf-8")
+    )["devices"]
+    assert [d["label"] for d in devices] == ["ghost", "tablet"]
+    for bearer in ("old-expired", new_token):
+        gate = client.post(
+            "/pane/reply", json={"pane_id": "w1:p2", "text": "go"},
+            headers={"Authorization": f"Bearer {bearer}"},
+        )
+        assert gate.status_code == 403
+
+
+def test_pinned_pending_label_replaces_an_expired_entry(client, state_dir):
+    """Verifier probe V11: a PINNED pending label wins over the request
+    label, so a claim for any other name still replaces the expired
+    entry under the pinned one — no second entry is enrolled."""
+    seeded = [
+        {"label": "phone", "tokenHash": pairing.sha256_hex("old-expired"),
+         "createdAt": 1, "lastSeenAt": 2, "expiresAt": 1_700_000_000.0},
+    ]
+    _write_registry(state_dir, seeded)
+    store = pairing.PairingStore(state_dir)
+    minted = store.mint(label="phone")
+
+    resp = client.post("/pair", json={"code": minted["code"], "label": "other"})
+
+    assert resp.status_code == 200
+    assert resp.json()["label"] == "phone"
+    devices = json.loads(
+        (state_dir / pairing.DEVICES_FILENAME).read_text(encoding="utf-8")
+    )["devices"]
+    labels = [d["label"] for d in devices]
+    assert labels.count("phone") == 1
+    assert "other" not in labels
 
 
 # ── GET /devices (read; no hashes on the wire) ───────────────────────────────
