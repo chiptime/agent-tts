@@ -1,7 +1,7 @@
 ## Context
 
 Verify milestone **PC-02 `e2e-fix`** of `odd/roadmaps/parity-close/ROADMAP.md`. Change kind: a fix for a failure the operator reported (test harness only).
-- Writer worktree (read-only for you): `/home/bruno/Code/personal/agent-tts-worktrees/pc-02-e2e-fix`, branch `fix/pc-02-e2e-fix` @ `b8178b3`. Baseline: `ae885fb`.
+- Writer worktree (read-only for you): `/home/bruno/Code/personal/agent-tts-worktrees/pc-02-e2e-fix`, branch `fix/pc-02-e2e-fix` @ `b8178b3`. Baseline: `55a6519`.
 - Feature document: `odd/tasks/pc-02-e2e-fix.md` (read ALL, including `## Log`). Writer's brief: `odd/roadmaps/parity-close/briefs/PC-02.md`; root cause: `odd/roadmaps/parity-close/research/PC-01-e2e.md` (main checkout, read-only).
 - Operator's failing command (authorized for you, verbatim tests): from `hosts/herdr/brain/`, `uv run --extra dev python -m pytest "tests/e2e/test_m4_fallback.py::test_fake_providers_e2e[chromium]" "tests/e2e/test_m4_fallback.py::test_cancel_during_fallback_zero_further_attempts[chromium]" "tests/e2e/test_m4_fallback.py::test_no_duplicate_submissions[chromium]" tests/e2e/test_m3_pending.py::test_kill9_host_pending_recovers_uncertain_no_replay`. Operator's error text: `Page.wait_for_function: Timeout 45000ms exceeded`, `submit evidence never satisfied`; kill9 trips `test_m3_pending.py:1014` or `:1026`.
 

@@ -1,7 +1,7 @@
 ## 1. Context
 
 Milestone **PC-06a `t4-docs`** of roadmap `odd/roadmaps/parity-close/ROADMAP.md` (type: `research`; documentation only). Tracker task `c6fea0c2`.
-- Base: `main` @ `a3d9f3f`. Branch `docs/pc-06a-t4-docs`, worktree `/home/bruno/Code/personal/agent-tts-worktrees/pc-06a-t4-docs` (use it for your report and its commit; run NO tests and NO `uv` anywhere).
+- Base: `main` @ `9156502`. Branch `docs/pc-06a-t4-docs`, worktree `/home/bruno/Code/personal/agent-tts-worktrees/pc-06a-t4-docs` (use it for your report and its commit; run NO tests and NO `uv` anywhere).
 - Zone (`owns`):
   - `/home/bruno/Code/personal/agent-tts/docs/paridad/**` — these fichas live ONLY in the main checkout and are excluded from git via `.git/info/exclude` (no history!). Edit them in place by absolute path; touch nothing else in the main checkout.
   - Your report `odd/roadmaps/parity-close/research/PC-06a-t4-docs.md` in your worktree (one docs-only commit on your branch).

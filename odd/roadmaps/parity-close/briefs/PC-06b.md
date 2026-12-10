@@ -1,7 +1,7 @@
 ## 1. Context
 
 Milestone **PC-06b `t4-checks`** of roadmap `odd/roadmaps/parity-close/ROADMAP.md` (type: `research`; run checks, never fix; tracker `c6fea0c2`).
-- Base: `main` @ `ae885fb`. Branch `research/pc-06b-t4-checks`, worktree `/home/bruno/Code/personal/agent-tts-worktrees/pc-06b-t4-checks`.
+- Base: `main` @ `55a6519`. Branch `research/pc-06b-t4-checks`, worktree `/home/bruno/Code/personal/agent-tts-worktrees/pc-06b-t4-checks`.
 - Your ONLY writable file in git: `odd/roadmaps/parity-close/research/PC-06b-t4-checks.md` (one docs-only commit). No product or test edits. No edits to `docs/paridad/` (the lead marks boxes after reviewing your evidence).
 
 ## 2. Source

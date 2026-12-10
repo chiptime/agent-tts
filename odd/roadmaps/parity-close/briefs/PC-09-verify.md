@@ -1,7 +1,7 @@
 ## Context
 
 Verify milestone **PC-09 `destructive-parity`** of `odd/roadmaps/parity-close/ROADMAP.md`. Change kind: other code (test-only parity harness).
-- Writer worktree (read-only for you): `/home/bruno/Code/personal/agent-tts-worktrees/pc-09-destructive-parity`, branch `test/pc-09-destructive-parity` @ `6718549`. Baseline: `0d64f9a`.
+- Writer worktree (read-only for you): `/home/bruno/Code/personal/agent-tts-worktrees/pc-09-destructive-parity`, branch `test/pc-09-destructive-parity` @ `6718549`. Baseline: `f0a1f75`.
 - Feature document: `odd/tasks/pc-09-destructive-parity.md` (read ALL). Brief: `odd/roadmaps/parity-close/briefs/PC-09.md` (main checkout, read-only). Box asked: parity ficha 03 L10 "automate the equivalence of the JS and Python destructive analyzers".
 
 ## What to probe

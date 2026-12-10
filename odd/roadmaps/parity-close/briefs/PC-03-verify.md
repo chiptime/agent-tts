@@ -1,7 +1,7 @@
 ## Context
 
 Verify milestone **PC-03 `pairing-expiry`** of `odd/roadmaps/parity-close/ROADMAP.md`. Change kind: other code (auth/device registry), HIGH RISK item 2; also a persisted registry shape (check it stays compatible).
-- Writer worktree (read-only for you): `/home/bruno/Code/personal/agent-tts-worktrees/pc-03-pairing-expiry`, branch `fix/pc-03-pairing-expiry` @ `3ff55ba`. Baseline: `a3d9f3f`.
+- Writer worktree (read-only for you): `/home/bruno/Code/personal/agent-tts-worktrees/pc-03-pairing-expiry`, branch `fix/pc-03-pairing-expiry` @ `3ff55ba`. Baseline: `9156502`.
 - Feature document: `odd/tasks/pc-03-pairing-expiry.md` in that worktree. Read ALL of it, including `## Log`. Writer's dossier: `odd/roadmaps/parity-close/briefs/PC-03.md` in the main checkout (read-only).
 - Operator decision D1 (verbatim intent): an expired device frees its label: when a new device is added with the label of an EXPIRED entry, that expired entry is replaced atomically (exactly one entry with that label remains: the new one), and the replacement is audited. A duplicate label of a NON-expired (live or no-`expiresAt`) device is still rejected exactly as today.
 

@@ -1,7 +1,7 @@
 # PC-01 — e2e-research: fresh-worktree e2e failures
 
 Milestone PC-01 of `odd/roadmaps/parity-close/ROADMAP.md` (type: research).
-Base `main` @ `a3d9f3f`, branch `research/pc-01-e2e`, worktree
+Base `main` @ `9156502`, branch `research/pc-01-e2e`, worktree
 `agent-tts-worktrees/pc-01-e2e-research`. Date: 2026-12-10, 10:56–11:52 CET.
 Tracker task `c23d3725`.
 

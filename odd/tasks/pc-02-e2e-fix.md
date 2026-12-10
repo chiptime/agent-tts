@@ -3,7 +3,7 @@
 Objective: gate the e2e engine subprocesses on a real import probe of
 `ENGINE_PY`, failing in seconds with an actionable provisioning message
 instead of 45 s timeouts; keep provisioned/CI behaviour unchanged (32/32).
-Branch `fix/pc-02-e2e-fix` (base `main` @ `ae885fb`), worktree
+Branch `fix/pc-02-e2e-fix` (base `main` @ `55a6519`), worktree
 `agent-tts-worktrees/pc-02-e2e-fix`. Delivery: single commit, test-harness
 only. Test runner: from `hosts/herdr/brain/`,
 `uv run --extra dev python -m pytest tests/e2e -q -p no:cacheprovider`.

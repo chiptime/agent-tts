@@ -1,7 +1,7 @@
 # PC-06b — t4-checks: execute the CHECK_LOCAL boxes of the parity ficha
 
 Milestone PC-06b `t4-checks` of `odd/roadmaps/parity-close/ROADMAP.md` (type:
-research — run checks, never fix). Base `main` @ `ae885fb`, branch
+research — run checks, never fix). Base `main` @ `55a6519`, branch
 `research/pc-06b-t4-checks`, worktree
 `agent-tts-worktrees/pc-06b-t4-checks`. Executed 2026-12-10, 12:05–12:47 CET.
 Source: `odd/roadmaps/parity-post/research/FICHA-CHECKLIST-TRIAGE.md`
@@ -79,7 +79,7 @@ milestone's scope (live sessions / PC-04), reason given.
 | 23 | 12 L8 — delta: archivos/git, offline, tool calls, registro, métricas, cuotas, reportes | this T4 pass (rows 9, 19, 22 + suites) | delivered & verified: files/git UI, sent-log, quotas, reports; still open: offline réplica, structured tool calls, metrics (+ pi/omp extraction unwired, O2) — matches the ficha's expected "3 subitems → decisions/tasks" | PASS |
 | 24 | 12 L9 — entrega, Stop/Steer, seguimiento (sondas de ficha 16) | `pytest tests/test_send_receipts.py tests/test_stop_capabilities.py` | 90 passed (Stop blockers pinned: blocked≠stopped, dialog-open refusal); live-per-harness accreditation = row 1 → owner | PASS (local half; live half owner) |
 | 25 | 12 L10 — idiomas, editor de teclado, adaptadores mux vs referencia | rows 20 + 10 + mux suites | mux ✓ (334 passed, herdr/tmux/zellij composite); languages ✗ (2 vs 12); keyboard editor ✗ (Collie 7×8 editable board vs Brain 8-key TOML presets) — exactly the expected mux ✓ / idiomas ✗ / editor ✗ | PASS (differences → decisions) |
-| 26 | 12 L11 — repetir la comparación sobre la revisión F7 resultante | this whole T4 pass | executed on current `main` worktree @ `ae885fb`; results feed 12-delta (rows above) | PASS |
+| 26 | 12 L11 — repetir la comparación sobre la revisión F7 resultante | this whole T4 pass | executed on current `main` worktree @ `55a6519`; results feed 12-delta (rows above) | PASS |
 | 27 | 14 L16 — Nuevo/Retomar e2e en navegador + comparación `no-prompts` | `pytest tests/browser/test_resume_sheet_safety.py tests/browser/test_call_session_browser.py` (+ full browser suite) + comparison | 19 passed (with karaoke file) in isolation; green inside the full 531-passed run too. Comparison: Brain resume sheet with `request_id` idempotency + inline two-tap `no_prompts`; Collie modal NoPromptsSheet persisted per (machine, command) + folder selection separated (`web/src/hooks/use-no-prompts-guard.tsx:24-65`, `new-space-folders.tsx:13-33`) | PASS (differences documented) |
 | 28 | 15 L12 — información de `effort` y contexto en Pi/omp | `pytest tests/test_pane_model.py` + reads | 82 passed. `pane_model.py` reads pi `models-store.json` (`:162`) and omp `models.db` (`:177`) — unit-tested (`test_pane_model.py:391-410`) — effort handled as a variant axis (`:607-615,770-778`); BUT neither pi nor omp is in `ENGINE_AGENTS` (`:52-56`) and the two readers have no production caller (only tests) → live extraction for pi/omp is not wired (O2). Limits documented, as the ficha expected | PASS (limits documented; O2 observation) |
 | 29 | 15 L13 — comportamiento antes de la primera petición + propagación SSE | (sonda not run) | the isolated probe requires creating a fresh pane = real harness session → PC-06c | SKIPPED (owner) |

@@ -5,7 +5,7 @@ brain unit/API baseline note in `AGENTS.md`, add the PC-02 e2e engine-gate
 note and the service-venv warning, and mark the 25 PASS boxes of PC-06b
 (plus the PC-03-fixed duplicate-label box) in `docs/paridad/`.
 Branch `docs/pc-08-docs-close`, worktree `agent-tts-worktrees/pc-08-docs-close`,
-base `bc4459f` (main @ `d3ecac9` + PC-02 commit). Delivery: docs-only
+base `524f4b8` (main @ `b063925` + PC-02 commit). Delivery: docs-only
 commits of `AGENTS.md`, `docs/prds/herdr-brain-on-demand-context.md`
 (tracked, edited in this worktree) and this doc; `docs/paridad/` is outside
 git (edited in place, backup taken first). Test runner: brain unit/API suite
@@ -40,7 +40,7 @@ git (edited in place, backup taken first). Test runner: brain unit/API suite
   `odd/roadmaps/parity-close/research/PC-06b-t4-checks.md` (main checkout,
   read-only), plus the box of ficha `01-autenticacion-y-dispositivos.md`
   about duplicate labels ignoring expiry (L10), now fixed by PC-03
-  (`285ec4a`, tests in `tests/test_pairing.py`/`test_pairing_api.py`).
+  (`9305903`, tests in `tests/test_pairing.py`/`test_pairing_api.py`).
   Locate boxes by text. Touch no other box and no other prose. Report counts
   before/after (`rg -c -- '- \[ \]'` and `'- \[x\]'` per file) and the diff
   line count against the backup."
@@ -77,7 +77,7 @@ git (edited in place, backup taken first). Test runner: brain unit/API suite
   with a short evidence note ... exactly the 25 boxes with verdict `PASS` in
   `odd/roadmaps/parity-close/research/PC-06b-t4-checks.md` ..., plus the box
   of ficha `01-autenticacion-y-dispositivos.md` about duplicate labels
-  ignoring expiry (L10), now fixed by PC-03 (`285ec4a`, tests in
+  ignoring expiry (L10), now fixed by PC-03 (`9305903`, tests in
   `tests/test_pairing.py`/`test_pairing_api.py`). Locate boxes by text. Touch
   no other box and no other prose. Report counts before/after ... and the
   diff line count against the backup."
