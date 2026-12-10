@@ -289,6 +289,15 @@ _WRITE_RULES = (
     # POST-14: wiping the sent-line log (GET /sent stays a read,
     # device-gated once pairing is enforced like every other read).
     ("DELETE", re.compile(r"^/sent$")),
+    # PC-04 (doc 01 L12): starting or ending a call mutates state — the
+    # per-call history record (start_call/finalize) and the server-side
+    # active-call holder — so both routes take the write gate (write
+    # Origin rule, device gate) like every other call-state surface.
+    # POST /call/context stays a read: it only restores UI context (L4).
+    # The persisted call record is the trace the call leaves; audit.log
+    # lines stay handler-side, like for every other write.
+    ("POST", re.compile(r"^/call/start$")),
+    ("POST", re.compile(r"^/call/end$")),
     ("GET", re.compile(r"^/call/stream$")),
     ("WEBSOCKET", re.compile(r"^/call/stream$")),
 )

@@ -61,6 +61,39 @@ def test_call_stream_guard_passes_for_valid_handshake():
     assert refusal is None
 
 
+def test_call_start_and_end_are_classified_as_writes():
+    """PC-04 (doc 01 L12): starting or ending a call mutates state — the
+    per-call history record and the server-side active-call holder — so
+    both routes take the write gate (Origin rule, device gate) exactly
+    like the other call-state surface /call/stream already has. The
+    context restore only mirrors UI state: still a read."""
+    assert access.classify("POST", "/call/start") == "write"
+    assert access.classify("POST", "/call/end") == "write"
+    assert access.classify("POST", "/call/context") == "read"
+
+
+def test_call_routes_follow_the_write_matrix():
+    """The two call routes are POST-only, never device-exempt, and take
+    the write Origin rule from a remote host — like every other write."""
+    cfg = gate_settings()
+    for method, path in (("POST", "/call/start"), ("POST", "/call/end")):
+        assert access.is_device_exempt(method, path) is False
+        level = access.classify(method, path)
+        # a remote caller with no Origin is not a browser: refused
+        assert access.check_access({"host": "node.tail1234.ts.net"}, level, cfg) == (
+            access.ORIGIN_REQUIRED
+        )
+        # the PWA's real shape — same-origin browser POST — passes
+        assert access.check_access(
+            {"host": "node.tail1234.ts.net", "origin": "https://node.tail1234.ts.net"},
+            level,
+            cfg,
+        ) is None
+    # the routes are POST-only: a GET must not inherit the write
+    assert access.classify("GET", "/call/start") == "read"
+    assert access.classify("GET", "/call/end") == "read"
+
+
 def test_theme_routes_follow_the_write_matrix():
     """POST-04: importing/deleting a theme file mutates the brain's
     config dir — writes behind the device gate and the audit log. The

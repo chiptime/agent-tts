@@ -65,6 +65,63 @@ def test_call_toggle_reports_start_and_end_and_mounts_calls(karaoke_app):
     assert not harness.page_errors, harness.page_errors
 
 
+PAIRED_TOKEN = "SYNTHETIC_PAIRED_TOKEN"
+
+
+def _paired_harness(karaoke_app):
+    """Pairing enforced from the server's stance (the /devices poll says
+    so) and this device already paired: its token sits in localStorage,
+    where every data fetch — read or write — picks the bearer up."""
+    harness = karaoke_app()
+    harness.context.add_init_script(
+        f"localStorage.setItem('herdr_brain_device_token', '{PAIRED_TOKEN}')"
+    )
+    harness.static["/calls.js"] = "calls.js"
+    harness.respond("/call/start", {"call_id": "call-pc04-1", "started_at": "2026-12-10T10:00:00Z"}, method="POST")
+    harness.respond("/call/end", {"call_id": "call-pc04-1", "status": "ended"}, method="POST")
+    harness.respond("/calls", CALLS, query=("before", "limit"))
+    # PC-04: the routes become writes — under enforcement the server
+    # demands exactly this bearer on both POSTs (the HTTP gate itself is
+    # proven by tests/test_security_access_regressions.py; this harness
+    # stubs the routes and pins the PWA side of the contract).
+    harness.respond("/devices", {"enforced": True, "current": "phone", "devices": []})
+    return harness.load()
+
+
+def _bearer_of(harness, path):
+    return [
+        (r.headers or {}).get("authorization", "")
+        for r in harness.requests
+        if r.method == "POST" and path in r.url
+    ]
+
+
+def test_paired_call_start_and_end_carry_the_device_bearer(karaoke_app):
+    """PC-04 / D2: with pairing enforced, a paired device starts and ends
+    a call from the PWA green — every call POST carries the device bearer
+    (the same credential readFetch attaches for reads), so the new write
+    classification needs no static/ change."""
+    harness = _paired_harness(karaoke_app)
+    page = harness.page
+
+    page.locator("#call-btn").click()
+    expect(page.locator("#calls-container .call-item")).to_have_count(1)
+    page.locator("#call-btn").click()
+    page.wait_for_function("() => true")  # let the toggle POSTs land
+
+    # This mic-less harness falls into text-mode, so each dial also
+    # closes its own record (the sequencing the live-engine suite pins);
+    # the ACCESS contract is what matters here: both call routes, one
+    # bearer, dial and hang-up both present.
+    starts = _bearer_of(harness, "/call/start")
+    ends = _bearer_of(harness, "/call/end")
+    assert starts and ends
+    assert set(starts) == {f"Bearer {PAIRED_TOKEN}"}
+    assert set(ends) == {f"Bearer {PAIRED_TOKEN}"}
+    assert not harness.blocked_requests, harness.blocked_requests
+    assert not harness.page_errors, harness.page_errors
+
+
 def test_ask_switch_pane_applies_the_selection(karaoke_app):
     harness = _harness(karaoke_app)
     page = harness.page
