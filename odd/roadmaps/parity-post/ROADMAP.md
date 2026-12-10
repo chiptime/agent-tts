@@ -6,7 +6,7 @@
 - **Fleet (`herdr-fleet`):** `parity-post`
 - **Worktree root:** `/home/bruno/Code/personal/agent-tts-worktrees/`
 - **Política de integración:** `manual-per-milestone` *(verificar ≠ integrar; merge y push solo bajo autorización explícita del operador y fuera de horario laboral 09:00–18:00 L-V)*
-- **Última actualización:** `2026-12-09`
+- **Última actualización:** `2026-12-10` *(sucesor: `odd/roadmaps/parity-close/ROADMAP.md`)*
 - **Estado de la iniciativa:** **cerrada por decisión del operador (2026-12-09)** — 18 hitos/fases + `FIX-C4` integrados; `POST-16` queda en `backlog` sin priorizar. Reabrir solo a petición del operador.
 
 > **Regla Single-Writer:** SOLO la sesión Orquestador (`roadmap`) edita este archivo. Los workers escriben únicamente en su propio `odd/tasks/<hito>.md` (o informe de `research`) dentro de su rama/worktree.
@@ -69,6 +69,10 @@
 ---
 
 ## Relevo de sesión
+
+> **Cerrado (2026-12-10):** este roadmap queda cerrado; los pendientes siguen en [`odd/roadmaps/parity-close/ROADMAP.md`](../parity-close/ROADMAP.md). Lo que el bloque histórico de abajo daba por pendiente ya está en `main`: digests de ficheros bajo demanda (`dd4d094`, tarea `9374593a`), JSON inválido en `sendComposerReply` (`1114fe4`, `ff2d6b14`), bloqueador WebSocket del harness (`8cf971c`) y `--panel-2` (`46fc0d0`). Después llegaron el triaje de las 148 casillas (`081034b`) y el pin de Playwright 1.65.3 (`ca4342b`). Single-select Claude (`02310587`) pasa a `parity-close` PC-07; `POST-16` sigue estacionado (D5 de `parity-close`).
+
+*(Bloque histórico, 2026-12-09:)*
 
 - **Estado global (2026-12-09 00:25 CET):** **18 hitos/fases + `FIX-C4` integrados** en `main` local (`POST-06B` `f2d8c6d`, con autorización del operador). `main` va 2 commits por delante de `origin/main` (código + este roadmap): **push retenido**. `herdr-brain.service` reiniciado (`active`, `/health` `stt: ready`, `tts: ok`, `doctor` ok). Único hito no integrado: `POST-16` *(opcional, en `backlog`, sin priorizar)*. **Iniciativa cerrada por decisión del operador (2026-12-09, «dale»).**
 - **Fleet `parity-post` (owner `w11:p31`; token rotado 18:03 con `init` + `claim` tras reiniciar la sesión lead en el mismo panel). Sin workers abiertos y **flota liberada con `unclaim` (2026-12-09)**:**
