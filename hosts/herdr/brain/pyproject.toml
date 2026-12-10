@@ -7,6 +7,10 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Bruno Silva" }]
 dependencies = [
+    # Floor guard: av==18.1.0 is yanked on PyPI (memory bug when decoding
+    # audio); faster-whisper pulls av transitively and could otherwise
+    # resolve the yanked release.
+    "av>=18.1.1",
     "faster-whisper>=1.0",
     "fastapi>=0.115",
     "uvicorn>=0.30",
@@ -18,10 +22,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Exact pins = the proven-green main-venv set (PC-01 research, Q5 table:
+# full suite 32/32), so the running service venv already satisfies them.
 dev = [
-    "pytest>=8.0",
-    "coverage>=7.6,<8",
-    "pytest-playwright>=0.5,<0.8",
+    "pytest==9.1.1",
+    "coverage==7.16.2",
+    "pytest-playwright==0.7.2",
     "playwright==1.65.3",
 ]
 
