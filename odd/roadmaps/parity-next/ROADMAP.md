@@ -66,7 +66,7 @@ T = tamaño · R = riesgo alto (C6). Los hitos de la oleada 1 tienen `owns` disj
 | PN-15 | Re-pin en vivo de los 6 fixtures sintéticos de Claude | `bug` | `backlog` | PN-13 + autorización de captura en vivo | `tests/fixtures/dialogs/*`, `provenance.md`, `dialogs/adapters/claude.py` | M | — | — |
 | PN-16 | Herramienta de corte: plantilla `launchd` solo con claves válidas, filas de corte en `doctor`, `front-door.json` y `unserve` que no retira lo ajeno | `bug` | `backlog` | PN-03 | `deploy/**`, `doctor.py`, `ops_cli.py`, `tests/test_cutover.py`, `tests/test_doctor*` | M | sí | — |
 | PN-17 | Lanzamiento: el reintento retiene el `request_id`, y `oa` se comprueba antes de ofrecer opencode | `bug` | `backlog` | PN-01 | `static/app.js` (solo Nuevo/Retomar), `tools.py`, `session_launcher.py`, digests | S | sí | — |
-| PN-19 | Multiselección con 10 o más casillas: receta honesta (hoy reclama `keys=("10",)`; falla cerrado, pero con el 422 mentiroso) | `bug` | `backlog` | — | `dialogs/adapters/claude.py`, `tests/test_harness_dialogs.py` | S | — | — |
+| PN-19 | Multiselección con 10 o más casillas: receta honesta (hoy reclama `keys=("10",)`; falla cerrado, pero con el 422 mentiroso) | `bug` | `in_progress` | — | `dialogs/adapters/claude.py`, `tests/test_harness_dialogs.py` | S | — | `pn-msel` (`fix/pn-19-multiselect-digits`) |
 | **Documentación (lead)** | | | | | | | | |
 | PN-18 | Trasladar el registro en vivo de zellij 0.45.1 a `docs/multiplexer-live-probes.md` | `research` | `integrated` | — | `docs/multiplexer-live-probes.md` | S | — | lead (`docs/pn-18-zellij-record` @ `73f96ed`); merge `40d353a` |
 | **P2 — en cola tras la validación externa** | | | | | | | | |
@@ -97,8 +97,8 @@ Briefs de los hitos de la oleada 1: `briefs/_COMMON.md` (entorno, método ODD, v
 
 ## Relevo de sesión
 
-- **Estado global:** aprobado; 4/28 integrados (PN-04 `ee68779`, PN-18 `40d353a`, PN-02 `448d41e`, PN-13 `c16f5e2`). En revisión: PN-01. En curso: PN-03.
-- **Workers activos:** `pn-first-v` (verificador de PN-01) y `pn-qr` (PN-03). Inactivos a la espera de cierre: `pn-first` (hasta integrar) y `pn-dialogs` (ya integrado; el cierre de flota espera a que la carga baje: horas y archivo ya registrados).
+- **Estado global:** aprobado; 4/28 integrados (PN-04 `ee68779`, PN-18 `40d353a`, PN-02 `448d41e`, PN-13 `c16f5e2`). En revisión: PN-01. En curso: PN-03, PN-19.
+- **Workers activos:** `pn-first-v` (verificador de PN-01), `pn-qr` (PN-03) y `pn-msel` (PN-19). Inactivos a la espera de cierre: `pn-first` (hasta integrar) y `pn-dialogs` (ya integrado; el cierre de flota espera a que la carga baje: horas y archivo ya registrados).
 - **Pendiente del operador:** nada urgente; solicitudes 4 y 5 abiertas.
 - **Siguiente lote `ready`:** PN-05 al integrar PN-01; PN-16 al integrar PN-03; PN-14 cuando el carril de `static/` esté libre; PN-17 detrás de PN-05 (también toca `static/app.js`).
 - **Lead loop:** al llegar cada reporte `done`, verificar (diff, pruebas), lanzar verificador independiente, registrar la revisión verificada, integrar en `main` (autorizado), cerrar workers y lanzar el siguiente del carril.
