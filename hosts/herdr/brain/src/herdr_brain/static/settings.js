@@ -269,8 +269,8 @@
 
     var busy = false;
     var cards = {
-      quotas: { payload: null, failed: false },
-      load: { payload: null, failed: false },
+      quotas: { payload: null, failed: false, locked: false },
+      load: { payload: null, failed: false, locked: false },
     };
 
     function el(tag, className, text) {
@@ -336,13 +336,18 @@
       var card = cards.quotas;
       if (card.failed && card.payload) {
         /* S8: a refetch that failed over already-shown data must say so —
-         * the stale rows below stay, the notice keeps them honest. */
+         * the stale rows below stay, the notice keeps them honest.
+         * PN-01 S3: a pairing refusal names the lock, not the wire. */
         root.appendChild(el("div", "cards-refetch-fail",
-          tr("quotas.refetch_fail", "Sin actualizar — sin conexión (mostrando los últimos datos)")));
+          card.locked
+            ? tr("quotas.refetch_locked", "Sin actualizar — el dispositivo está bloqueado (mostrando los últimos datos)")
+            : tr("quotas.refetch_fail", "Sin actualizar — sin conexión (mostrando los últimos datos)")));
       }
       if (card.failed && !card.payload) {
         root.appendChild(el("div", "push-status",
-          tr("quotas.fail", "No se pudieron cargar las cuotas — sin conexión")));
+          card.locked
+            ? tr("quotas.locked", "Cuotas bloqueadas: empareja este dispositivo")
+            : tr("quotas.fail", "No se pudieron cargar las cuotas — sin conexión")));
         return;
       }
       if (!card.payload) {
@@ -391,11 +396,15 @@
       var card = cards.load;
       if (card.failed && card.payload) {
         root.appendChild(el("div", "cards-refetch-fail",
-          tr("load.refetch_fail", "Sin actualizar — sin conexión (mostrando los últimos datos)")));
+          card.locked
+            ? tr("load.refetch_locked", "Sin actualizar — el dispositivo está bloqueado (mostrando los últimos datos)")
+            : tr("load.refetch_fail", "Sin actualizar — sin conexión (mostrando los últimos datos)")));
       }
       if (card.failed && !card.payload) {
         root.appendChild(el("div", "push-status",
-          tr("load.fail", "No se pudo cargar la carga del host — sin conexión")));
+          card.locked
+            ? tr("load.locked", "Carga del host bloqueada: empareja este dispositivo")
+            : tr("load.fail", "No se pudo cargar la carga del host — sin conexión")));
         return;
       }
       if (!card.payload) {
@@ -455,15 +464,27 @@
       return row;
     }
 
+    /* PN-01 S3: a pairing 403 is not an outage. fetchJson RESOLVES with
+     * {payload, locked} — never rejects on an HTTP answer — so one bad
+     * card can't discard the other's good payload through Promise.all,
+     * and the render can say "empareja este dispositivo" instead of the
+     * offline line. Network rejections carry locked=false: genuinely
+     * offline. A transport that throws SYNCHRONOUSLY still rejects (S7).
+     * The payload-only null (a 200 with a broken body) stays offline-
+     * class: that IS a broken answer, not a locked device. */
     function fetchJson(path) {
       return Promise.resolve(request(path, { cache: "no-store" })).then(
         function (resp) {
-          if (!resp || !resp.ok) return null;
+          if (!resp) return { payload: null, locked: false };
+          if (!resp.ok) return { payload: null, locked: resp.status === 403 };
           return resp.json().then(function (body) {
-            return body && typeof body === "object" ? body : null;
-          }, function () { return null; });
+            return {
+              payload: body && typeof body === "object" ? body : null,
+              locked: false,
+            };
+          }, function () { return { payload: null, locked: false }; });
         },
-        function () { return null; }
+        function () { return { payload: null, locked: false }; }
       );
     }
 
@@ -478,9 +499,11 @@
      * chain — a transport that throws SYNCHRONOUSLY (or any other
      * rejection) lands on the failed path, and the final stage is the
      * `finally`: busy clears and the repaint happens no matter what. */
-    function settleCard(which, payload) {
+    function settleCard(which, result) {
       var card = which === "quotas" ? cards.quotas : cards.load;
+      var payload = result ? result.payload : null;
       card.failed = payload === null;
+      card.locked = card.failed && !!(result && result.locked);
       if (payload !== null) card.payload = payload;
     }
 
@@ -496,10 +519,11 @@
       render();  /* paints Cargando… and disables the ↻ buttons */
       return Promise.resolve().then(function () {
         return fetchJson(which === "quotas" ? "/quotas" : "/load");
-      }).then(function (payload) {
-        settleCard(which, payload);
+      }).then(function (result) {
+        settleCard(which, result);
       }, function () {
-        settleCard(which, null);
+        /* sync blowup or rejection: nothing arrived (S7 contract) */
+        settleCard(which, { payload: null, locked: false });
       }).then(finishRefresh, finishRefresh);
     }
 
@@ -515,16 +539,16 @@
       }, function () {
         /* a synchronous blowup between the two fetches: nothing new
          * arrived, both cards say so (payloads already on screen stay) */
-        settleCard("quotas", null);
-        settleCard("load", null);
+        settleCard("quotas", { payload: null, locked: false });
+        settleCard("load", { payload: null, locked: false });
       }).then(finishRefresh, finishRefresh);
     }
 
     function state() {
       return {
         busy: busy,
-        quotas: { payload: cards.quotas.payload, failed: cards.quotas.failed },
-        load: { payload: cards.load.payload, failed: cards.load.failed },
+        quotas: { payload: cards.quotas.payload, failed: cards.quotas.failed, locked: cards.quotas.locked },
+        load: { payload: cards.load.payload, failed: cards.load.failed, locked: cards.load.locked },
       };
     }
 
@@ -681,6 +705,7 @@
 
     var catalog = null;   /* the fetched entries, or null until one lands */
     var failed = false;
+    var locked = false;   /* PN-01 S3: the failure was a pairing 403 */
     var busy = false;
     var importOpen = false;
     var fileText = null;  /* a chosen file's content beats the paste box */
@@ -949,7 +974,9 @@
       }
       if (failed && !catalog) {
         root.appendChild(el("div", "push-status",
-          tr("themes.fail", "No se pudo cargar el catálogo de temas — sin conexión")));
+          locked
+            ? tr("themes.locked", "Temas bloqueados: empareja este dispositivo")
+            : tr("themes.fail", "No se pudo cargar el catálogo de temas — sin conexión")));
       } else if (!catalog) {
         root.appendChild(el("div", "push-status", tr("common.loading", "Cargando…")));
       } else {
@@ -1088,8 +1115,12 @@
         if (!resp || !resp.ok) {
           catalog = null;
           failed = true;
+          /* PN-01 S3: only the pairing class is a lock; a 500 is an
+           * outage-class answer and keeps the offline copy. */
+          locked = !!resp && resp.status === 403;
           return null;
         }
+        locked = false;
         return resp.json().then(function (body) {
           catalog = body && Array.isArray(body.themes) ? body.themes : null;
           failed = catalog === null;
@@ -1097,11 +1128,13 @@
         }, function () {
           catalog = null;
           failed = true;
+          locked = false;  // a broken 200 body is not a lock
           return null;
         });
       }, function () {
         catalog = null;
         failed = true;
+        locked = false;  // network failure: the offline copy is honest
         return null;
       }).then(function () {
         busy = false;
@@ -1118,6 +1151,7 @@
       return {
         busy: busy,
         failed: failed,
+        locked: locked,
         count: Array.isArray(catalog) ? catalog.length : 0,
         active: activeId(),
       };

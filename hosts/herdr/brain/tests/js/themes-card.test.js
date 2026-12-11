@@ -201,7 +201,7 @@ function makeUI(opts) {
     style: doc.documentElement.style,
     request: http.request,
     write: writes.request,
-    t: (key) => null,
+    t: opts.t || ((key) => null),
     applyMode: (mode) => modes.push(mode),
     navigator: opts.navigator || null,
     createObjectURL: () => "blob:fake-url",
@@ -405,6 +405,37 @@ test("a failed catalog fetch stays fail-soft with a visible notice", async () =>
   assert.ok(find(made.box(), "push-status"));
   assert.ok(find(made.box(), "push-status").textContent.length > 0);
   assert.equal(made.ui.state().failed, true);
+});
+
+/* ---- PN-01 S3: a pairing 403 is never "sin conexión" ---- */
+
+function themesTranslator(key) {
+  return {
+    "themes.title": "Themes",
+    "themes.locked": "THEMES-LOCKED",
+    "themes.fail": "THEMES-OFFLINE",
+  }[key] || null;
+}
+
+test("a pairing 403 on the catalog says locked, never offline (S3)", async () => {
+  const made = makeUI({ t: themesTranslator });
+  made.http.responder.queue = [
+    { status: 403, json: { detail: "dispositivo no emparejado" } },
+  ];
+  made.ui.refresh();
+  await tick();
+  await tick();
+  assert.equal(made.ui.state().failed, true);
+  assert.equal(find(made.box(), "push-status").textContent, "THEMES-LOCKED");
+});
+
+test("a 500 on the catalog keeps the offline-class line (only 403 is locked)", async () => {
+  const made = makeUI({ t: themesTranslator });
+  made.http.responder.queue = [{ status: 500, json: { detail: "boom" } }];
+  made.ui.refresh();
+  await tick();
+  await tick();
+  assert.equal(find(made.box(), "push-status").textContent, "THEMES-OFFLINE");
 });
 
 test("a stored theme absent from the server catalog is labelled device-local", async () => {

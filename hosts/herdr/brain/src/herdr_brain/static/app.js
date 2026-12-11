@@ -3140,7 +3140,13 @@
           function (body) { return body && body.detail; },
           function () { return null; }
         ).then(function (detail) {
-          showToast(t("reply.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }), 6000);
+          /* PN-01 S3: a pairing 403 names the lock, not a generic error. */
+          showToast(
+            resp.status === 403
+              ? t("reply.fail_locked")
+              : t("reply.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
+            6000
+          );
           /* POST-13B: a rejected reply feeds the failure streak. */
           recordSendOutcome(paneId, false);
         });
@@ -3703,11 +3709,18 @@
           function (body) { return body && body.detail; },
           function () { return null; }
         ).then(function (detail) {
-          showToast("No se pudo responder: " + (typeof detail === "string" ? detail : "error " + resp.status), 6000);
+          /* PN-01 S3: the copy names the real cause and rides t() —
+           * never a hard-coded Spanish literal. */
+          showToast(
+            resp.status === 403
+              ? t("permission.fail_locked")
+              : t("permission.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
+            6000
+          );
         });
       })
       .catch(function () {
-        showToast("No se pudo responder: sin conexión con el brain", 6000);
+        showToast(t("permission.fail_offline"), 6000);
       })
       .then(function () { setPermissionBusy(false); });
   }
@@ -3874,13 +3887,15 @@
           function () { return null; }
         ).then(function (detail) {
           showToast(
-            "No se pudo responder: " + (typeof detail === "string" ? detail : "error " + resp.status),
+            resp.status === 403
+              ? t("hold.fail_locked")
+              : t("hold.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
             6000
           );
         });
       })
       .catch(function () {
-        showToast("No se pudo responder: sin conexión con el brain", 6000);
+        showToast(t("hold.fail_offline"), 6000);
       })
       .then(function () {
         holdsBusy = false;
