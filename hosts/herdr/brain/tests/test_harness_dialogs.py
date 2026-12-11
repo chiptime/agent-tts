@@ -615,8 +615,11 @@ class TestClaudeSingleV2:
         ]
         assert model.selected == 0
         assert model.step == ""
-        assert model.nav_keys == ()
-        assert model.commit_keys == ()
+        # S1: the select's own footer names the arrows and Enter, so the
+        # walk facts ride the model — the keys-less multi-digit rows (and
+        # any future keys-less row) stay answerable by the walk.
+        assert model.nav_keys == ("up", "down")
+        assert model.commit_keys == ("enter",)
         assert model.hint == "↑/↓ to navigate · enter to select · esc to cancel"
         assert model.payload()["recipe"] == "keys"
         payload = model.payload()
@@ -751,9 +754,14 @@ class TestClaudeSingleV2:
             "Continuar version 1.2 rollout to 100% of users."
         )
 
-    def test_options_beyond_nine_keep_their_numbers_and_recipes(self):
-        """A list longer than one digit parses every number ``1..N`` with
-        the same select recipe — the row grammar is not 9-capped."""
+    def test_options_beyond_nine_keep_their_numbers_and_honest_recipes(self):
+        """A list longer than one digit parses every number ``1..N`` — the
+        row grammar is not 9-capped — but the recipes stay HONEST (S1):
+        the key dialect sends ONE key per digit (a digit is ONE key,
+        never a multi-digit number), so rows 10+ claim NO keys. The
+        dialog's own arrows plus Enter answer them by the walk; a
+        multi-digit recipe would only be refused at the answer path with
+        the 422 lie "Esa opción no está en este diálogo"."""
         opts = [f"    {n}. Option numero {n}" for n in range(1, 12)]
         opts[0] = "  ❯ 1. Option numero 1"
         screen = "\n".join([
@@ -772,7 +780,14 @@ class TestClaudeSingleV2:
         assert [option.label for option in model.options] == [
             f"Option numero {n}" for n in range(1, 12)
         ]
-        assert recipes(model) == [(str(n), "enter") for n in range(1, 12)]
+        assert recipes(model) == [
+            *[(str(n), "enter") for n in range(1, 10)],
+            (), (),
+        ]
+        # The screen's own footer named the arrows and Enter: the walk
+        # facts ride the model, so the keys-less rows stay answerable.
+        assert model.nav_keys == ("up", "down")
+        assert model.commit_keys == ("enter",)
 
     def test_the_pointer_on_another_row_moves_selected_only(self):
         screen = (
@@ -874,6 +889,34 @@ class TestWizardStepMetadata:
 
     def test_a_neutral_buffer_still_declines(self):
         assert detect("claude", fixture("neutral-terminal.txt")) is None
+
+
+class TestClaudeGenericMenuTail:
+    """S2 (the PC-07 advisory): the generic menu is TAIL-ANCHORED.
+    Printable junk printed below the true hint footer glues into the
+    tail footer group through the ``·`` separator and names the
+    buttons — the menu declines instead of claiming a footer the screen
+    may not have drawn."""
+
+    def test_junk_below_the_hint_footer_declines_the_menu(self):
+        screen = fixture("claude-menu-rewind.txt").rstrip("\n") + (
+            "\n   b to go back · q to quit\n"
+        )
+
+        assert detect("claude", screen) is None
+
+    def test_junk_below_the_hint_footer_never_names_the_buttons(self):
+        """The poison the advisory recorded: the junk rides INTO the
+        claimed footer and mints buttons the screen never printed."""
+        screen = fixture("claude-menu-rewind.txt").rstrip("\n") + (
+            "\n   b to go back · q to quit\n"
+        )
+
+        model = detect("claude", screen)
+
+        assert model is None or all(
+            option.label not in ("Go back", "Quit") for option in model.options
+        )
 
 
 class TestCodex:

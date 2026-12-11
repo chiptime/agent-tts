@@ -6,6 +6,10 @@ fixture in the same layout Claude draws):
 - ``select`` — AskUserQuestion: options ``❯ 1. Label``, footer
   ``Enter to select · ↑/↓ to navigate · Esc to cancel``. The digit
   moves the pointer; Enter commits. Recipe: ``(digit, enter)``. A
+  printed number of TWO OR MORE digits claims NO keys (S1): the key
+  dialect is one key per digit, so the row is answered by the walk —
+  the footer's own arrows plus Enter — never a multi-digit recipe the
+  answer path would refuse with the 422 lie. A
   free-text row (``Type something.``, S3) is KEPT as an option with
   ``free_text=True`` whose digit alone focuses the   field — the answer
   is typed by the server's recipe, never committed on the digit. The
@@ -175,6 +179,26 @@ _SWITCH_EDGE_LOOKBACK = 10
 #: How many continuation rows row 1's label may wrap onto.
 _MAX_WRAPPED_ROWS = 3
 
+
+def _row_recipe(number: str, label: str, suffix: Tuple[str, ...]) -> Tuple[str, ...]:
+    """One numbered row's HONEST recipe (S1).
+
+    The key dialect sends ONE key per digit (``herdr.py``: a digit is
+    ONE key, never a multi-digit number — the tenth option stays out of
+    reach of a digit recipe), so a row whose printed number has two or
+    more digits claims NO keys: the dialog's own arrows plus Enter
+    answer it by the walk, and the answer path refuses it honestly
+    rather than minting a recipe it would refuse with the 422 lie
+    "Esa opción no está en este diálogo". A single-digit row keeps the
+    exact printed recipe; a free-text row's digit alone focuses the
+    field (S3), and a multi-digit free-text row claims no digit at all.
+    """
+    if len(number) > 1:
+        return ()
+    if is_free_text_label(label):
+        return (number,)
+    return (number, *suffix)
+
 # ---------------------------------------------------------------------------
 # The LAST-RESORT generic menu (S11): the full-screen pickers no specific
 # grammar owns — the /config panel, /rewind, the resume picker, whatever
@@ -312,7 +336,7 @@ class ClaudeAdapter(AdapterBase):
             options=tuple(
                 DialogOption(
                     label=label,
-                    keys=(number,) if is_free_text_label(label) else (number, *suffix),
+                    keys=_row_recipe(number, label, suffix),
                     free_text=is_free_text_label(label),
                 )
                 for number, label, _description, _pointed in rows
@@ -322,6 +346,13 @@ class ClaudeAdapter(AdapterBase):
             step=step,
             step_number=step_number,
             step_total=step_total,
+            # S1: the select's own footer names the arrows and Enter, so
+            # the walk facts ride the model — the keys-less multi-digit
+            # rows stay answerable by the guard's walk. The permission
+            # and confirm kinds keep their digit-commit recipe and carry
+            # no walk facts.
+            nav_keys=("up", "down") if kind == "select" else (),
+            commit_keys=("enter",) if kind == "select" else (),
             selected=next(
                 (position for position, row in enumerate(rows) if row[3]), None
             ),
@@ -551,7 +582,7 @@ class ClaudeAdapter(AdapterBase):
                 DialogOption(
                     label=label,
                     description=description,
-                    keys=(number,) if is_free_text_label(label) else (number, "enter"),
+                    keys=_row_recipe(number, label, ("enter",)),
                     free_text=is_free_text_label(label),
                 )
                 for number, label, description, _pointed in rows
@@ -561,6 +592,11 @@ class ClaudeAdapter(AdapterBase):
             step=step,
             step_number=step_number,
             step_total=step_total,
+            # S1: the footer names the arrows and Enter — the walk facts
+            # ride the model so the keys-less multi-digit rows stay
+            # answerable by the guard's walk.
+            nav_keys=("up", "down"),
+            commit_keys=("enter",),
             selected=next(
                 (position for position, row in enumerate(rows) if row[3]), None
             ),
@@ -719,6 +755,17 @@ class ClaudeAdapter(AdapterBase):
 
         group = menu_hints.read_key_hint_footer(texts)
         if group is not None:
+            # S2 (the PC-07 advisory): the claimed group must be the
+            # footer's OWN rows. Printable junk printed below the true
+            # hint footer glues into the tail group through the ``·``
+            # separator and names the buttons. When a SHORTER footer
+            # still parses without the group's last row, the footer's
+            # extent is ambiguous (a wrap row vs junk riding the tail)
+            # — fail closed, never claim a footer the screen may not
+            # have drawn. A genuine wrapped footer breaks without its
+            # last row (a dangling ``to``/``for`` or a lone segment).
+            if menu_hints.read_key_hint_footer(texts[: group.end_line]) is not None:
+                return None
             actions = group.actions
             hint = group.text
         else:
