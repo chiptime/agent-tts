@@ -3,7 +3,11 @@
 Every write the brain accepts can type into a real terminal or resolve a
 frozen gate, so who-did-what-when is recorded as one JSONL line per
 action at ``<state_dir>/audit.log`` (created 0600 — it may echo reply
-text). The line format is a pure, tested function with a frozen field
+text). Every string a line carries passes through the same
+``secrets_mask.mask_text`` pass the outbound surfaces use BEFORE it is
+persisted (PN-02 S1), so a credential that wandered into a reply is
+never at rest in the trail either. The line format is a pure, tested
+function with a frozen field
 order (ts, action, pane_id?, session_id?, device?, detail) so lines are
 grep/diff-friendly; optional attribution is omitted (not null) when
 absent. The writer serializes appends behind a lock, caps the file at
@@ -27,6 +31,7 @@ from pathlib import Path
 from typing import Callable, Optional, Union
 
 from .pairing import ensure_private_dir
+from .secrets_mask import mask_text
 
 logger = logging.getLogger("herdr_brain.audit")
 request_identity: ContextVar[Optional[str]] = ContextVar("audit_request_identity", default=None)
@@ -52,7 +57,8 @@ AuditValue = Union[None, bool, int, float, str, list, dict]
 # action PARAMETER — an id, an enum-ish outcome, a revision, a reply
 # word from a closed set, an utterance length, or the action's ATTRIBUTION
 # (``by`` — the decision's author: a device label or the verbal path's
-# "voice"; attribution is the envelope ``device``'s in-detail twin and
+# "voice"; ``via`` — the channel that ran the action, a closed set like
+# "cli"; attribution is the envelope ``device``'s in-detail twin and
 # must survive redaction the same way, T3/S3). The failed-crew-attempt
 # line's ``peer`` (a roster member id) and ``op`` (a closed operation
 # enum) are the same class of metadata, T3-fu. Anything
@@ -75,6 +81,7 @@ METADATA_KEYS = frozenset({
     "chars",
     "spoken",
     "by",
+    "via",
     "peer",
     "op",
 })
@@ -93,8 +100,12 @@ _DROP = object()
 def _sanitize(value: object, content: str, allowed: bool) -> object:
     """Recursive sanitize worker.
 
-    Collapses newlines and truncates long strings so every value is a
-    single-line, bounded preview; recurses into arrays/objects.
+    Masks detected secrets (``secrets_mask.mask_text`` — the one shared
+    pass), collapses newlines and truncates long strings so every value
+    is a single-line, bounded preview; recurses into arrays/objects.
+    Masking runs FIRST, on the raw multi-line string, so a PEM block is
+    detected whole and a secret spanning the preview cut is replaced
+    instead of pasted in half.
     ``allowed`` carries the enclosing key's verdict against
     METADATA_KEYS: an object re-decides per key, an array hands its own
     verdict to every member. It is False at the root, so a ``detail``
@@ -119,7 +130,12 @@ def _sanitize(value: object, content: str, allowed: bool) -> object:
     if isinstance(value, str):
         if content == "none" and not allowed:
             return REDACTED
-        one_line = _NEWLINES.sub(" ", value)
+        # Mask BEFORE anything else (PN-02 S1): detection runs on the
+        # raw string with its newlines intact, so a PEM block is seen
+        # whole, and a secret is replaced whole even when it spans the
+        # 120-char cut — the same one pass every outbound surface uses.
+        masked = mask_text(value)
+        one_line = _NEWLINES.sub(" ", masked)
         if len(one_line) > MAX_STR:
             return one_line[:MAX_STR] + "…"
         return one_line

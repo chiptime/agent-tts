@@ -1303,3 +1303,38 @@ def test_restore_backup_refuses_a_source_outside_the_state_dir(tmp_path: Path):
     with pytest.raises(ValueError):
         store.restore_backup(outside)
     assert store.registry_path.read_bytes() == before
+
+
+# ── PN-02 S2: CLI authority changes are audited ──────────────────────────────
+
+
+def test_cli_devices_revoke_appends_an_audited_line(tmp_path, monkeypatch, capsys):
+    state = tmp_path / "state"
+    store = pairing.PairingStore(state, now=lambda: 1_000.0)
+    minted = store.mint()
+    store.claim(minted["code"], "phone")
+
+    assert run_cli(["devices", "revoke", "phone"], monkeypatch, state) == 0
+    lines = (state / "audit.log").read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1
+    entry = json.loads(lines[0])
+    assert entry["action"] == "device.revoke"
+    assert entry["detail"]["label"] == "phone"
+    assert entry["detail"]["via"] == "cli"
+
+
+def test_cli_pair_appends_a_mint_line_without_code_or_token(
+    tmp_path, monkeypatch, capsys
+):
+    state = tmp_path / "state"
+    rc = run_cli(["pair", "--label", "phone", "--expires", "30d"], monkeypatch, state)
+    assert rc == 0
+    minted_code = capsys.readouterr().out.splitlines()[0]
+    raw = (state / "audit.log").read_text(encoding="utf-8")
+    assert minted_code not in raw  # the code itself never lands in the trail
+    entry = json.loads(raw.strip())
+    assert entry["action"] == "pair.mint"
+    assert entry["detail"]["via"] == "cli"
+    assert entry["detail"]["label"] == "phone"
+    assert entry["detail"]["expires_in_s"] == 30 * 86400
+    assert "code" not in entry["detail"] and "token" not in entry["detail"]

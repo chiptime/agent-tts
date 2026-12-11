@@ -1044,7 +1044,9 @@ and the `/speech/{id}/*` transport (job-token bound, unchanged):
   `Authorization: Bearer` on every fetch (reads included). `bin/herdr-brain
   devices list` / `devices revoke <label>` manage the registry; a
   revocation or an expiry change applies on the device's next request, no
-  restart.
+  restart. These CLI verbs — and every `pair` mint — land in the audit
+  trail like their HTTP twins (`device.revoke` / `pair.mint` with
+  `via: "cli"`; the pairing code itself never does).
 - **`/pair` rate limit** — at most 10 claim attempts per client address
   per minute, then a 429 with a `Retry-After`; a refused attempt consumes
   nothing (in-process budget, the pairing files stay untouched).
@@ -1290,7 +1292,15 @@ bin/herdr-brain serve --root --serve-status <(tailscale serve status --json)
 bin/herdr-brain unserve [--root]      # prints the matching off command
 bin/herdr-brain qr                    # prints the PWA's public URL (HERDR_BRAIN_REMOTE_URL / config.env)
 bin/herdr-brain logs [-n 50] [-f]     # tail $STATE_DIR/server.log
+bin/herdr-brain audit tail [--action X] [--device Y] [-n N]
+                                      # tail the audit trail: last N lines (default 20),
+                                      # masked on read, filtered by exact action and device
 ```
+
+`audit tail` reads `audit.log` in place — no permission change, no
+copy — and masks every line on the way out, so lines written before the
+trail learned to mask never leak on display. With `--action`/`--device`
+the limit counts matching entries, not raw lines.
 
 `qr` prints the URL rather than an ASCII QR: a scannable QR needs an
 encoder and the brain is stdlib-only here — copy the URL or run any

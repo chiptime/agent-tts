@@ -746,11 +746,12 @@ case "${1:-status}" in
     PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$REPO_DIR/src${PYTHONPATH:+:$PYTHONPATH}" \
       exec "$REPO_DIR/.venv/bin/python" -m herdr_brain.crew "$@"
     ;;
-  serve|--serve|unserve|--unserve|qr|--qr|logs|--logs|config|--config|skills|--skills)
-    # Cutover tooling (S8) + the operator-config check (S3). serve/
-    # unserve PRINT the exact tailscale commands — the brain never runs
-    # tailscale; logs reads the daemon log; config check reports the
-    # four TOML surfaces row by row.
+  serve|--serve|unserve|--unserve|qr|--qr|logs|--logs|config|--config|skills|--skills|audit|--audit)
+    # Cutover tooling (S8) + the operator-config check (S3) + the audit
+    # trail reader (PN-02). serve/unserve PRINT the exact tailscale
+    # commands — the brain never runs tailscale; logs reads the daemon
+    # log; audit tail reads the 0600 audit trail (masked, filtered);
+    # config check reports the four TOML surfaces row by row.
     verb="$1"
     shift
     load_env
@@ -784,6 +785,7 @@ case "${1:-status}" in
     echo "  unserve {[--root]}   PRINT the tailscale serve unset command"
     echo "  qr     print the PWA's public URL"
     echo "  logs   {[-n N] [-f]}   tail the daemon log"
+    echo "  audit  {tail [--action X] [--device Y] [-n N]}   the audit trail, masked and filtered"
     echo "  config {check}   per-file report of the operator TOML surfaces (quick-replies, commands, keys, launchers)"
     echo "  skills {sync [--dry-run] [--target NAME] [--force]|status}   sync local skills to configured AI harnesses"
     ;;

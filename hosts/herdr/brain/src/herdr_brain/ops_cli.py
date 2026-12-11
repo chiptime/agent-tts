@@ -4,6 +4,7 @@
     herdr-brain unserve [--root]
     herdr-brain qr
     herdr-brain logs [-n N] [-f]
+    herdr-brain audit tail [--action X] [--device Y] [-n N]
     herdr-brain config check
     herdr-brain doctor [--serve-status FILE|-]
 
@@ -79,7 +80,10 @@ USAGE = """usage: herdr-brain <verb> [args]
                      status shows another service on 443
   unserve [--root]  PRINT the tailscale serve unset command
   qr                print the PWA's public URL (remote URL)
-  logs [-n N] [-f]  tail the daemon log (default 20 lines; -f follows)
+   logs [-n N] [-f]  tail the daemon log (default 20 lines; -f follows)
+   audit tail [--action X] [--device Y] [-n N]
+                     tail the audit trail (default 20 lines), masked and
+                     filtered by exact action and device label
   config check      per-file report of the operator TOML surfaces
    doctor [--serve-status FILE|-]
                       brain-side health rows (ports, root 443, VAPID,
@@ -276,19 +280,6 @@ def cmd_qr(args, environ: dict) -> int:
     return EXIT_OK
 
 
-def tail_lines(path: Path, n: int) -> list[str]:
-    """The last ``n`` lines of a file, without loading it whole."""
-    if n <= 0:
-        return []
-    lines: list[str] = []
-    with path.open("r", encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            lines.append(line.rstrip("\n"))
-            if len(lines) > n:
-                lines.pop(0)
-    return lines
-
-
 def follow_tail(path: Path, n: int, sleep: Callable[[float], None]) -> None:
     """Prints appended lines as they land, until interrupted."""
     with path.open("r", encoding="utf-8", errors="replace") as handle:
@@ -306,6 +297,8 @@ def follow_tail(path: Path, n: int, sleep: Callable[[float], None]) -> None:
 
 
 def cmd_logs(args, environ: dict, _sleep: Optional[Callable] = None) -> int:
+    from .audit_reader import tail_lines
+
     log_path = _state_dir(environ) / "server.log"
     if not log_path.is_file():
         _print(
@@ -319,6 +312,36 @@ def cmd_logs(args, environ: dict, _sleep: Optional[Callable] = None) -> int:
         _print(line)
     if getattr(args, "f", False):
         follow_tail(log_path, count, _sleep or time.sleep)
+    return EXIT_OK
+
+
+def cmd_audit(args, environ: dict) -> int:
+    """`audit tail` (PN-02 S3): the trail is now readable. The reader
+    masks every line on the way out — lines persisted before the trail
+    learned to mask are the reason — and never touches the file: no
+    permission change, no copy, no rewrite."""
+    from .audit_reader import DEFAULT_TAIL, tail
+
+    if (getattr(args, "audit_verb", None) or "") != "tail":
+        _print(
+            "usage: herdr-brain audit tail [--action X] [--device Y] [-n N]",
+            sys.stderr,
+        )
+        return EXIT_USAGE
+    path = _state_dir(environ) / "audit.log"
+    if not path.is_file():
+        _print(
+            f"error: no audit trail at {path} — nothing was audited yet "
+            "(`herdr-brain pair` mints the first line)",
+            sys.stderr,
+        )
+        return EXIT_FAIL
+    count = getattr(args, "n", None) or DEFAULT_TAIL
+    for line in tail(
+        path, count, action=getattr(args, "action", None),
+        device=getattr(args, "device", None),
+    ):
+        _print(line)
     return EXIT_OK
 
 
@@ -776,6 +799,19 @@ def build_parser():
     logs = sub.add_parser("logs")
     logs.add_argument("-n", type=int, default=None)
     logs.add_argument("-f", action="store_true")
+    audit_parser = sub.add_parser(
+        "audit",
+        help="read the audit trail: audit tail [--action X] [--device Y] [-n N]",
+    )
+    audit_sub = audit_parser.add_subparsers(dest="audit_verb")
+    audit_tail = audit_sub.add_parser(
+        "tail",
+        help="the last N audited actions (default 20), masked, filtered "
+        "by exact action and device label",
+    )
+    audit_tail.add_argument("--action", default=None, help="exact action name, e.g. device.revoke")
+    audit_tail.add_argument("--device", default=None, help="exact device label, e.g. phone")
+    audit_tail.add_argument("-n", type=int, default=None, help="how many lines (default 20)")
     config = sub.add_parser("config")
     config.add_argument("sub", nargs="?", default="")
     doc = sub.add_parser("doctor")
@@ -838,6 +874,8 @@ def main(
         return cmd_qr(args, environ)
     if verb == "logs":
         return cmd_logs(args, environ, _sleep=_sleep)
+    if verb == "audit":
+        return cmd_audit(args, environ)
     if verb == "config":
         return cmd_config(args, environ)
     if verb == "doctor":
