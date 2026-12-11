@@ -8,7 +8,7 @@ Runner: `uv run --extra dev python -m pytest` from `hosts/herdr/brain`.
 - **S3 — Provenance honest.** The fixture that proves S1 is either a real capture or is labeled as synthetic-derived in `tests/fixtures/dialogs/provenance.md`. `tests/test_harness_dialogs.py` stays green (baseline on `main` after PN-13: 245 passed).
 
 ## Tasks
-- T1 (S1–S3): independent verifier assessed `9860202`: S1 unmet, S2/S3 met. Correction 1 backend in progress; S1 stays open pending UI and independent recheck. Risk: items 2 and 3 (terminal guard and shared choices contract).
+- T1 (S1–S3): S2/S3 met in `5c81d93` (independently verified). Correction 1 backend in `8bd7609` (log `76c7ac6`): ready for lead integration and independent recheck; S1 stays open until the UI consumes the signal. Risk: items 2 and 3 (terminal guard and shared dialog API).
 
 ## Log
 - L1: Operator approved the parity-next roadmap and wave 1 on 2026-12-11, according to `briefs/_COMMON.md`; the brief is the approved plan.
