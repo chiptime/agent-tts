@@ -1718,6 +1718,37 @@ class TestMultiSelectAnswer:
             },
         )
 
+    @pytest.mark.parametrize("name", ["claude-multi-eleven.txt", "claude-multi-v2-eleven.txt"])
+    def test_unsupported_checkbox_choices_refuse_before_any_toggle(self, make_client, name):
+        screen = (FIXTURES / name).read_text(encoding="utf-8")
+        client, stub = make_client([BLOCKED_CLAUDE], screen)
+        response = self._post(client, [0, 9], _fingerprint("claude", screen))
+        assert response.status_code == 502
+        assert "cannot" in response.json()["detail"].lower()
+        assert stub.key_calls == []
+
+    @pytest.mark.parametrize("name", ["claude-multi-eleven.txt", "claude-multi-v2-eleven.txt"])
+    def test_unsupported_checkbox_option_refuses_before_walking(self, make_client, name):
+        screen = (FIXTURES / name).read_text(encoding="utf-8")
+        client, stub = make_client([BLOCKED_CLAUDE], screen)
+        response = client.post("/pane/dialog/answer", json={
+            "pane_id": "w1:p3", "fingerprint": _fingerprint("claude", screen),
+            "option": 9,
+        })
+        assert response.status_code == 502
+        assert "cannot" in response.json()["detail"].lower()
+        assert stub.key_calls == []
+
+    def test_single_digit_option_still_sends_digit(self, make_client):
+        screen = (FIXTURES / "claude-multi-eleven.txt").read_text(encoding="utf-8")
+        client, stub = make_client([BLOCKED_CLAUDE], screen)
+        response = client.post("/pane/dialog/answer", json={
+            "pane_id": "w1:p3", "fingerprint": _fingerprint("claude", screen),
+            "option": 0,
+        })
+        assert response.status_code == 200
+        assert stub.key_calls == [{"pane_id": "w1:p3", "keys": ["1"]}]
+
     def test_choices_set_exactly_the_requested_boxes_then_submit(self, make_client):
         stub = MultiSelectStub([BLOCKED_CLAUDE], checked={1})
         client, _ = make_client(None, None, sleeper=lambda _s: None, stub=stub)

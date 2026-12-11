@@ -388,7 +388,7 @@ class ClaudeAdapter(AdapterBase):
                     return None  # nothing rides below the submit row
                 boxes += 1
                 options.append(
-                    DialogOption(label=clean, keys=(number,), checked=checked)
+                    DialogOption(label=clean, keys=_row_recipe(number, clean, ()), checked=checked)
                 )
         if boxes < 2 or not submit:
             return None
@@ -489,7 +489,7 @@ class ClaudeAdapter(AdapterBase):
                 options.append(
                     DialogOption(
                         label=clean,
-                        keys=(number,),
+                        keys=_row_recipe(number, clean, ()),
                         checked=checked,
                         description=description,
                     )

@@ -1,0 +1,17 @@
+│ Which toppings do you want?
+│ Pick every one you like.
+│
+│ ❯ 1. Empty checkbox Choice 1
+│   2. Empty checkbox Choice 2
+│   3. Empty checkbox Choice 3
+│   4. Empty checkbox Choice 4
+│   5. Empty checkbox Choice 5
+│   6. Empty checkbox Choice 6
+│   7. Empty checkbox Choice 7
+│   8. Empty checkbox Choice 8
+│   9. Empty checkbox Choice 9
+│   10. Empty checkbox Choice 10
+│   11. Empty checkbox Choice 11
+│   12. Submit
+│
+  Space to select · Enter to submit · ↑/↓ to navigate · Esc to cancel
