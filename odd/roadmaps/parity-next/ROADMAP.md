@@ -1,0 +1,111 @@
+# Roadmap: `parity-next` — corregir lo «hecho pero flojo» y validar antes del corte
+
+- **Slug:** `parity-next`
+- **Repo:** `/home/bruno/Code/personal/agent-tts`
+- **Rama base:** `main` (código idéntico a `684d16a`; las ramas de la oleada 1 nacen de `main` con el commit de documentación encima)
+- **Fleet (`herdr-fleet`):** `parity-next`
+- **Worktree root:** `/home/bruno/Code/personal/agent-tts-worktrees/`
+- **Política de integración:** `manual-per-milestone` (verificar ≠ integrar; merge solo bajo autorización explícita del operador)
+- **Última actualización:** `2026-12-11`
+- **Estado:** aprobado por el operador el 2026-12-11 («Aprobar y lanzar la oleada 1»); oleada 1 en curso.
+
+> **Regla Single-Writer:** SOLO la sesión Orquestador (`roadmap`) edita este archivo. Los workers escriben únicamente en su propio `odd/tasks/<hito-slug>.md` dentro de su worktree.
+
+---
+
+## Objetivo y No-Objetivos
+
+- **Objetivo:** cerrar los huecos que dejó la auditoría del 2026-12-11 (`docs/paridad/auditoria-2026-12-11/README.md`): que el teléfono pueda hacer de verdad el uso diario (primer arranque, emparejamiento, avisos, lectura, crew), corregir las carencias fail-closed de seguridad y dejar el corte con herramienta y con una sesión única de validación externa.
+- **No-Objetivos:**
+  - Advertencia hablada de comandos destructivos (D2), `watch()` de multiplexores (D14), Windows como host (D16), Steer por voz, launchers desde el móvil, canales stable/edge con rollback, POST-16.
+  - Restos de diseño de la ficha 04 (`preview-select`, selectores `/resume` de Codex/Muse, tarjeta `unread`, botones ←/→): solo si aparece un diálogo real que hoy no se pueda responder (D8).
+  - Diffs en las tarjetas de tool calls (V2 de D13).
+  - El corte en vivo (tomar 443 y retirar Collie): lo ejecuta el operador, después de la validación externa.
+
+---
+
+## Contratos transversales e invariantes
+
+1. **C1 — Un solo `static/` a la vez:** las unidades que tocan `hosts/herdr/brain/src/herdr_brain/static/` van en serie (carril S) y repinan `EXPECTED_DIGESTS` en `tests/browser/test_karaoke_harness.py`; solo un worker las posee en cada momento.
+2. **C2 — Un solo `server.py` a la vez:** las unidades que tocan `server.py` van en serie (carril B). Las unidades sin `server.py` ni `static/` (carril C) corren en paralelo con `owns` disjuntos.
+3. **C3 — Máximo 4 workers simultáneos** (el plan del modelo ha tenido 5 plazas; D6 de `parity-audit`).
+4. **C4 — Fail-closed y enmascarado antes de persistir:** ninguna unidad relaja un rechazo existente ni escribe texto sin pasar por `secrets_mask`; todo campo nuevo en un payload es opcional y aditivo.
+5. **C5 — Payloads aditivos:** ningún cliente PWA instalado puede romperse por un cambio de contrato (`/state`, `/push/key`, push, crew, `approval_payload`).
+6. **C6 — Riesgo alto, commit propio y verificador:** cada unidad que toque auth, dispositivos, auditoría, datos persistidos, contratos o concurrencia va en su propio commit y pasa un verificador independiente antes de `verified`.
+7. **C7 — ODD obligatorio:** todo hito `feature|bug` sigue ODD (`odd/tasks/<slug>.md`, RED→GREEN, ~400 líneas por commit de unidad de trabajo) más verificador.
+8. **C8 — Sin push, sin reinicio del servicio, sin corte:** salvo autorización expresa del operador.
+
+---
+
+## Tablero de hitos
+
+**Estados válidos:** `backlog` → `ready` → `in_progress` → `in_review` → `verified` → `integrated` | `blocked` | `dropped`
+**Tipos válidos:** `feature` | `bug` | `refactor` *(exigen ODD + verificador)* | `research` *(solo lectura)*
+
+T = tamaño · R = riesgo alto (C6). Los hitos de la oleada 1 tienen `owns` disjuntos entre sí.
+
+| ID | Título | Tipo | Estado | Depende de | Zona (`owns`) | T | R | Worker |
+|---|---|---|---|---|---|---|---|---|
+| **Carril S — `static/`, en serie** | | | | | | | | |
+| PN-01 | Primer arranque: estado «bloqueado/sin red» en la cabecera, retroceso del polling ante 403, textos honestos y Ajustes con la identidad primero (la oferta 403 lleva al formulario) · oleada 1 | `bug` | `in_progress` | — | `static/{app.js,pairing.js,index.html,settings.js,i18n/*}`, `tests/js/*`, `tests/browser/*` (nuevo), digests | M | — | `pn-first` (`feat/pn-01-first-run`) |
+| PN-05 | Composer y feedback: pista visible de Steer con guarda de pulsación accidental, toast en el fallo del cambio de modelo, extracto del último turno en la fila, barras ≥44 px, entrada de diagnósticos, iconos PNG, barrido i18n | `feature` | `backlog` | PN-01 | `static/{app.js,index.html,dock.js,i18n/*}`, `manifest.webmanifest` + iconos, digests | M | — | — |
+| PN-06 | Tarjeta propia de confirmación que reemplaza los 3 `window.confirm` + marcado `destructive_reason` del gate (D12) | `feature` | `backlog` | PN-05 | `static/{app.js,approval.js,confirm.js}`, `approval.py`, tests browser, digests | M | sí | — |
+| PN-07 | Lectura: tarjetas tipadas de tool calls V1 (D13) + cargador de scrollback en Terminal (`/screen`) | `feature` | `backlog` | PN-06 | `static/{history.js,app.js,index.html}`, `transcript_readers/`, `reader.py`, digests | M | sí | — |
+| PN-08 | Push en la interfaz: salud de suscripciones visible, supresión con la pestaña visible, preferencias por tipo, textos localizados | `feature` | `backlog` | PN-07, PN-10 | `static/{push.js,sw.js}`, `webpush/coordinator.py`, digests | M | — | — |
+| PN-09 | Mux y crew en la interfaz: capacidades y explicación en la hoja, hijo caído localizado, `host` en eventos y deep link `?h=` | `feature` | `backlog` | PN-08, PN-11 | `static/{app.js,sw.js,i18n/*}`, digests | M | — | — |
+| **Carril B — `server.py`, en serie** | | | | | | | | |
+| PN-02 | Auditoría fail-closed: enmascarar el texto de `audit.log`, auditar `devices revoke` y `pair` por CLI, verbo `herdr-brain audit tail` · oleada 1 | `bug` | `in_progress` | — | `audit.py`, `pairing_cli.py`, `ops_cli.py`, `bin/herdr-brain`, módulo lector nuevo, `tests/test_audit*`, `tests/test_pairing_cli*` | S | sí | `pn-audit` (`fix/pn-02-audit-trail`) |
+| PN-03 | `herdr-brain qr` imprime un QR escaneable (codificador stdlib, fallback `qrencode`) | `feature` | `backlog` | PN-02 | `ops_qr.py` (nuevo), `ops_cli.py`, `tests/test_cutover.py` | S | — | — |
+| PN-10 | Un gate abierto produce exactamente un push con botones que funcionan | `feature` | `backlog` | PN-02 | `server.py` (apertura de gates), `webpush/service.py`, `tests/test_webpush_coordinator.py` | M | sí | — |
+| PN-11 | Crew y mux en el backend: relevo de eventos peer→lead con `host`, barrido de peers fuera de la petición, versión de protocolo, capacidades en `/state` | `feature` | `backlog` | PN-10 | `crew/**`, `crew_runtime.py`, `watcher.py`, `server.py`, `mux/**` (solo lectura de capacidades), tests | L | sí | — |
+| PN-12 | Límite de `/pair` por identidad Tailscale y ventana de verificación de Stop por harness | `bug` | `backlog` | PN-11 | `server.py`, `pairing.py`, `send_receipts.py`, `receipts.js` (solo textos), tests | S | sí | — |
+| **Carril C — sin `static/` ni `server.py`, en paralelo** | | | | | | | | |
+| PN-04 | Guardias: tmux < 3.7 fail-closed (D3) y Pi fuera del Steer hasta reacreditar (D15) · oleada 1 | `bug` | `in_progress` | — | `mux/adapters/tmux.py`, `send_receipts.py`, `tests/test_mux_tmux.py`, `tests/test_send_receipts.py` | S | — | `pn-guards` (`fix/pn-04-guards`) |
+| PN-13 | Diálogos: opciones multi-dígito con receta honesta, footer del menú genérico anclado al final, test del pane fresco sin modelo · oleada 1 | `bug` | `in_progress` | — | `dialogs/adapters/claude.py`, `tests/fixtures/dialogs/*`, `tests/test_harness_dialogs.py`, `tests/test_session_routes.py` | S | — | `pn-dialogs` (`fix/pn-13-dialogs`) |
+| PN-14 | Harness de navegador del wizard (390×844) | `feature` | `backlog` | — | `tests/browser/test_wizard_stepper.py` | M | — | — |
+| PN-15 | Re-pin en vivo de los 6 fixtures sintéticos de Claude | `bug` | `backlog` | PN-13 + autorización de captura en vivo | `tests/fixtures/dialogs/*`, `provenance.md`, `dialogs/adapters/claude.py` | M | — | — |
+| PN-16 | Herramienta de corte: plantilla `launchd` solo con claves válidas, filas de corte en `doctor`, `front-door.json` y `unserve` que no retira lo ajeno | `bug` | `backlog` | PN-03 | `deploy/**`, `doctor.py`, `ops_cli.py`, `tests/test_cutover.py`, `tests/test_doctor*` | M | sí | — |
+| PN-17 | Lanzamiento: el reintento retiene el `request_id`, y `oa` se comprueba antes de ofrecer opencode | `bug` | `backlog` | PN-01 | `static/app.js` (solo Nuevo/Retomar), `tools.py`, `session_launcher.py`, digests | S | sí | — |
+| **Documentación (lead)** | | | | | | | | |
+| PN-18 | Trasladar el registro en vivo de zellij 0.45.1 a `docs/multiplexer-live-probes.md` | `research` | `ready` | — | `docs/multiplexer-live-probes.md` | S | — | lead |
+| **P2 — en cola tras la validación externa** | | | | | | | | |
+| PN-20 | Presets con `shift+tab`, alt+F1–F12; `confirm` en comandos y `danger` en presets | `feature` | `backlog` | PN-06 | `herdr.py`, `operator_config.py`, `dock.js` | M | sí | — |
+| PN-21 | Paleta de comandos «/»; cursor de historial por frontera de turno; `feedback.focused` explícito | `feature` | `backlog` | PN-07 | `static/*`, `history_view.py`, `dialogs/model.py` | M | sí | — |
+| PN-22 | Fase 1 del particionado de `app.js` (cockpit, rebaño, llamadas al patrón `window.X`) | `refactor` | `backlog` | PN-21 | `static/app.js` + módulos nuevos, digests | L | sí | — |
+| **Validación externa y corte (operador)** | | | | | | | | |
+| EXT-1 | Sesión en teléfono: emparejamiento por QR, push con deep link, suscripción, aviso retirado al atender | `research` | `backlog` | PN-01, PN-03, PN-08, PN-10 | — | — | — | operador |
+| EXT-2 | Crew con dos máquinas reales: gate remoto, evento `blocked` con push, Stop en pane remoto, reacreditar Steer de Pi | `research` | `backlog` | PN-09, PN-11 | — | — | — | operador |
+| EXT-3 | macOS: plantilla `launchd` con la clave de GLM presente | `research` | `backlog` | PN-16 | — | — | — | operador |
+| EXT-4 | Ensayo de rollback aislado | `research` | `backlog` | PN-16 | — | — | — | operador |
+| CORTE | Tomar 443, retirar Collie y desinstalar a los 30 días | — | `backlog` | EXT-1..EXT-4 | — | — | — | operador |
+
+Briefs de los hitos de la oleada 1: `briefs/_COMMON.md` (entorno, método ODD, verificación, gobernanza) y `briefs/PN-01.md`, `PN-02.md`, `PN-04.md`, `PN-13.md`.
+
+---
+
+## Solicitudes al operador
+
+1. **Aprobar el roadmap y lanzar la oleada 1** — hecho el 2026-12-11: aprobado y lanzado.
+2. **Commits de los documentos de los roadmaps** — hecho el 2026-12-11: autorizado y aplicado (`docs/paridad/` está fuera de git y no entra).
+3. **Reinicio de `herdr-brain.service`** — hecho el 2026-12-11 a las 13:15, con autorización: `/health` responde `status: ok`, `stt: ready`, `tts: ok`; PC-07 está en vivo.
+4. **Captura en vivo de Claude Code** para PN-15: necesita una sesión del operador o su autorización explícita. No bloquea la oleada 1.
+5. **Sesiones EXT-1..EXT-4:** se agendan cuando sus dependencias estén integradas.
+6. **Merge de los hitos verificados:** se pide por hito, cuando cada worker cierre con verificador.
+
+---
+
+## Relevo de sesión
+
+- **Estado global:** aprobado; 0/27 integrados. Oleada 1 en curso: PN-01, PN-02, PN-04, PN-13.
+- **Workers activos:** `pn-first` (PN-01, `feat/pn-01-first-run`), `pn-audit` (PN-02, `fix/pn-02-audit-trail`), `pn-guards` (PN-04, `fix/pn-04-guards`), `pn-dialogs` (PN-13, `fix/pn-13-dialogs`), cada uno en `agent-tts-worktrees/<slug>`.
+- **Pendiente del operador:** nada urgente; solicitudes 4, 5 y 6 abiertas.
+- **Siguiente lote `ready`:** PN-14 y PN-18 en la recarga; PN-03 al cerrar PN-02; PN-05 al cerrar PN-01.
+- **Lead loop:** al llegar cada reporte `done`, verificar (diff, pruebas, veredicto por `S#`), lanzar un verificador independiente si el worker no lo trae, pedir el merge al operador, y lanzar el siguiente hito del carril.
+- **Para retomar en una pestaña nueva:** `Carga la skill roadmap y retoma odd/roadmaps/parity-next/ROADMAP.md` (flota: `init` + `claim` desde la nueva pestaña; luego `herdr-fleet ls parity-next` e `inbox`).
+
+---
+
+## Log de decisiones e integraciones
+
+- **2026-12-11:** Roadmap redactado por el lead a partir de la sección 7 de `docs/paridad/auditoria-2026-12-11/README.md` y de las decisiones D1–D16 de `parity-audit` (D11). Orden según D7: primer arranque y uso diario en el teléfono, seguridad fail-closed, capturas reales, validación externa agrupada. Se agrupan las 43 unidades propuestas en 17 hitos más documentación, organizados en tres carriles con archivos disjuntos (C1–C3). Forecast aproximado: 3.500–5.000 líneas autoradas en los hitos P1 y 2.000 en P2; estrategia de entrega `ask-on-risk`, que se aplica solo al publicar.
+- **2026-12-11 — Aprobación del operador:** «Aprobar y lanzar la oleada 1», «Commitear los roadmaps» y «Reiniciá ahora». El lead reinició `herdr-brain.service` (13:15; `/health` ok), commitó los documentos de `parity-audit` y `parity-next`, creó los cuatro worktrees de la oleada 1 sobre `main` y lanzó la flota `parity-next` con PN-01, PN-02, PN-04 y PN-13.

@@ -1,0 +1,104 @@
+# AU-08 — Crew, migration/cut and 1.24.2 delta (fichas 10, 11, 12)
+
+Worker `au-crew` · 2026-12-11 · base `main` @ `684d16a` · STRICTLY READ-ONLY audit (contract C1: this file is the only artifact written).
+Scope: `docs/paridad/10-federacion-multi-maquina.md`, `11-migracion-y-corte.md`, `12-delta-referencia-1.24.2.md`, `docs/paridad/auditoria-2026-11-18/07-operativo-y-corte.md`, `docs/paridad/ROADMAP.md` "Operativo" (lines 326–331).
+
+Verification runs used (2 of the ≤3 allowed):
+- `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_cutover.py -q -p no:cacheprovider`: **19 passed in 0.63s**
+- `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_crew_voice_routing.py tests/test_walky_federation.py -q -p no:cacheprovider`: **25 passed in 1.64s**
+
+## A. Status
+
+| # | Item (ficha + short label) | State | Evidence |
+|---|---|---|---|
+| 1 | F10 · crew auth/enrol/roster/TLS/proxies/messages covered by in-process tests | DONE | `tests/test_crew_{auth,enrol,tls,client,service,roster,cli,gates,msg_wire,integration}.py` exist and are wired; two-factor auth `crew/auth.py:63-89`; pinned client context `crew/tls.py:75-100` (CERT_REQUIRED, pin-as-CA, no default verify paths `:92-97`); argv secrets refused `crew/cli.py:57-79`. Caveat: ALL loopback/in-process — see #5. |
+| 2 | F10 · federated herd `{panes,peers}` + `renderHerd(herd, peers)` fix | DONE | `server.py:2702-2722` returns merged dict; consumer passes `herd.panes, herd.peers \|\| []` `static/app.js:6281-6289`; `renderHerd` accepts both `app.js:2490-2493`; host-qualified row ids `app.js:2463`. |
+| 3 | F10 · voice send destination to remote panes (host-aware guards) | DONE | `server.py:1635-1661` (`crew_remote_peer`: enrolled host proxies; unknown crew host → 422, never silent local fallback); observed `tests/test_crew_voice_routing.py` + `tests/test_walky_federation.py` → 25 passed (run above). |
+| 4 | F10 · protocol comparison vs Collie (version header, secret rotation) | DONE (as comparison) | Differences confirmed in code and documented in the ficha: no `X-Crew-Protocol` header anywhere in `crew/service.py:66-88` routes; secret rotation keeps a grace window `crew/roster.py:290-307,428-441` vs Collie's immediate invalidation. |
+| 5 | F10 · validate full crew flow with two real machines | EXTERNAL | Never done. `README.md:946` states loopback/in-memory validation is not a substitute; `auditoria-2026-11-18/07-operativo-y-corte.md` §4: no crew roster on this machine; ficha 10 box stays `[ ]`. |
+| 6 | F10 AC6 · remote pane blocked → SSE + push on the lead with `host` and `?h=` deep link | NOT_DONE | No `events/relay` route in `crew/service.py:70-87`; push payload fields are `pane_id`/`tag` only (`webpush/service.py:214-253`); SW contract has no host (`static/sw.js:25`), taps open `/?pane_id=` or `/?gate=` (`sw.js:193-197`); the watcher polls only the local mux (`watcher.py:174`). A blocked agent on a PEER is silent on the lead. |
+| 7 | F10 AC7 · peer down shows unreachable ≤2 poll cycles, gates survive | PARTIAL | Unreachable verdict exists (`merge_herds` tags peers `aggregate.py:62-74`; PeerHealth backoff `crew/client.py:121-157`), and remote gates are never resolved locally (`crew_runtime.py:245-277`), but the sweep rides each `GET /herd` request (`server.py:2712-2718`), not the watcher poll cadence the ficha designed ("no second timer") — freshness depends on the phone's own polling. |
+| 8 | F10 AC8 · manual `promote` takes over the front door | EXTERNAL (code DONE) | `crew/roster.py:443-461` + verb `crew/cli.py` (`cmd_promote`), exposed as `herdr-brain crew promote` (`bin/herdr-brain:781`); front-door publishing is print-only (see #14) and no two-machine run ever exercised promotion. |
+| 9 | F11 · `serve`/`unserve`/`qr`/`logs`/`doctor` tested in isolation | DONE | `tests/test_cutover.py` 19 passed (run above) incl. "serve never executes anything" (`:143-152`); ops doctor rows `doctor.py:331-346`. |
+| 10 | F11 · QR, push re-subscription, ntfy deep link, rollback on real devices | PARTIAL | QR part is NOT built at all (see row 13); re-subscription/deep-link/rollback are device validations never run: 0 push subscriptions (`07-operativo §2`), `WEB_URL` points at another host (`07-operativo §3`), no rollback rehearsal (`07-operativo §5`). |
+| 11 | F11 · launchd template confirmed on macOS | PARTIAL (code defect) | Template + installer exist (`deploy/herdr-brain.plist.template`, `deploy/install-launchd.sh`), never run on a Mac; and the template carries `EnvironmentVariablesFile` (`herdr-brain.plist.template:41-42`) — **launchd has no such key** (systemd's analog is `EnvironmentFile=` at `herdr-brain.service.tmpl:29`). See B2. |
+| 12 | F11 · plugin doctor + root-443 handling compared with reference | DONE | `check_root_443` parses recorded status JSON honestly, informational by design (`doctor.py:173-209`); ficha records live `herdr-tts doctor --json` 5/6 ok. Collie runs ~25+ checks vs brain's 7 rows — documented difference. |
+| 13 | F11 AC2 · `herdr-brain qr` prints a scannable QR | NOT_DONE | `ops_cli.py:257-276` prints the URL plus an apology ("no ASCII QR… stdlib-only") — the ficha's design ("bloques ANSI; sin dependencias") was not built. Silver lining: the 25-11 "qr ignores Tailscale" finding IS fixed — it now autodiscovers via `tailscale serve status --json` (`ops_cli.py:118-159`, test `test_cutover.py:164`). |
+| 14 | F11 AC1 · `front-door.json` ownership record + unserve refusal of foreign mappings | NOT_DONE | `cmd_serve`/`cmd_unserve` only PRINT tailscale commands (`ops_cli.py:205-254`); no record is written or consulted anywhere (grep: no `front-door` in `src/`). The "never unmount someone else's mapping" safety net is entirely the operator's memory. |
+| 15 | F11 AC4 · doctor reports NTFY_APPROVAL_URL + WEB_URL cutover rows | PARTIAL | `doctor.py:331-346` runs ports, root-443 (only with `--serve-status`), push, crew, operator-config; no NTFY/WEB_URL rows. The operator's known misconfig (`07-operativo §3`) is invisible to the doctor. |
+| 16 | F11 · document withdrawal/uninstall when authorized | EXTERNAL | Conditions unmet: the reference still runs on 8443 (`07-operativo §1`, §6 step 7); uninstall is gated on §2–§8 being green. |
+| 17 | F12 · transversal 1.24.2 capability audit completed | DONE | Ficha box verbatim; but the evidence report lived at `/tmp/opencode/parity-delta-12-report.md` (now gone) — see B10. |
+| 18 | F12 · deltas incorporated: files/git, offline replica, tool calls, sent log, metrics, quotas, reports | PARTIAL | Built since: files/git UI (T4), sent lines log `sent_log.py` + `GET/DELETE /sent` (`server.py:4571,4592`), quotas `quotas.py` (+ prewarm `server.py:1492-1497`), reports `reportstore.py`, machine load `loadmon.py:60-78` + `/load`,`/load/history` (`server.py:2187,2197`). Still open per the box's own note: offline IndexedDB replica (no `indexedDB` anywhere in `static/`), structured tool calls in history (no tool-call shape in `transcript_readers/base.py`), metrics. |
+| 19 | F12 · send receipts + Stop/Steer | DONE | `send_receipts.py`, `POST /pane/stop` (`server.py:4157`), receipts routes (`server.py:3987-4144`); ficha's 90-passed T4; crew reply carries a steer flag (`crew/client.py:276-280`). |
+| 20 | F12 · languages / keyboard editor / extra mux adapters | PARTIAL | Mux ✓ (334 passed per ficha + composite/zellij/tmux tests in tree); languages ✗ 2 of 12 (`static/i18n/` = `en.js`,`es.js`); visual keyboard editor ✗ — operator TOML presets only (`operator_config.py:370,164`). |
+| 21 | F12 · delta re-comparison over the F7 tree | DONE | Recorded in the ficha (2026-12-10, `main` @ `d4672ce`). |
+| 22 | OP · re-subscribe devices to brain push | EXTERNAL | 0 subscriptions (`07-operativo §2`); doctor reports the count honestly (`doctor.py:246-251`). Operator action. |
+| 23 | OP · fix tts-plugin `WEB_URL` + deep-link test | EXTERNAL (code DONE) | Deep-link chain fully built: `${WEB_URL%/}/pane/${id}` or `{pane_id}` template (`tts-plugin/bin/herdr-tts:2617-2623`) → `GET /pane/{id}` 302 (`server.py:5793-5809`) → PWA boot param (`app.js:544-550`). Only the stored VALUE is wrong (`07-operativo §3`) — operator edit. |
+| 24 | OP · validate crew with two machines | EXTERNAL | Same as row 5. |
+| 25 | OP · rehearse rollback | EXTERNAL | No rehearsal ever recorded (`07-operativo §5` #8); front-door tooling absent (row 14). |
+| 26 | OP · unserve the reference + uninstall after 30 days | EXTERNAL | Reference still active on 8443 (`07-operativo §1`); the 30-day clock cannot start until §2–§8 are green. |
+
+Totals: DONE 9 · PARTIAL 6 · NOT_DONE 3 · EXTERNAL 8 · OBSOLETE 0 · UNVERIFIED 0
+
+## B. Done but weak (ranked by operator impact)
+
+1. **Remote crew events never reach the phone** — Ficha 10 Fase 2's `POST /crew/v1/events/relay`, the `host` field in SSE/push, and the `?h=` deep link were never built (`crew/service.py:70-87` routes; `webpush/service.py:214-253`; `static/sw.js:25,193-197`). A pane on the OTHER machine flipping to `blocked` produces no SSE and no push on the lead; the operator learns of "needs your attention" only if the herd sheet happens to refresh. This is the core federation promise (AC6) missing. Fix: lead-side sweep diff of peer herds → hub announcements tagged `host`, push payload + SW tap carrying it. Size L.
+2. **launchd template uses a nonexistent `EnvironmentVariablesFile` key** — `deploy/herdr-brain.plist.template:41-42` invents a key launchd does not have (it is systemd's `EnvironmentFile=` spelled wrong, `herdr-brain.service.tmpl:29`). launchd ignores unknown top-level keys, so on macOS the agent boots WITHOUT the GLM key → first voice ask fails. `tests/test_cutover.py:249-265` can't catch it: `plistlib` accepts any dict key and the test even skips `@ENV_FILE@` substitution. Fix: render the env values inline into the existing `EnvironmentVariables` dict (or wrap ProgramArguments in a shell that sources the file). Size S.
+3. **`herdr-brain qr` prints no QR** — `ops_cli.py:257-276`; ficha 11 AC2 and its Fase 2 design ("bloques ANSI; sin dependencias") unmet; pairing a phone = hand-copying a long `ts.net` URL — the exact onboarding step the lead saw failing. Fix: vendor a ~150-line stdlib QR encoder, or shell to `qrencode` when present. Size S–M.
+4. **No protocol version negotiation on `/crew/v1/*`** — ficha 10 risk 3 required versioning + a readable skew error; routes carry no version header (`crew/service.py:66-88`), clients send only the bearer (`crew/client.py:213-237`). Collie has `CREW_PROTOCOL_VERSION=2` + hello. Two machines updated at different times can exchange incompatible msg/HERD payloads with only generic 400/404s. Fix: add + check a version header with a legible mismatch error. Size M.
+5. **First herd sweep against a dead peer stalls the phone's /herd** — `merged_herd` probes every peer inline per request (`server.py:2702-2722`, `crew_runtime.py:196-213`) with `DEFAULT_TIMEOUT_S = 8.0` (`crew/client.py:28`); backoff only engages after the first failure (`client.py:150-157`) and resets its window every 300 s. A switched-off peer costs up to 8 s of herd-sheet latency, repeatedly. Also diverges from the ficha design (sweep rides the watcher poll). Fix: sweep on the watcher cycle into a cached merged herd, or 1–2 s herd-probe timeouts. Size M.
+6. **serve/unserve own nothing: no front-door record** — ficha 11 Fase 2/AC1's `front-door.json` + "unserve only what is yours" was never built (`ops_cli.py:205-254` print-only). The rollback rehearsal (AC8) has no tooling and no safety net against unmounting a foreign mapping. Fix: `serve` records the exact command it printed; `unserve` refuses when live status (via `--serve-status`) doesn't match the record. Size M.
+7. **Doctor misses its two cutover rows** — no NTFY_APPROVAL_URL reachability, no WEB_URL-points-at-brain check (`doctor.py:331-346`); ficha 11 AC4 unfulfilled and the operator's real misconfig (`07-operativo §3`) stays invisible. Fix: read `~/.config/herdr-tts/config.env` + probe the approval URL. Size S.
+8. **`herdr-brain doctor` still leads with the plugin-oriented onboarding doctor** — `bin/herdr-brain:189-206` runs the onboarding stage first; its `daemon` row requires the TTS *daemon* pidfile even in brain role (`tools/herdr_onboarding/doctor.py:119-135`) although the brain renders TTS via CLI subprocesses — the 25-11 false `FAIL daemon`/`FAIL stt` finding is structurally still there. Fix: skip/adapt tts-daemon + stt rows for `role=brain`. Size S.
+9. **Crew secret rotation keeps a grace window, contradicting the ficha's own risk rule** — `crew/roster.py:428-441` stores the previous hash until a deadline and `secret_matches` accepts it (`:290-307`); ficha 10 risk 1 said "rotación sin ventana de gracia (primero el lead) — copiar la semántica probada". Low practical risk (both factors still required) but it is an invented semantic where the ficha demanded the proven one, and the window length isn't surfaced to the operator. Fix: drop it or document/configure it explicitly. Size S.
+10. **The 1.24.2 delta audit's evidence is not durable** — the transversal report lived only at `/tmp/opencode/parity-delta-12-report.md` (ficha 12, check 1); conclusions survive in the ficha but the item-by-item evidence table is gone, so the next delta re-audit starts from zero. Fix: keep delta reports under `docs/paridad/` next time. Size S.
+
+## C. Gaps vs Collie not built
+
+**(1) Not implemented**
+- Crew events relay peer→lead; `host` in SSE/push; `?h=` deep link (ficha 10 Fase 2 / AC6) — the largest functional gap in the ficha.
+- Protocol version header/negotiation on `/crew/v1/*` (ficha 10 risk 3; Collie `X-Crew-Protocol`).
+- Scannable QR output (ficha 11 AC2; Collie `qr`).
+- `front-door.json` ownership + unserve-refusal semantics (ficha 11 Fase 2/AC1; Collie `serve-handler.json`, `ref:cli/serve.ts:28-70`).
+- `update` verb (with read-only `--check` / rollback) — absent from `bin/herdr-brain:775` usage; Collie has it (`ref:cli/program.ts:397-723`).
+- Doctor cutover rows: NTFY_APPROVAL_URL, WEB_URL (ficha 11 AC4); brain has 7 rows vs Collie's ~25+.
+- Subpath mounting / "do-not-publish" mode (doc 12 row on coexistence aids) — optional, never needed.
+
+**(2) Implemented but unvalidated externally**
+- Crew end-to-end on two real machines: roster/enrol/mTLS-pinned link, remote voice cycle, gate proxying, `msg` across hosts, `promote` — everything loopback/in-process only (`README.md:946`; `07-operativo §4`: no roster on this machine).
+- launchd install on real macOS — and it carries the B2 env-key defect.
+- Push on a real phone: 0 subscriptions; the VAPID-copy same-origin subscription-migration hypothesis (ficha 11 Fase 6) is untested on any device.
+- Deep link from a real ntfy notification (value points at the wrong host, `07-operativo §3`).
+- Rollback rehearsal (ficha 11 AC8).
+- Live-service deployment note: `dialogs/adapters/claude.py` (PC-07, `43edd14`) is on `main` but the running `herdr-brain.service` predates it until a restart (lead's known context).
+
+**(3) Deferred by operator decision** (L7 table `docs/paridad/ROADMAP.md:344-357` + "Fases posteriores" `:334-336`, doc 13)
+- Offline IndexedDB chat replica; structured tool-call history; metrics.
+- `/new` launch page (desktop launchers of doc 06 were built; added-from-mobile was not).
+- Importable/exportable themes (only light/dark built, `static/index.html:45-46`).
+- Windows host; stable/edge channels + rollback; Cloudflare Access; durable (screen-less) sessions; skill distribution; large/foldable screens; problem-report-after-3-failed-sends; device-data purge at revoke is NOT deferred anymore — POST-11 built it (`access.py:65-76`, `server.py:310-320`, PWA purge `app.js:7593-7755`, `tests/js/purge.test.js`), superseding the old L7 row.
+- Deputy + warrant + standby door: explicitly out of crew v1 scope by design (ficha 10 Fase 3), manual promotion shipped instead.
+
+## D. UI/UX notes
+
+- **No grouping by host in the herd sheet**: `herd-group.js:97-125` groups by status only; remote panes carry a small `.cr-host` chip (`app.js:2563-2565,2604-2614`). With two machines × N panes, "the agent on the laptop" means reading tiny chips inside mixed status groups. A host section (or a host filter) would match the reference's mental model. (No evidence of a host-grouping option anywhere.)
+- **No positive crew indicator**: peers surface only when DOWN (unreachable header row `app.js:2668-2679`) or as chips; nowhere in Ajustes does the PWA say "crew: role lead, peers: x, y" — role/peer state lives only in `herdr-brain crew list`.
+- **Voice errors are honest but uneven**: an unknown crew host speaks a clear Spanish 422 (`server.py:1655-1661`), while an unreachable peer surfaces `str(CrewUnreachable)` in the 503 detail (`server.py:1726-1728`) — transport text that reads poorly spoken aloud.
+- **`msg who` cross-host rows are good**: remote panes listed with host qualification, unreachable hosts get an explicit row (`walky/federation.py:81-95`).
+- **Push taps cannot disambiguate machines**: with no `host` in the payload the phone opens the pane by qualified id — acceptable once on the lead, but the notification TITLE doesn't say which machine needs attention (B1).
+- Beyond these: none found within this scope (the pairing-button placement and console-403 issues are the lead's known findings, not redone).
+
+## E. Proposed next-roadmap units
+
+1. **Crew events to the phone** — goal: peer status changes produce host-tagged SSE + push on the lead (AC6). Files: `crew/service.py`, `crew_runtime.py`, `watcher.py`, `webpush/service.py`, `static/sw.js`, `static/app.js`. Size L. Risk: contracts (SSE/push payloads consumed by installed PWAs) + devices. Acceptance: two in-process brains, peer pane → `blocked`, lead SSE event and push carry `host`, SW tap opens that pane; solo byte-shape unchanged.
+2. **Crew protocol version header** — goal: readable skew refusal between brain versions. Files: `crew/service.py`, `crew/client.py`. Size S–M. Risk: contracts. Acceptance: mismatched version → documented error naming both versions; same-version traffic unchanged.
+3. **Herd sweep off the request path** — goal: /herd stays fast with a dead peer; freshness ≤2 poll cycles (AC7). Files: `server.py`, `crew_runtime.py`, `watcher.py`. Size M. Risk: concurrency. Acceptance: with an unreachable peer, `GET /herd` answers in <100 ms from cache; unreachable appears ≤2 watcher cycles.
+4. **Real QR output** — goal: `herdr-brain qr` prints a scannable ANSI QR. Files: `ops_cli.py` (+ vendored encoder or qrencode fallback), `tests/test_cutover.py`. Size S–M. Risk: none. Acceptance: unit test on matrix shape/quiet zone + one manual phone scan of the real URL.
+5. **launchd env fix** — goal: macOS agent actually receives the operator env file. Files: `deploy/herdr-brain.plist.template`, `deploy/install-launchd.sh`, `tests/test_cutover.py`. Size S. Risk: delivery/env. Acceptance: rendered plist contains only launchd-documented keys and the GLM key is provably in the process env (assert on rendered plist + macOS run stays external).
+6. **Cutover doctor rows** — goal: doctor sees NTFY_APPROVAL_URL and WEB_URL drift (AC4). Files: `doctor.py`. Size S. Risk: none. Acceptance: FAIL rows when the approval URL is unreachable or `WEB_URL` host ≠ brain remote URL (tmp-config unit tests).
+7. **Two-machine crew validation runbook** — goal: turn AC2–AC8 into a dated, operator-assisted checklist and record results in ficha 10/11. Files: docs only (`docs/paridad/`). Size M. Risk: devices/auth. Acceptance: each criterion executed across two tailnet machines with dated evidence lines appended to the fichas.
+
+**Direct answers to the AU-08 "specifically assess" questions**
+- Has ANY crew piece been validated with two real machines? **No** — loopback/in-process only (`README.md:946`, `07-operativo §4`, no roster on this machine). Roster, mTLS pinning, crew secret, host-owned gates, remote LLM tool reads/writes, `host` in SSE/push (**only in herd payloads and approval tagging** `server.py:3305-3321`, NOT in announcements/push), steer-in-crew (reply flag `crew/client.py:276-280`), cross-host `herdr-brain msg`, manual promotion: all implemented; the last four verified only in-process.
+- 25-11 cut findings: `doctor` false FAIL daemon/stt — **still open** (onboarding stage rows, B8); `qr` not reading Tailscale — **fixed** (`ops_cli.py:118-159`, `test_cutover.py:164`); push-store 0 — honestly reported, operator action outstanding.
+- Remaining cut steps and ownership: re-subscribe devices (operator), `WEB_URL` fix + deep-link test (operator; code ready), QR (code gap, B3), rollback rehearsal (operator; no tooling, B6), `unserve` of the reference + 30-day uninstall (operator), launchd (code defect B2 + operator Mac run), push VAPID-copy migration hypothesis (unvalidated, needs a real device).
