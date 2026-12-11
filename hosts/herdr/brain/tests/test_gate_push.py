@@ -424,3 +424,44 @@ class TestRetraction:
         service.tick()
         assert transport.requests == []  # cancelled like an in-window transition
         assert store.get(gate.gate_id).state == APPROVED
+
+
+class TestPayloadContract:
+    """S3: display facts only; masked before truncated."""
+
+    def test_summary_is_masked_before_truncated(self, tmp_path, clock, keys_env):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        receiver_priv, auth_secret = _subscribe(service)
+        secret = "sk-ant-" + "a" * 24
+        summary = secret + " despliega " + "palabra " * 60
+        service.notify_gate_event(
+            GATE_EVENT_PROPOSED,
+            gate_id="abc123def456",
+            tool="send_to_session",
+            summary=summary,
+            pane_id="w7:p4",
+            agent="opencode",
+        )
+        service.tick()
+        assert len(transport.requests) == 1
+        payload = _decrypt(transport.requests[0], receiver_priv, auth_secret)
+        body = payload["body"]
+        assert secret not in body
+        assert "[masked]" in body
+        assert len(body) < 300  # bounded: mask FIRST, cut second
+
+    def test_minimal_facts_without_pane_or_agent(self, tmp_path, clock, keys_env):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        receiver_priv, auth_secret = _subscribe(service)
+        service.notify_gate_event(
+            GATE_EVENT_PROPOSED,
+            gate_id="abc123def456",
+            tool="create_session",
+            summary="prepara el release",
+        )
+        service.tick()
+        payload = _decrypt(transport.requests[0], receiver_priv, auth_secret)
+        assert payload["pane_id"] is None
+        assert payload["tool"] == "create_session"
