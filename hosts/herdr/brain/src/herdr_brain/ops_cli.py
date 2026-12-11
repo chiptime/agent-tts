@@ -2,7 +2,7 @@
 
     herdr-brain serve [--root|--https=PORT] [--serve-status FILE|-]
     herdr-brain unserve [--root]
-    herdr-brain qr
+    herdr-brain qr [--serve-status FILE|-]
     herdr-brain logs [-n N] [-f]
     herdr-brain audit tail [--action X] [--device Y] [-n N]
     herdr-brain config check
@@ -12,10 +12,11 @@ The terminal half of the cutover. One hard rule shapes ``serve`` and
 ``unserve``: the brain NEVER runs tailscale (L4) — the verbs PRINT the
 exact commands for the operator to run, with an honest warning when
 the recorded ``tailscale serve status --json`` shows another service
-on the HTTPS root. ``qr`` prints the PWA URL; a scannable ASCII QR
-needs a QR encoder, which this stdlib-only unit does not carry — the
-verb says so instead of printing an unscannable block. Exit contract
-mirrors the other CLIs: 0 did the job, 1 failure, 2 usage.
+on the HTTPS root. ``qr`` prints the PWA URL and, under it, a QR code
+of exactly that URL — encoded by the standard library alone
+(``ops_qr``) and drawn with half-height blocks, forced black on white
+on a terminal. Exit contract mirrors the other CLIs: 0 did the job,
+1 failure, 2 usage.
 """
 
 from __future__ import annotations
@@ -79,7 +80,7 @@ USAGE = """usage: herdr-brain <verb> [args]
                      root 443 form) with a warning when the recorded
                      status shows another service on 443
   unserve [--root]  PRINT the tailscale serve unset command
-  qr                print the PWA's public URL (remote URL)
+  qr                print the PWA's public URL and a scannable QR of it
    logs [-n N] [-f]  tail the daemon log (default 20 lines; -f follows)
    audit tail [--action X] [--device Y] [-n N]
                      tail the audit trail (default 20 lines), masked and
@@ -258,6 +259,21 @@ def cmd_unserve(args, environ: dict) -> int:
     return EXIT_OK
 
 
+def _print_qr(url: str) -> int:
+    """The URL as a terminal QR: half-height blocks, forced black on white
+    when stdout is a terminal (a dark theme would invert plain blocks).
+    The QR carries the URL and nothing else."""
+    from .ops_qr import encode_matrix, render_terminal
+
+    try:
+        qr = render_terminal(encode_matrix(url), colors=sys.stdout.isatty())
+    except ValueError as exc:  # the encoder's one refusal: no symbol holds it
+        _print(f"error: {exc} — copy the URL instead", sys.stderr)
+        return EXIT_FAIL
+    _print(qr)
+    return EXIT_OK
+
+
 def cmd_qr(args, environ: dict) -> int:
     status_value = getattr(args, "serve_status", None)
     serve_status = None
@@ -272,12 +288,7 @@ def cmd_qr(args, environ: dict) -> int:
         )
         return EXIT_FAIL
     _print(f"PWA URL: {url}")
-    _print(
-        "(no ASCII QR: printing a scannable QR needs a QR encoder and this "
-        "unit is stdlib-only — copy the URL, or run any local `qrencode -t "
-        "ANSI` yourself)"
-    )
-    return EXIT_OK
+    return _print_qr(url)
 
 
 def follow_tail(path: Path, n: int, sleep: Callable[[float], None]) -> None:
@@ -794,7 +805,9 @@ def build_parser():
     unserve = sub.add_parser("unserve")
     unserve.add_argument("--root", action="store_true")
     unserve.add_argument("--https", type=int, default=None)
-    qr = sub.add_parser("qr")
+    qr = sub.add_parser(
+        "qr", help="print the PWA's public URL and a scannable QR of it"
+    )
     qr.add_argument("--serve-status", default=None)
     logs = sub.add_parser("logs")
     logs.add_argument("-n", type=int, default=None)

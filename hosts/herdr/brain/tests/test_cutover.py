@@ -10,9 +10,10 @@ operator's; this unit pins the code halves:
   serve`` commands, for the 8443 coexistence port or the root 443,
   with a warning when recorded ``tailscale serve status --json`` shows
   ANOTHER service owning the root.
-* ``qr`` — the PWA URL; an ASCII QR needs an encoder this stdlib-only
-  unit does not carry, so the verb says so instead of printing an
-  unscannable block.
+* ``qr`` — the PWA URL and, under it, a QR code of exactly that URL,
+  encoded by the standard library alone (``ops_qr``) and drawn with
+  half-height blocks; without a remote URL the verb still fails
+  honestly.
 * ``logs`` — tail the daemon log with ``-n``/``-f``.
 * the launchd plist template + installer under deploy/ (never executed
   by the repo).
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import plistlib
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,6 +34,7 @@ from herdr_brain.config import Settings
 from herdr_brain.server import create_app
 
 from tests.conftest import SETTINGS_KWARGS
+from tests.test_ops_qr import decode_qr, parse_rendered
 
 # ── GET /pane/{pane_id}: the deep-link compat redirect ──────────────────────
 
@@ -151,15 +154,53 @@ class TestServeVerbs:
 # ── qr ──────────────────────────────────────────────────────────────────────
 
 
+QR_URL = "https://node.tail.ts.net:8443/"
+
+
+def _no_tailscale(environ, status=None):
+    """The URL resolver's tailscale fallback: never run the real binary."""
+    return ""
+
+
+def _qr_of(out: str) -> str:
+    """The QR under the URL line of the verb's output."""
+    url_line, newline, qr = out.partition("\n")
+    assert newline == "\n" and url_line.startswith("PWA URL: ")
+    return qr.rstrip("\n")
+
+
+def _matrix_of(qr: str) -> list[list[bool]]:
+    # Two module rows per rendered line, plus the eight quiet-zone rows.
+    return parse_rendered(qr, 2 * len(qr.split("\n")) - 9)
+
+
 class TestQrVerb:
-    def test_prints_the_public_url_and_says_why_no_qr(self, tmp_path, capsys):
-        exit_code = ops_cli.main(
-            ["qr"], env={"HERDR_BRAIN_REMOTE_URL": "https://node.tail.ts.net:8443/"}
-        )
+    def test_prints_the_public_url_and_a_scannable_qr(self, capsys):
+        exit_code = ops_cli.main(["qr"], env={"HERDR_BRAIN_REMOTE_URL": QR_URL})
         out = capsys.readouterr().out
         assert exit_code == 0
-        assert "https://node.tail.ts.net:8443/" in out
-        assert "QR" in out  # names the limitation honestly
+        assert out.startswith(f"PWA URL: {QR_URL}\n")
+        qr = _qr_of(out)
+        assert set(qr) <= {"\u2580", "\u2584", "\u2588", " ", "\n"}
+        assert {"\u2580", "\u2584", "\u2588"} <= set(qr)  # a drawn matrix
+
+    def test_the_qr_carries_exactly_the_resolved_url_and_nothing_else(self, capsys):
+        ops_cli.main(["qr"], env={"HERDR_BRAIN_REMOTE_URL": QR_URL})
+        assert decode_qr(_matrix_of(_qr_of(capsys.readouterr().out))) == QR_URL
+
+    def test_piped_output_is_plain_blocks(self, capsys):
+        # capsys stands in for a pipe: no escape codes, nothing forced
+        ops_cli.main(["qr"], env={"HERDR_BRAIN_REMOTE_URL": QR_URL})
+        assert "\x1b" not in capsys.readouterr().out
+
+    def test_on_a_terminal_the_qr_is_forced_black_on_white(self, capsys, monkeypatch):
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        ops_cli.main(["qr"], env={"HERDR_BRAIN_REMOTE_URL": QR_URL})
+        out = capsys.readouterr().out
+        assert out.startswith(f"PWA URL: {QR_URL}\n")  # the URL line stays plain
+        for line in _qr_of(out).split("\n"):
+            assert line.startswith("\x1b[30;107m") and line.endswith("\x1b[0m")
+        assert decode_qr(_matrix_of(_qr_of(out))) == QR_URL
 
     def test_qr_autodiscovers_from_tailscale_serve_status(self, tmp_path, capsys):
         status = tmp_path / "status.json"
@@ -172,14 +213,67 @@ class TestQrVerb:
         )
         out = capsys.readouterr().out
         assert exit_code == 0
-        assert "PWA URL: https://node.tail.ts.net" in out
+        assert out.startswith("PWA URL: https://node.tail.ts.net\n")
+        assert decode_qr(_matrix_of(_qr_of(out))) == "https://node.tail.ts.net"
 
     def test_without_a_remote_url_it_says_so(self, tmp_path, capsys, monkeypatch):
-        monkeypatch.setattr(ops_cli, "_tailscale_serve_url", lambda env, status=None: "")
+        monkeypatch.setattr(ops_cli, "_tailscale_serve_url", _no_tailscale)
         exit_code = ops_cli.main(["qr"], env={})
         captured = capsys.readouterr()
         assert exit_code == 1
         assert "remote URL" in captured.err
+        assert captured.out == ""  # nothing to scan when there is no URL
+
+    def test_an_unreadable_serve_status_file_fails_without_a_qr(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        monkeypatch.setattr(ops_cli, "_tailscale_serve_url", _no_tailscale)
+        exit_code = ops_cli.main(
+            ["qr", "--serve-status", str(tmp_path / "missing.json")], env={}
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "cannot read the serve status file" in captured.err
+        assert "remote URL" in captured.err
+        assert captured.out == ""
+
+    def test_a_url_too_long_for_any_qr_fails_honestly(self, capsys):
+        url = "https://node.tail.ts.net/" + "x" * 2400
+        exit_code = ops_cli.main(["qr"], env={"HERDR_BRAIN_REMOTE_URL": url})
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert captured.out == f"PWA URL: {url}\n"  # still copyable
+        assert "do not fit" in captured.err
+        assert "\u2588" not in captured.out
+
+
+class TestQrHelpAndDocs:
+    """The help texts describe the verb; the note that said no QR is
+    printed is gone (PN-03 S4)."""
+
+    ROOT = Path(__file__).parent.parent  # hosts/herdr/brain
+
+    def test_usage_describes_the_qr(self):
+        line = next(
+            text for text in ops_cli.USAGE.splitlines() if text.strip().startswith("qr")
+        )
+        assert "QR" in line
+
+    def test_the_module_docstring_describes_the_qr(self):
+        assert "QR code" in ops_cli.__doc__
+        assert "does not carry" not in ops_cli.__doc__
+
+    def test_launcher_help_describes_the_qr(self):
+        text = (self.ROOT / "bin" / "herdr-brain").read_text(encoding="utf-8")
+        line = next(entry for entry in text.splitlines() if '"  qr ' in entry)
+        assert "QR" in line
+
+    def test_readme_cli_block_describes_the_qr_and_dropped_the_old_note(self):
+        text = (self.ROOT / "README.md").read_text(encoding="utf-8")
+        assert "rather than an ASCII QR" not in text
+        assert "qrencode" not in text
+        line = next(entry for entry in text.splitlines() if entry.startswith("bin/herdr-brain qr "))
+        assert "QR" in line
 
 
 # ── logs ────────────────────────────────────────────────────────────────────
