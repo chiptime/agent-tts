@@ -256,7 +256,10 @@ EXPECTED_DIGESTS = {
     "/manifest.webmanifest": "0a5003e58a1b593a788fbd617f85c798fc3c3227cc25ef7dff77ba1b0f613f2d",
     "/mermaid-viewer.js": "b16ac6613a5634565e1ea2fe9b97000844376df25e788fdcc701d225fc389a6f",
     "/mermaid.min.js": "b8252d96d67fcbb2cc4885fc0c9c64454165f5456880ceb8e92819b8bc015e1c",
-    "/pairing.js": "652ad16838fec6fffffa382de3c4f90a6bf10b4549a3aed2b822dde2bc59de20",
+    # PN-01 correction 2 (D2): pairing.js re-reveals the form on every
+    # render while an offer is pending (a late boot /devices answer used
+    # to rebuild the card and drop the focus off the code input).
+    "/pairing.js": "e3ae1c584ba282050c908eb953ccda7e39fa5d153094b9a54866e05dd6f9ec03",
     "/stream-uplink.js": "b6219ada4a8f5753cdd3608b6e5733eba477f0027c79811b00914c85230f2324",
     "/stream-worklet.js": "af0ce65c1775eac8babad1c6727c345b30c59906581edd4f07d70ac8d2b61eec",
     "/tts-engine.js": "f7e024a9b95b9006f33dc469e0e8b5f124a5eee03a77c535d4eed0b6b838b911",

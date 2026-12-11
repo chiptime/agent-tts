@@ -42,6 +42,16 @@ function makeNode() {
       },
     },
     appendChild(child) { node.children.push(child); return child; },
+    /* PN-01 D2: the pairing card REBUILDS on every render (clear + append).
+     * Without these two, clear() was a silent no-op here and the tree only
+     * ever accumulated — which is exactly why this suite could not see a
+     * late render detaching the focused input. */
+    get firstChild() { return node.children[0] || null; },
+    removeChild(child) {
+      const at = node.children.indexOf(child);
+      if (at !== -1) node.children.splice(at, 1);
+      return child;
+    },
     setAttribute(name, value) { node.attributes[name] = String(value); },
     addEventListener(type, fn) { (node.listeners[type] = node.listeners[type] || []).push(fn); },
     dispatch(type, event) { (node.listeners[type] || []).forEach((fn) => fn(event)); },
@@ -96,15 +106,21 @@ function makeStorage() {
 
 function makeRequest() {
   const calls = [];
-  const responder = { queue: [] };
+  const responder = { queue: [], held: [] };
   const request = (url, options) => {
     calls.push({ url, options: options || {} });
     const next = responder.queue.shift() || { status: 200, json: {} };
-    return Promise.resolve({
+    const answer = {
       status: next.status,
       ok: next.status >= 200 && next.status < 300,
       json: () => Promise.resolve(next.json),
-    });
+    };
+    /* PN-01 D2: a held answer stands for the boot /devices reply that
+     * lands AFTER the pairing offer; the test releases it by hand. */
+    if (next.hold) {
+      return new Promise((resolve) => { responder.held.push(() => resolve(answer)); });
+    }
+    return Promise.resolve(answer);
   };
   return { request, calls, responder };
 }
@@ -453,4 +469,77 @@ test("a plain render never scrolls or steals focus", () => {
   const code = root.querySelector(".pair-code");
   assert.ok(code, "the form renders unpaired");
   assert.notEqual(code.focused, true);
+});
+
+/* ---- PN-01 D2: a pending offer survives a late re-render ---- */
+
+const DEVICES_UNPAIRED = {
+  status: 200, json: { enforced: false, current: null, devices: [] },
+};
+
+async function settle() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test("a late /devices answer keeps the offered form revealed and the code input focused", async () => {
+  const { ui, http, doc } = makeUI();
+  http.responder.queue = [Object.assign({ hold: true }, DEVICES_UNPAIRED)];
+  const refreshing = ui.refresh();   /* /devices in flight, its answer held */
+  ui.offer();                        /* the offer lands FIRST */
+  const root = doc.getElementById("pairing-box");
+  const scrollsAtOffer = root.scrollCalls.length;
+  assert.equal(scrollsAtOffer, 1);
+  assert.equal(root.querySelector(".pair-code").focused, true);
+
+  http.responder.held[0]();          /* the boot answer finally lands */
+  await refreshing;
+  await settle();
+
+  const code = root.querySelector(".pair-code");
+  assert.ok(code, "the form is still rendered");
+  assert.equal(code.focused, true, "the rebuilt code input holds the focus again");
+  assert.equal(root.scrollCalls.length, scrollsAtOffer + 1, "the form is revealed again");
+});
+
+test("the re-reveal follows the field the operator had moved to", async () => {
+  const { ui, http, doc } = makeUI();
+  http.responder.queue = [Object.assign({ hold: true }, DEVICES_UNPAIRED)];
+  const refreshing = ui.refresh();
+  ui.offer();
+  const root = doc.getElementById("pairing-box");
+  doc.activeElement = root.querySelector(".pair-label");  /* they moved on */
+  http.responder.held[0]();
+  await refreshing;
+  await settle();
+  assert.equal(root.querySelector(".pair-label").focused, true);
+  assert.notEqual(root.querySelector(".pair-code").focused, true);
+});
+
+test("with no offer pending a late re-render never reveals or steals focus", async () => {
+  const { ui, http, doc } = makeUI();
+  http.responder.queue = [Object.assign({ hold: true }, DEVICES_UNPAIRED)];
+  const refreshing = ui.refresh();
+  http.responder.held[0]();
+  await refreshing;
+  await settle();
+  const root = doc.getElementById("pairing-box");
+  assert.equal(root.scrollCalls.length, 0);
+  assert.notEqual(root.querySelector(".pair-code").focused, true);
+});
+
+test("once paired the offer is no longer pending: a render does not re-reveal", async () => {
+  const { ui, http, doc } = makeUI();
+  ui.offer();
+  const root = doc.getElementById("pairing-box");
+  const scrollsAtOffer = root.scrollCalls.length;
+  assert.equal(scrollsAtOffer, 1);
+  http.responder.queue = [
+    { status: 200, json: { token: "tok-1", label: "móvil" } },                 /* POST /pair */
+    { status: 200, json: { enforced: true, current: "móvil", devices: [] } },  /* GET /devices */
+  ];
+  await ui.pair("AB23CD45", "móvil");
+  assert.equal(ui.isPaired(), true);
+  ui.render();
+  assert.equal(root.scrollCalls.length, scrollsAtOffer, "no reveal without a pending offer");
+  assert.equal(root.querySelector(".pair-form"), null, "and no form once paired");
 });

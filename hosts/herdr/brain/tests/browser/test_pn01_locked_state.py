@@ -182,3 +182,46 @@ def test_locale_change_with_herd_data_keeps_the_herd_label(karaoke_app):
     expect(label).to_have_text(before)
 
 
+# ---- D2: the pairing offer survives a late re-render ----
+
+def test_a_late_devices_answer_keeps_the_offered_code_input_focused(karaoke_app):
+    """D2: the boot /devices render lands AFTER the pairing offer."""
+    held = []
+
+    def offered_first(harness):
+        # Registered after the harness's catch-all, so it runs first: the
+        # boot /devices answer is released only once the offer has landed.
+        harness.context.route("**/devices", lambda route: held.append(route))
+        harness.respond("/herd", NOT_PAIRED, status=403)
+        harness.respond("/view", QUIET_VIEW, query=("pane_id",))
+
+    harness, page = _boot(karaoke_app, offered_first)
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    expect(page.locator("#settings-sheet")).to_have_class("open")
+    code = page.locator("#pairing-box .pair-code")
+    expect(code).to_be_focused()
+    for _ in range(50):                                  # /devices is in flight
+        if held:
+            break
+        page.wait_for_timeout(100)
+    assert len(held) == 1, "the boot /devices answer was intercepted"
+
+    # Watch the card: the late answer rebuilds it (clear + re-append).
+    page.evaluate(
+        "() => { window.__pn01CardRebuilds = 0; "
+        "new MutationObserver(() => { window.__pn01CardRebuilds += 1; })"
+        ".observe(document.querySelector('#pairing-box'), { childList: true }); }",
+    )
+    held[0].fulfill(
+        status=200, json={"enforced": False, "current": None, "devices": []},
+    )
+    page.wait_for_function("() => window.__pn01CardRebuilds > 0", timeout=10000)
+
+    # The rebuilt input holds the focus again, and the form is in view.
+    expect(code).to_be_focused()
+    form = page.evaluate(
+        "() => { const r = document.querySelector('#pairing-box .pair-form')"
+        ".getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }",
+    )
+    assert 0 <= form["top"] and form["bottom"] <= 844, form
