@@ -306,3 +306,121 @@ class TestNothingSentWhenOff:
         store.propose("s1", "hola")
         service.tick()
         assert transport.requests == []
+
+
+class TestRetraction:
+    """S2: every terminal path closes the gate's notification."""
+
+    def test_approve_route_retracts_the_gate_push(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    ):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        receiver_priv, auth_secret = _subscribe(service)
+        app = _gate_app(settings, audio_dir, monkeypatch, service)
+        gate = _propose(app)
+        app.state.herd_notifier.tick()
+        assert len(transport.requests) == 1
+        resp = TestClient(app).post(f"/approval/{gate.gate_id}/approve")
+        assert resp.status_code == 200
+        app.state.herd_notifier.tick()
+        assert len(transport.requests) == 2
+        assert transport.requests[1]["headers"]["Topic"] == gate_tag(gate.gate_id)
+        payload = _decrypt(transport.requests[1], receiver_priv, auth_secret)
+        assert payload["kind"] == "cleared"
+        assert payload["gate_id"] == gate.gate_id
+
+    def test_reject_route_retracts_the_gate_push(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    ):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        app = _gate_app(settings, audio_dir, monkeypatch, service)
+        gate = _propose(app)
+        app.state.herd_notifier.tick()
+        resp = TestClient(app).post(f"/approval/{gate.gate_id}/reject")
+        assert resp.status_code == 200
+        app.state.herd_notifier.tick()
+        assert len(transport.requests) == 2
+        assert transport.requests[1]["headers"]["Topic"] == gate_tag(gate.gate_id)
+
+    def test_expired_gate_is_retracted_by_the_service_tick_alone(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    ):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        cfg = Settings(**{**settings.__dict__, "audio_dir": str(audio_dir), "approval_timeout_s": 1})
+        monkeypatch.setattr(server_module, "BrainTools", make_replay_tools())
+        app = server_module.create_app(
+            settings=cfg,
+            llm_factory=lambda _c, _t: FakeLLM(),
+            tts_renderer=FakeTTS(),
+            push_service=service,
+        )
+        gate = _propose(app)
+        app.state.herd_notifier.tick()
+        assert len(transport.requests) == 1
+        time.sleep(1.15)  # nobody touches the gate: hands-off expiry
+        app.state.herd_notifier.tick()
+        assert len(transport.requests) == 2
+        assert transport.requests[1]["headers"]["Topic"] == gate_tag(gate.gate_id)
+        # The tick — not a client read — is what expired it.
+        assert app.state.approval_store.get(gate.gate_id).state == EXPIRED
+
+    def test_new_turn_supersedes_and_retracts(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    ):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        app = _gate_app(settings, audio_dir, monkeypatch, service)
+        gate = _propose(app)
+        app.state.herd_notifier.tick()
+        assert app.state.approval_store.begin_turn("s1", False) is None
+        app.state.herd_notifier.tick()
+        assert len(transport.requests) == 2
+        assert transport.requests[1]["headers"]["Topic"] == gate_tag(gate.gate_id)
+        assert app.state.approval_store.get(gate.gate_id).state == SUPERSEDED
+
+    def test_cancel_proposed_retracts(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    ):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        app = _gate_app(settings, audio_dir, monkeypatch, service)
+        gate = _propose(app)
+        app.state.herd_notifier.tick()
+        app.state.approval_store.cancel_proposed(gate.gate_id)
+        app.state.herd_notifier.tick()
+        assert len(transport.requests) == 2
+        assert transport.requests[1]["headers"]["Topic"] == gate_tag(gate.gate_id)
+
+    def test_reprompt_does_not_retract(self, tmp_path, clock, keys_env):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        store = ApprovalGateStore(clock=FakeClock())
+        _wire(store, service)
+        gate = store.propose("s1", "hola")
+        service.tick()
+        store.resolve(gate.gate_id, DECISION_REPROMPT)
+        service.tick()
+        assert len(transport.requests) == 1
+        assert store.get(gate.gate_id).state == PROPOSED
+
+    def test_resolved_before_first_tick_never_reaches_the_phone(
+        self, tmp_path, clock, keys_env
+    ):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        store = ApprovalGateStore(clock=FakeClock())
+        _wire(store, service)
+        gate = store.propose("s1", "hola")
+        store.resolve(gate.gate_id, DECISION_APPROVE)
+        service.tick()
+        assert transport.requests == []  # cancelled like an in-window transition
+        assert store.get(gate.gate_id).state == APPROVED
