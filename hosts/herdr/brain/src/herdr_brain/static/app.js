@@ -1493,6 +1493,12 @@
         set("ready");
       },
       label: function () { return dataLabel; },
+      /* PN-01 D1: re-emit the CURRENT verdict, unchanged. A locale change
+       * repaints the static chrome (data-i18n) over this label, so the
+       * wiring asks for the same state again — in the new language. It
+       * never moves the state, so repeated 403s (whose locked() is a
+       * same-state no-op) cannot leave a stale label behind. */
+      repaint: function () { apply(state, dataLabel); },
     };
   }
   /* @header-state-pure-end */
@@ -2472,6 +2478,11 @@
   }
 
   var lastHerd = [];
+  /* PN-01 D1: true once a REAL /herd answer has been rendered — even an
+   * empty one. lastHerd starts as an empty array, so it cannot tell "no
+   * panes" from "no answer yet"; only this flag can, and only a real
+   * answer may paint the picker label or mark the header ready. */
+  var herdKnown = false;
   var lastPeers = [];
   var lastPending = { detected: false };
   var lastPendingSignal = null;
@@ -2805,12 +2816,22 @@
       for (i = 0; i < ordered.length; i++) convList.appendChild(ordered[i]);
     }
     /* Picker trigger label: the effective pane's display name, with the
-     * workspace as a gray tail ("name · workspace"). */
-    var label = pickerName || "sin agente";
-    if (panePickerLabel.textContent !== label) panePickerLabel.textContent = label;
+     * workspace as a gray tail ("name · workspace"). PN-01 D1: only a
+     * REAL /herd answer may paint it. Without one (locked or offline at
+     * boot) the header holds its state label instead: the locale
+     * subscriber re-renders through here right after the static chrome
+     * repainted "conectando…" over it, and the "sin agente" fallback
+     * would both lie to the operator and flip the state to ready — and
+     * the back-off may skip the beat that would have corrected it. */
+    if (herdKnown) {
+      var label = pickerName || "sin agente";
+      if (panePickerLabel.textContent !== label) panePickerLabel.textContent = label;
+      headerState.ready(label);  // PN-01 S1: fresh herd data = paired/ready
+    } else {
+      headerState.repaint();
+    }
     if (panePickerSub.textContent !== pickerSub) panePickerSub.textContent = pickerSub;
     panePickerSub.classList.toggle("hidden", !pickerSub);
-    headerState.ready(label);  // PN-01 S1: fresh herd data = paired/ready
     renderGlanceLabel();       // lastHerd just refreshed: recompute name
     renderPending(lastView);   // blocked-agent counts may have changed
     refreshModelSwitchOffer(); // the sheet's model action tracks the pane
@@ -6409,6 +6430,7 @@
          * solo answers the plain list. Unwrap the object so the renderer
          * keeps its array contract — remote panes and unreachable peers
          * must be visible, never swallowed as "not an array". */
+        herdKnown = true;  // PN-01 D1: a real /herd answer, even an empty one
         if (herd && !Array.isArray(herd) && Array.isArray(herd.panes)) {
           safeRender("herd", renderHerd, herd.panes, herd.peers || []);
           return;

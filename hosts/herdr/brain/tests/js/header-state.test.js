@@ -124,3 +124,32 @@ test("empty labels never clobber a known data label", () => {
   model.ready();
   assert.equal(model.label(), "Nave");
 });
+
+/* ---- PN-01 D1: a locale change re-asserts the current verdict ---- */
+
+test("repaint re-emits the current state without ever changing it", () => {
+  const { model, paints } = make();
+  model.locked();
+  paints.length = 0;
+  model.repaint();
+  model.repaint();
+  assert.equal(model.state(), "locked");
+  assert.deepEqual(paints, [["locked", null], ["locked", null]]);
+});
+
+test("repaint on offline and on the boot state emits that same state", () => {
+  const { model, paints } = make();
+  model.repaint();
+  model.offline();
+  paints.length = 0;
+  model.repaint();
+  assert.deepEqual(paints, [["offline", null]]);
+});
+
+test("repaint on ready carries the data label", () => {
+  const { model, paints } = make();
+  model.ready("Nave · ws");
+  paints.length = 0;
+  model.repaint();
+  assert.deepEqual(paints, [["ready", "Nave · ws"]]);
+});

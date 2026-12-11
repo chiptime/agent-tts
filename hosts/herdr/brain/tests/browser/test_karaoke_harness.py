@@ -195,7 +195,11 @@ EXPECTED_DIGESTS = {
     # aria-expanded honest on every rail/sheet state change.
     # POST-06B: re-pinned for the multiselect card (same-fingerprint
     # mark re-sync + disabled walk row) — see /dialogs.js below.
-    "/app.js": "b923ef5c977649d63d391886f91d05f33c036886802b70b03980dce8983bbd80",
+    # PN-01 correction 2 (D1): renderHerd paints the picker label only
+    # after a real /herd answer and re-asserts the header state
+    # otherwise (headerState.repaint) — a locale change on a locked or
+    # offline device keeps its verdict instead of «sin agente».
+    "/app.js": "44bc21500e9452e8a85f378d84f3d38d29b8516683a5cf89e5b023631a362be7",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
