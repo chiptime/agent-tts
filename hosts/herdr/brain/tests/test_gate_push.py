@@ -465,3 +465,98 @@ class TestPayloadContract:
         payload = _decrypt(transport.requests[0], receiver_priv, auth_secret)
         assert payload["pane_id"] is None
         assert payload["tool"] == "create_session"
+
+
+class TestRoutesUnchanged:
+    """S4: routes, audit lines and gate semantics are identical with or
+    without a push service attached; push failures change nothing."""
+
+    @staticmethod
+    def _run_flow(settings, audio_dir, monkeypatch, service, audit_path):
+        tools_cls = make_replay_tools()
+        cfg = Settings(**{**settings.__dict__, "audio_dir": str(audio_dir)})
+        monkeypatch.setattr(server_module, "BrainTools", tools_cls)
+        app = server_module.create_app(
+            settings=cfg,
+            llm_factory=lambda _c, _t: FakeLLM(),
+            tts_renderer=FakeTTS(),
+            push_service=service,
+        )
+        client = TestClient(app)
+        audit_before = len(_audit_lines(audit_path))  # the file is shared per flow
+        gate = _propose(app, "corre los tests")
+        approve = client.post(f"/approval/{gate.gate_id}/approve")
+        gate2 = _propose(app, "segundo")
+        reject = client.post(f"/approval/{gate2.gate_id}/reject")
+        gate3 = _propose(app, "tercero")
+        action = client.post(f"/approval/{gate3.gate_id}/action", content=b"approve")
+
+        def normalize(resp):
+            body = resp.json()
+            if isinstance(body.get("approval"), dict):
+                body["approval"].pop("expires_in_s")  # wall-clock countdown
+            if "audio_url" in body:
+                body["audio_url"] = "<nonce>"  # random per TTS render
+            return {"status": resp.status_code, "body": body}
+
+        return {
+            "approve": normalize(approve),
+            "reject": normalize(reject),
+            "action": normalize(action),
+            "audit": _audit_lines(audit_path)[audit_before:],
+            "dispatches": len(tools_cls.created[0].dispatches)
+            if tools_cls.created
+            else 0,
+        }
+
+    def test_responses_and_audit_lines_identical_with_and_without_push(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    ):
+        import os
+
+        state_dir = str(settings.__dict__["state_dir"])
+        audit_path = os.path.join(state_dir, "audit.log")
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        without = self._run_flow(settings, audio_dir, monkeypatch, None, audit_path)
+        with_push = self._run_flow(settings, audio_dir, monkeypatch, service, audit_path)
+        assert without["approve"] == with_push["approve"]
+        assert without["reject"] == with_push["reject"]
+        assert without["action"] == with_push["action"]
+        assert without["audit"] == with_push["audit"]
+        assert without["dispatches"] == with_push["dispatches"] == 2
+
+    def test_push_failure_leaves_gate_state_and_responses_untouched(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    ):
+        transport = FakeTransport(fail=True)
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        app = _gate_app(settings, audio_dir, monkeypatch, service)
+        gate = _propose(app)
+        app.state.herd_notifier.tick()  # the dispatch attempt fails, swallowed
+        assert len(transport.requests) == 1  # attempted, failed, nothing raised
+        resp = TestClient(app).post(f"/approval/{gate.gate_id}/approve")
+        assert resp.status_code == 200
+        assert app.state.approval_store.get(gate.gate_id).state == APPROVED
+        app.state.herd_notifier.tick()  # must never raise
+        assert len(transport.requests) == 2  # the retraction attempt, also swallowed
+
+    def test_create_app_wires_store_observer_and_serial_tick(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    ):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        receiver_priv, auth_secret = _subscribe(service)
+        app = _gate_app(settings, audio_dir, monkeypatch, service)
+        gate = _propose(app, "despliega a produccion")
+        assert transport.requests == []  # the wiring queues, never dispatches
+        app.state.herd_notifier.tick()
+        assert len(transport.requests) == 1
+        payload = _decrypt(transport.requests[0], receiver_priv, auth_secret)
+        # The REAL closure derives the card facts (approval_payload).
+        assert payload["gate_id"] == gate.gate_id
+        assert payload["tool"] == "send_to_session"
+        assert payload["body"].startswith("opencode")
+        assert "despliega a produccion" in payload["body"]
