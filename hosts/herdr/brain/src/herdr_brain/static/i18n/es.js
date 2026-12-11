@@ -25,6 +25,11 @@
     "header.mute_title": "Silenciar anuncios",
     "header.voice_unlock": "🔊 Activar voz",
 
+    /* ---- settings sheet sections (PN-01 S4) ---- */
+    "settings.section_identity": "Identidad",
+    "settings.section_prefs": "Preferencias",
+    "settings.section_system": "Estado del sistema",
+
     /* ---- call ---- */
     "call.start": "📞 Llamar",
     "call.end": "🔴 Colgar",

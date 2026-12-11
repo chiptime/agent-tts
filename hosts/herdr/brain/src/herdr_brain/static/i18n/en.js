@@ -25,6 +25,11 @@
     "header.mute_title": "Mute announcements",
     "header.voice_unlock": "🔊 Enable voice",
 
+    /* ---- settings sheet sections (PN-01 S4) ---- */
+    "settings.section_identity": "Identity",
+    "settings.section_prefs": "Preferences",
+    "settings.section_system": "System status",
+
     /* ---- call ---- */
     "call.start": "📞 Call",
     "call.end": "🔴 Hang up",

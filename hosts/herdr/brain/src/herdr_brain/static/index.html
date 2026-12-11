@@ -3603,6 +3603,15 @@
     .s-row[hidden] { display: none !important; }
     .s-label { font-size: 14px; }
     .s-hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    /* PN-01 S4: the section titles give the sheet its identity-first
+     * order without any new nesting the row wiring would have to know
+     * about — a flat label between the boxes. */
+    .s-section-title {
+      margin-top: 4px; font-size: 11px; font-weight: 700;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--muted); border-top: 1px solid var(--line); padding-top: 10px;
+    }
+    .s-body > .s-section-title:first-child { border-top: none; margin-top: 0; padding-top: 2px; }
 
     /* ── Device pairing card (F1 device pairing): pairing.js builds it
      * inside #pairing-box in the Ajustes sheet. Same visual language as
@@ -4180,6 +4189,20 @@
       <button id="settings-close" type="button" title="Cerrar ajustes" data-i18n-title="settings.close_title">✕</button>
     </div>
     <div class="s-body">
+      <!-- PN-01 S4: identity FIRST. On an unpaired phone the answer to
+           "why does nothing work" sits at the top of the sheet, never
+           behind eight preference rows. -->
+      <div class="s-section-title" data-i18n="settings.section_identity">Identidad</div>
+      <!-- Device pairing (F1 device pairing): pairing.js builds the card
+            (estado + código + etiqueta + lista de dispositivos) inside
+            #pairing-box. The code is minted on the operator's terminal
+            (bin/herdr-brain pair); this card only spends it. -->
+      <div id="pairing-box" class="pairing-box" aria-live="polite"></div>
+      <!-- Web Push (S5): push.js builds the "Avisos push" card (estado +
+            Activar/Desactivar/Probar) inside #push-box, subscribing via
+            the service worker's PushManager with the brain's public key. -->
+      <div id="push-box" class="pairing-box" aria-live="polite"></div>
+      <div class="s-section-title" data-i18n="settings.section_prefs">Preferencias</div>
       <div class="s-row">
         <span class="s-label" data-i18n="settings.mute_title">Anuncios de voz</span>
         <button id="mute-btn" type="button" title="Silenciar anuncios" data-i18n-title="header.mute_title">🔊 Activo</button>
@@ -4214,15 +4237,7 @@
         <span class="s-label" data-i18n="settings.pending">Pendientes</span>
         <button id="pending-open" type="button" title="Ver los avisos pendientes" data-i18n-title="settings.pending_open_aria">🔔 Pendientes (<span id="pending-menu-count">0</span>)</button>
       </div>
-      <!-- Device pairing (F1 device pairing): pairing.js builds the card
-            (estado + código + etiqueta + lista de dispositivos) inside
-            #pairing-box. The code is minted on the operator's terminal
-            (bin/herdr-brain pair); this card only spends it. -->
-      <div id="pairing-box" class="pairing-box" aria-live="polite"></div>
-      <!-- Web Push (S5): push.js builds the "Avisos push" card (estado +
-            Activar/Desactivar/Probar) inside #push-box, subscribing via
-            the service worker's PushManager with the brain's public key. -->
-      <div id="push-box" class="pairing-box" aria-live="polite"></div>
+      <div class="s-section-title" data-i18n="settings.section_system">Estado del sistema</div>
       <!-- Quotas + host load (POST-08): the status cards settings.js
             builds inside #quotas-box / #load-box. Fetched ONLY when the
             sheet opens (the pushUI.refresh() seam) — never at boot:

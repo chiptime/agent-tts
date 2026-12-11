@@ -48,6 +48,23 @@ function makeNode() {
     querySelector() { return null; },
     querySelectorAll() { return []; },
     focus() { node.focused = true; },
+    scrollCalls: [],
+    scrollIntoView(opts) { node.scrollCalls.push(opts === undefined ? null : opts); },
+  };
+  /* PN-01 S4: a class-selector walk so the suite can find the rendered
+   * .pair-code without a real DOM. */
+  node.querySelector = function (selector) {
+    const want = String(selector).replace(/^\./, "").split(".");
+    const walk = (n) => {
+      for (const child of n.children || []) {
+        const classes = (child.attributes["class"] || "").split(/\s+/);
+        if (want.every((c) => classes.includes(c))) return child;
+        const found = walk(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    return walk(node);
   };
   return node;
 }
@@ -405,4 +422,35 @@ test("device rows show their expiry when the wire carries one", async () => {
   /* Exactly the device WITH an expiresAt carries the word; the
    * F1-shaped one (expiresAt null) renders no deadline. */
   assert.equal(joined.split("caduca").length - 1, 1);
+});
+
+/* ---- PN-01 S4: the offer lands with the form in view ---- */
+
+test("a pairing offer scrolls the card into view and focuses the code input", () => {
+  const { ui, doc, events } = makeUI();
+  ui.offer();
+  assert.deepEqual(events, ["open-settings"]);
+  const root = doc.getElementById("pairing-box");
+  assert.equal(root.scrollCalls.length, 1, "scrollIntoView ran once");
+  const code = root.querySelector(".pair-code");
+  assert.ok(code, "the code input is rendered");
+  assert.equal(code.focused, true, "the code input has focus");
+});
+
+test("a repeat offer stays idempotent: no second scroll", () => {
+  const { ui, doc } = makeUI();
+  ui.offer();
+  ui.offer();
+  const root = doc.getElementById("pairing-box");
+  assert.equal(root.scrollCalls.length, 1);
+});
+
+test("a plain render never scrolls or steals focus", () => {
+  const { ui, doc } = makeUI();
+  ui.render();
+  const root = doc.getElementById("pairing-box");
+  assert.equal(root.scrollCalls.length, 0);
+  const code = root.querySelector(".pair-code");
+  assert.ok(code, "the form renders unpaired");
+  assert.notEqual(code.focused, true);
 });

@@ -459,13 +459,33 @@
      * reads too): open Ajustes once and say what to do next (doc 01
      * §6). Idempotent on purpose — the 5s read polls each carry the
      * same 403, and reopening the sheet the user just closed on every
-     * beat would be the offer making itself spam. */
+     * beat would be the offer making itself spam. PN-01 S4: the offer
+     * lands with the form IN VIEW — scrollIntoView + the code input
+     * focused, so the answer is where the eye already is. */
     function offer(expired) {
       if (offerPending) return;
       offerPending = true;
       if (expired) expiredPending = true;
       openSettings();
       render();
+      revealPairingForm();
+    }
+
+    /* PN-01 S4: bring #pairing-box into view and put the caret in the
+     * code input. Best effort by construction — the node suite's fake
+     * DOM has no scrollIntoView/querySelector, so every seam is
+     * feature-checked before use (a missing one skips silently: the
+     * card sits first in the sheet anyway). */
+    function revealPairingForm() {
+      var root = options.root || doc.getElementById("pairing-box");
+      if (!root) return;
+      if (typeof root.scrollIntoView === "function") {
+        try { root.scrollIntoView({ block: "center" }); } catch (err) { /* exotic options */ }
+      }
+      var code = typeof root.querySelector === "function" ? root.querySelector(".pair-code") : null;
+      if (code && typeof code.focus === "function") {
+        try { code.focus(); } catch (err) { /* no focus API */ }
+      }
     }
 
     return {
