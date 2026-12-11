@@ -4412,6 +4412,11 @@ def create_app(
             raise HTTPException(
                 status_code=422, detail="Esa opción no está en este diálogo."
             )
+        if reason == "unsupported_checkbox":
+            raise HTTPException(
+                status_code=409,
+                detail={"reason": "unsupported_checkbox", "message": result.get("detail")},
+            )
         if reason in ("changed", "no_progress", "unreachable_option"):
             raise HTTPException(
                 status_code=409,

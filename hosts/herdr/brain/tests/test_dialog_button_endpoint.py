@@ -276,6 +276,44 @@ class MultiSelectStub(DialogTapStub):
         return {"ok": True, "error": ""}
 
 
+class ElevenMultiStub(DialogTapStub):
+    """Adapted from the independent verifier's eleven-row fake pane."""
+
+    def __init__(self):
+        super().__init__([BLOCKED_CLAUDE], "")
+        self.checked = set()
+        self.pointer = 0
+        self.closed = False
+
+    def read_screen(self, pane_id, n_lines=None, source="visible", as_ansi=False):
+        if self.closed:
+            return "$ _"
+        rows = []
+        for index in range(11):
+            arrow = "❯" if index == self.pointer else " "
+            marker = "Filled checkbox" if index in self.checked else "Empty checkbox"
+            rows.append(f"│ {arrow} {index + 1}. {marker} Choice {index + 1}")
+        rows.append(f"│ {'❯' if self.pointer == 11 else ' '} 12. Submit")
+        return ("│ Which toppings do you want?\n│ Pick every one you like.\n│\n"
+                + "\n".join(rows)
+                + "\n│\n  Space to select · Enter to submit · ↑/↓ to navigate · Esc to cancel\n")
+
+    def send_keys(self, pane_id, keys):
+        super().send_keys(pane_id, keys)
+        for key in keys:
+            if key in {str(n) for n in range(1, 10)}:
+                index = int(key) - 1
+                self.checked ^= {index}
+                self.pointer = index
+            elif key == "down":
+                self.pointer = min(11, self.pointer + 1)
+            elif key == "up":
+                self.pointer = max(0, self.pointer - 1)
+            elif key == "enter" and self.pointer == 11:
+                self.closed = True
+        return {"ok": True, "error": ""}
+
+
 class HijackedMultiSelectStub(MultiSelectStub):
     """After the FIRST key the agent redraws a different question: the
     dialog identity changed mid-answer and nothing further may leave."""
@@ -1723,8 +1761,8 @@ class TestMultiSelectAnswer:
         screen = (FIXTURES / name).read_text(encoding="utf-8")
         client, stub = make_client([BLOCKED_CLAUDE], screen)
         response = self._post(client, [0, 9], _fingerprint("claude", screen))
-        assert response.status_code == 502
-        assert "cannot" in response.json()["detail"].lower()
+        assert response.status_code == 409
+        assert response.json()["detail"]["reason"] == "unsupported_checkbox"
         assert stub.key_calls == []
 
     @pytest.mark.parametrize("name", ["claude-multi-eleven.txt", "claude-multi-v2-eleven.txt"])
@@ -1735,8 +1773,37 @@ class TestMultiSelectAnswer:
             "pane_id": "w1:p3", "fingerprint": _fingerprint("claude", screen),
             "option": 9,
         })
-        assert response.status_code == 502
-        assert "cannot" in response.json()["detail"].lower()
+        assert response.status_code == 409
+        assert response.json()["detail"]["reason"] == "unsupported_checkbox"
+        assert stub.key_calls == []
+
+    def test_s1_choices_mixed_refuses_before_any_toggle(self, make_client):
+        stub = ElevenMultiStub()
+        client, _ = make_client(None, None, sleeper=lambda _s: None, stub=stub)
+        response = self._post(client, [0, 9], _fingerprint("claude", stub.read_screen("w1:p3")))
+        assert response.status_code == 409
+        assert response.json()["detail"]["reason"] == "unsupported_checkbox"
+        assert stub.key_calls == []
+        assert stub.checked == set()
+
+    def test_guard_scoped_choices_only_tappable_box_answers(self, make_client):
+        stub = ElevenMultiStub()
+        client, _ = make_client(None, None, sleeper=lambda _s: None, stub=stub)
+        response = self._post(client, [0], _fingerprint("claude", stub.read_screen("w1:p3")))
+        assert response.status_code == 200
+        assert [call["keys"] for call in stub.key_calls] == [["1"]] + [["down"]] * 11 + [["enter"]]
+        assert stub.checked == {0}
+        assert stub.closed is True
+
+    @pytest.mark.parametrize("answer", [{"option": 9}, {"choices": [0, 9]}])
+    def test_unsupported_stale_fingerprint_still_refuses_as_changed(self, make_client, answer):
+        screen = (FIXTURES / "claude-multi-eleven.txt").read_text(encoding="utf-8")
+        client, stub = make_client([BLOCKED_CLAUDE], screen)
+        response = client.post("/pane/dialog/answer", json={
+            "pane_id": "w1:p3", "fingerprint": _fingerprint("claude", screen) + "0", **answer,
+        })
+        assert response.status_code == 409
+        assert isinstance(response.json()["detail"], str)
         assert stub.key_calls == []
 
     def test_single_digit_option_still_sends_digit(self, make_client):

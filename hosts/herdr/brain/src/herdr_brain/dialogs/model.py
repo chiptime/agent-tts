@@ -86,6 +86,8 @@ class DialogOption:
     #: not a peer answering action. Rides the payload only when True so
     #: every other option keeps its exact previous shape.
     cancel: bool = False
+    #: Display-only explanation for an option that cannot be answered.
+    unavailable_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,7 @@ class StructuredDialog:
                     "label": option.label,
                     "description": option.description,
                     "checked": option.checked,
+                    **({"unavailable_reason": option.unavailable_reason} if option.unavailable_reason else {}),
             # Additive on purpose (S3): the flag rides along
             # ONLY on the rows that carry it, so every payload
             # without a free-text row keeps its exact shape.
