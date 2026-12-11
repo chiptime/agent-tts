@@ -891,6 +891,34 @@ class TestWizardStepMetadata:
         assert detect("claude", fixture("neutral-terminal.txt")) is None
 
 
+class TestClaudeGenericMenuTail:
+    """S2 (the PC-07 advisory): the generic menu is TAIL-ANCHORED.
+    Printable junk printed below the true hint footer glues into the
+    tail footer group through the ``·`` separator and names the
+    buttons — the menu declines instead of claiming a footer the screen
+    may not have drawn."""
+
+    def test_junk_below_the_hint_footer_declines_the_menu(self):
+        screen = fixture("claude-menu-rewind.txt").rstrip("\n") + (
+            "\n   b to go back · q to quit\n"
+        )
+
+        assert detect("claude", screen) is None
+
+    def test_junk_below_the_hint_footer_never_names_the_buttons(self):
+        """The poison the advisory recorded: the junk rides INTO the
+        claimed footer and mints buttons the screen never printed."""
+        screen = fixture("claude-menu-rewind.txt").rstrip("\n") + (
+            "\n   b to go back · q to quit\n"
+        )
+
+        model = detect("claude", screen)
+
+        assert model is None or all(
+            option.label not in ("Go back", "Quit") for option in model.options
+        )
+
+
 class TestCodex:
     def test_trust_reads_yes_no_with_digit_alone(self):
         model = detect("codex", fixture("codex-trust.txt"))

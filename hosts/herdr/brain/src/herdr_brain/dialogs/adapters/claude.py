@@ -755,6 +755,17 @@ class ClaudeAdapter(AdapterBase):
 
         group = menu_hints.read_key_hint_footer(texts)
         if group is not None:
+            # S2 (the PC-07 advisory): the claimed group must be the
+            # footer's OWN rows. Printable junk printed below the true
+            # hint footer glues into the tail group through the ``·``
+            # separator and names the buttons. When a SHORTER footer
+            # still parses without the group's last row, the footer's
+            # extent is ambiguous (a wrap row vs junk riding the tail)
+            # — fail closed, never claim a footer the screen may not
+            # have drawn. A genuine wrapped footer breaks without its
+            # last row (a dangling ``to``/``for`` or a lone segment).
+            if menu_hints.read_key_hint_footer(texts[: group.end_line]) is not None:
+                return None
             actions = group.actions
             hint = group.text
         else:
