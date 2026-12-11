@@ -45,6 +45,13 @@ CORPUS = {
         # fixtures/dialogs/provenance.md) — the single-select's own
         # footer, glyph boxes, own-row descriptions, unnumbered submit.
         "claude-multi-v21328.txt",
+        # PC-07: the REAL v2.1.328+ SINGLE-select with own-row
+        # descriptions (LIVE capture, operator's v2.1.341 pane — see
+        # fixtures/dialogs/provenance.md) plus two DERIVED variants
+        # (wrapped description, no descriptions).
+        "claude-single-v21328.txt",
+        "claude-single-v21328-wrapped-desc.txt",
+        "claude-single-v21328-no-desc.txt",
         # parity-f7d S2: the /model picker list and the "Switch model?"
         # confirmation, both derived from real reference captures (see
         # fixtures/dialogs/provenance.md).
@@ -292,6 +299,19 @@ class TestClaudeFreeText:
         payload = model.payload()
         assert payload["options"][2]["free_text"] is True
         assert "free_text" not in payload["options"][0]
+
+    def test_the_v21328_free_text_literal_reads_as_free_text(self):
+        """The v2.1.328+ AskUserQuestion draws ``Type something else``
+        (NO trailing period) — the shared seam the answer/guard paths
+        call must recognize it like the legacy ``Type something.``."""
+        from herdr_brain.dialogs.numbered import is_free_text_label
+
+        assert is_free_text_label("Type something else") is True
+        assert is_free_text_label("type something else") is True
+        # The legacy literal and near-misses keep their exact reading.
+        assert is_free_text_label("Type something.") is True
+        assert is_free_text_label("Type something") is True
+        assert is_free_text_label("Type something creative") is False
 
     def test_fixtures_without_a_free_text_row_change_nothing(self):
         model = detect("claude", fixture("claude-select.txt"))
@@ -542,6 +562,235 @@ class TestClaudeMultiV2:
         assert model.options[0].label.startswith("Engine (pytest)")
         assert all(option.label for option in model.options)
         assert model.options[0].checked is False
+
+
+class TestClaudeSingleV2:
+    """PC-07: the REAL Claude Code v2.1.328+ SINGLE-select with
+    own-row descriptions, pinned by the LIVE capture
+    (fixtures/dialogs/claude-single-v21328.txt, provenance.md — the
+    operator's v2.1.341 pane): the select's own footer, the
+    ``Ask · <title>`` header frame (NOT carried by the model — parity
+    with the multi-v21328 header), numbered rows whose descriptions
+    ride on their OWN rows, and no boxes and no submit row. The recipe
+    is the single-select's own, unchanged from the legacy shape: the
+    digit moves the pointer, Enter commits — ``(digit, enter)`` — and
+    the free-text row's digit alone focuses the field.
+
+    Fail-closed: the ``Ask · `` header is the frame this shape is
+    claimed by (the legacy synthetic select shares the footer), the
+    block must start at row 1, a checkbox row belongs to the multi
+    grammar, and nothing but blanks may sit between the block and the
+    footer.
+    """
+
+    def test_the_real_v21328_capture_reads_as_a_single_select(self):
+        model = detect("claude", fixture("claude-single-v21328.txt"))
+
+        assert model is not None and model.kind == "select"
+        assert model.question == (
+            "¿Qué quieres hacer a continuación con agent-tts?"
+        )
+        assert labels(model) == [
+            "Revisar tests (Recomendado)",
+            "Cerrar roadmap parity-close",
+            "Otra cosa",
+            "Type something else",
+        ]
+        # Each description rides ITS option; none became an option.
+        assert [option.description for option in model.options] == [
+            "Ejecutar la suite del engine y del brain para comprobar"
+            " el estado actual.",
+            "Continuar con el cambio pendiente en"
+            " odd/roadmaps/parity-close/ROADMAP.md.",
+            "Te lo describo en texto libre.",
+            "",
+        ]
+        # The single-select recipe is the legacy contract: digit then
+        # Enter; the free-text row's digit alone focuses the field.
+        assert recipes(model) == [
+            ("1", "enter"), ("2", "enter"), ("3", "enter"), ("4",),
+        ]
+        assert [option.free_text for option in model.options] == [
+            False, False, False, True,
+        ]
+        assert model.selected == 0
+        assert model.step == ""
+        assert model.nav_keys == ()
+        assert model.commit_keys == ()
+        assert model.hint == "↑/↓ to navigate · enter to select · esc to cancel"
+        assert model.payload()["recipe"] == "keys"
+        payload = model.payload()
+        assert payload["options"][3]["free_text"] is True
+        assert "free_text" not in payload["options"][0]
+
+    def test_a_wrapped_description_still_attaches_to_its_option(self):
+        """DERIVED variant (from the real capture, provenance.md):
+        option 1's description wrapped over two rows — the wrap joins
+        onto the option, never becomes one."""
+        model = detect("claude", fixture("claude-single-v21328-wrapped-desc.txt"))
+
+        assert model is not None and model.kind == "select"
+        assert labels(model) == [
+            "Revisar tests (Recomendado)",
+            "Cerrar roadmap parity-close",
+            "Otra cosa",
+            "Type something else",
+        ]
+        assert model.options[0].description == (
+            "Ejecutar la suite del engine y del brain para comprobar"
+            " el estado actual."
+        )
+        assert recipes(model) == [
+            ("1", "enter"), ("2", "enter"), ("3", "enter"), ("4",),
+        ]
+
+    def test_without_descriptions_the_rows_still_read(self):
+        """DERIVED variant: descriptions stripped — consecutive numbered
+        rows under the same frame, same recipe, nothing fabricated."""
+        model = detect("claude", fixture("claude-single-v21328-no-desc.txt"))
+
+        assert model is not None and model.kind == "select"
+        assert labels(model) == [
+            "Revisar tests (Recomendado)",
+            "Cerrar roadmap parity-close",
+            "Otra cosa",
+            "Type something else",
+        ]
+        assert [option.description for option in model.options] == ["", "", "", ""]
+        assert recipes(model) == [
+            ("1", "enter"), ("2", "enter"), ("3", "enter"), ("4",),
+        ]
+        assert [option.free_text for option in model.options] == [
+            False, False, False, True,
+        ]
+
+    def test_own_row_descriptions_without_the_ask_header_decline(self):
+        """The ``Ask · `` header is the frame this shape is claimed by:
+        descriptions under the select's footer WITHOUT it are an
+        unpinned shape — fail closed, never a legacy-select guess (the
+        legacy Enter would commit a fabricated answer)."""
+        screen = "\n".join(
+            line
+            for line in fixture("claude-single-v21328.txt").splitlines()
+            if line.strip() != "Ask · Siguiente paso"
+        ) + "\n"
+
+        assert detect("claude", screen) is None
+
+    def test_a_submit_row_under_the_single_select_frame_declines(self):
+        """The multi grammar's unnumbered submit tail is not part of
+        this shape: a boxless screen carrying one declines — the multi
+        already had its chance (too few boxes) and the single never
+        draws a submit row."""
+        screen = fixture("claude-single-v21328.txt").replace(
+            "    4. Type something else",
+            "    4. Type something else\n    Submit",
+        )
+
+        assert detect("claude", screen) is None
+
+    def test_a_box_row_under_the_single_select_frame_declines(self):
+        """A checkbox row under this frame is the multi grammar's
+        business (already declined there — too few boxes): never a
+        single-select guess."""
+        screen = fixture("claude-single-v21328.txt").replace(
+            "❯ 1. Revisar tests (Recomendado)",
+            "❯ 1. [ ] Revisar tests (Recomendado)",
+        )
+
+        assert detect("claude", screen) is None
+
+    def test_a_block_not_starting_at_row_one_declines(self):
+        """A scrolled-off first row (or an overflowed description bound)
+        leaves the run starting at ``2.``: its question would be
+        fabricated from body text — fail closed."""
+        screen = fixture("claude-single-v21328.txt").replace(
+            "       Ejecutar la suite del engine y del brain para comprobar el estado actual.\n",
+            "       Ejecutar la suite del engine y del brain para comprobar el estado actual.\n"
+            "       one more description line\n"
+            "       and yet another line here\n"
+            "       a fourth line beyond the bound\n",
+        )
+
+        assert detect("claude", screen) is None
+
+    # -- durable probes folded from the independent verifier (PC-07) --
+
+    def test_a_description_that_looks_like_an_option_row_declines(self):
+        """A description row carrying an ``N.`` prefix is a NUMBERED row to
+        the grammar: the run renumbers and every frame declines — fail
+        closed, never a wrong option list."""
+        screen = fixture("claude-single-v21328.txt").replace(
+            "Te lo describo en texto libre.", "2. Install it now",
+        )
+
+        assert detect("claude", screen) is None
+
+    def test_a_description_starting_with_a_number_prefix_declines(self):
+        """Digits inside a description row do not re-anchor the block: the
+        renumbered run loses its question and the shape declines."""
+        screen = fixture("claude-single-v21328.txt").replace(
+            "Continuar con el cambio pendiente en odd/roadmaps/parity-close/ROADMAP.md.",
+            "1. Run the 3 checks first, then version 1.2 ships.",
+        )
+
+        assert detect("claude", screen) is None
+
+    def test_a_description_with_inline_digits_still_attaches(self):
+        """Version-style digits inside a description are prose, never an
+        option anchor: the row keeps its option and its description."""
+        screen = fixture("claude-single-v21328.txt").replace(
+            "Continuar con el cambio pendiente en odd/roadmaps/parity-close/ROADMAP.md.",
+            "Continuar version 1.2 rollout to 100% of users.",
+        )
+
+        model = detect("claude", screen)
+
+        assert model is not None and model.kind == "select"
+        assert model.options[1].description == (
+            "Continuar version 1.2 rollout to 100% of users."
+        )
+
+    def test_options_beyond_nine_keep_their_numbers_and_recipes(self):
+        """A list longer than one digit parses every number ``1..N`` with
+        the same select recipe — the row grammar is not 9-capped."""
+        opts = [f"    {n}. Option numero {n}" for n in range(1, 12)]
+        opts[0] = "  ❯ 1. Option numero 1"
+        screen = "\n".join([
+            "─" * 150,
+            "  Ask · Siguiente paso",
+            "",
+            "  ¿Qué quieres hacer a continuación con agent-tts?",
+            *opts,
+            "",
+            "  ↑/↓ to navigate · enter to select · esc to cancel",
+        ]) + "\n"
+
+        model = detect("claude", screen)
+
+        assert model is not None and model.kind == "select"
+        assert [option.label for option in model.options] == [
+            f"Option numero {n}" for n in range(1, 12)
+        ]
+        assert recipes(model) == [(str(n), "enter") for n in range(1, 12)]
+
+    def test_the_pointer_on_another_row_moves_selected_only(self):
+        screen = (
+            fixture("claude-single-v21328.txt")
+            .replace("❯ 1. Revisar tests (Recomendado)", "  1. Revisar tests (Recomendado)")
+            .replace("    2. Cerrar roadmap parity-close", "❯ 2. Cerrar roadmap parity-close")
+        )
+
+        model = detect("claude", screen)
+
+        assert model is not None
+        assert model.selected == 1
+        assert labels(model) == [
+            "Revisar tests (Recomendado)",
+            "Cerrar roadmap parity-close",
+            "Otra cosa",
+            "Type something else",
+        ]
 
 
 class TestWizardStepMetadata:

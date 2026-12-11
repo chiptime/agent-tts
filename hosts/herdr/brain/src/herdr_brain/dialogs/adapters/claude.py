@@ -11,6 +11,15 @@ fixture in the same layout Claude draws):
   is typed by the server's recipe, never committed on the digit. The
   word-form multiselect keeps its closed grammar (checkbox rows + one
   numbered submit row): a free-text row inside it still declines.
+  The REAL v2.1.328+ shape (claude-single-v21328.txt, provenance.md,
+  PC-07): the SAME footer under an ``Ask · <title>`` header frame,
+  numbered rows whose descriptions ride on their OWN rows, no boxes
+  and no submit row. The header is the frame this shape is claimed
+  by (the legacy synthetic select shares the footer); its TEXT is
+  not carried by the model — parity with the multi-v21328 header.
+  Same ``(digit, enter)`` recipe; the free-text row (v2.1.328+ draws
+  it WITHOUT the period, ``Type something else``) keeps the
+  digit-only recipe.
 - ``multiselect`` — AskUserQuestion with multiple selections allowed:
   checkbox rows plus one submit row, in TWO pinned shapes. The
   synthesized word-form (claude-multi.txt): rows ``Empty
@@ -79,6 +88,7 @@ from ..numbered import (
     question_above,
     split_checked,
     step_marker_above,
+    strip_gutter,
 )
 from . import AdapterBase, dialog_region, footer_line
 
@@ -100,6 +110,17 @@ _TRUST_QUESTION = re.compile(r"\bdo you trust\b", re.IGNORECASE)
 _MULTI_FOOTER = re.compile(
     r"\bspace to select\b.*\benter to submit\b.*\besc to cancel\b", re.IGNORECASE
 )
+
+#: The v2.1.328+ single-select's header frame (``Ask · <title>``): the
+#: one row that separates this shape from the legacy synthetic select,
+#: which shares the footer. The title text stays on the screen — the
+#: model does not carry it (parity with the multi-v21328 header).
+_ASK_HEADER = re.compile(r"^Ask\s*·\s*(\S.*)$")
+
+#: How far above the first option the ``Ask · `` header may sit (the
+#: capture draws it three rows up; a bound, not a measurement — and
+#: always inside the fingerprint region's lookback).
+_ASK_HEADER_LOOKBACK = 8
 
 #: The word-form checkbox glyphs Claude's TUI draws between the number
 #: and the label (the ``[ ]``/``[✔]`` glyph pair is read by
@@ -226,9 +247,12 @@ class ClaudeAdapter(AdapterBase):
         block = collect_numbered_block(lines)
         if block is None:
             # v2.1.328's own-row layout ends every default run early:
-            # the only claim left is the real multiselect shape, which
-            # carries its own (much stricter) frame.
-            return self._multiselect_v2(footer, lines)
+            # the claims left are the real multiselect shape and the
+            # real single-select shape, which carry their own (much
+            # stricter) frames.
+            return self._multiselect_v2(footer, lines) or self._select_v2(
+                footer, lines
+            )
         first, last, rows = block
 
         picker = self._model_picker(lines, footer, block)
@@ -242,12 +266,15 @@ class ClaudeAdapter(AdapterBase):
             # own-row descriptions are OPTIONAL: without them the default
             # block exists and the legacy path below would misread the
             # screen as a select (digit+enter would commit one "answer").
-            # The real shape is tried first; box rows that failed it are
-            # another version's multi, or a truncated one — fail closed,
-            # never a select guess.
+            # The real shapes are tried first; box rows that failed both
+            # are another version's multi, or a truncated one — fail
+            # closed, never a select guess.
             multi = self._multiselect_v2(footer, lines)
             if multi is not None:
                 return multi
+            single = self._select_v2(footer, lines)
+            if single is not None:
+                return single
             if any(_checkbox_state(row[1])[1] is not None for row in rows):
                 return None
             kind = "select"
@@ -459,6 +486,103 @@ class ClaudeAdapter(AdapterBase):
                 (position for position, row in enumerate(rows) if row[3]), None
             ),
         )
+
+    def _select_v2(self, footer, lines) -> Optional[StructuredDialog]:
+        """The REAL v2.1.328+ SINGLE-select with own-row descriptions
+        (the LIVE capture pinned by
+        fixtures/dialogs/claude-single-v21328.txt, provenance.md, PC-07):
+        the select's own footer, an ``Ask · <title>`` header frame under
+        a ``─`` rule, numbered rows whose descriptions ride on their
+        OWN rows, no checkbox glyphs, and no submit row.
+
+        Fail-closed: the ``Ask · `` header is the frame this shape is
+        claimed by (the legacy synthetic select shares the footer), the
+        block must start at row 1, a box row belongs to the multi
+        grammar, and nothing but blanks may sit between the block and
+        the footer. The header's TEXT is not carried by the model —
+        parity with the multi-v21328 header (lead decision, PC-07).
+
+        The recipe is the single-select's own, unchanged from the
+        legacy shape: the digit moves the pointer and Enter commits —
+        ``(digit, enter)``; the free-text row (v2.1.328+ draws it
+        WITHOUT the period, ``Type something else``) keeps the digit-
+        only recipe, so the typed answer rides the server's verified
+        typing recipe.
+        """
+        if not _SELECT_FOOTER.search(footer):
+            return None
+        # submit_tail CONSUMES a multi-style ``Submit``/``Next`` tail
+        # row (so the collector cannot mistake it for the last option's
+        # description); the gate below then declines it — this shape
+        # never draws one.
+        block = collect_numbered_block(
+            lines, keep_free_text=True, keep_descriptions=True, submit_tail=True
+        )
+        if block is None:
+            return None
+        first, last, rows = block
+        if rows[0][0] != "1":
+            # A run starting at any other number is a truncated or
+            # scrolled-off fragment: its question would be fabricated
+            # from body text above a mid-list row.
+            return None
+        if self._ask_header_above(lines, first) < 0:
+            return None
+        # Nothing but blanks between the block and the footer: any
+        # straggler row keeps this shape unclaimed.
+        after = [text.strip() for text in lines[last + 1 :] if text.strip()]
+        if after != [footer.strip()]:
+            return None
+        for number, label, _description, _pointed in rows:
+            if not number:
+                return None  # the multi's submit tail is not this shape's
+            if _checkbox_state(label)[1] is not None:
+                return None  # a box row is the multi grammar's business
+        question = question_above(lines, first)
+        if not question:
+            return None
+        step = step_marker_above(lines, first)
+        step_number, step_total = _step_meta(step)
+        return StructuredDialog(
+            agent=self.agent,
+            kind="wizard_step" if step else "select",
+            question=question,
+            options=tuple(
+                DialogOption(
+                    label=label,
+                    description=description,
+                    keys=(number,) if is_free_text_label(label) else (number, "enter"),
+                    free_text=is_free_text_label(label),
+                )
+                for number, label, description, _pointed in rows
+            ),
+            fingerprint=fingerprint_region(dialog_region(lines, first)),
+            hint=footer,
+            step=step,
+            step_number=step_number,
+            step_total=step_total,
+            selected=next(
+                (position for position, row in enumerate(rows) if row[3]), None
+            ),
+        )
+
+    @staticmethod
+    def _ask_header_above(lines: List[str], first_option: int) -> int:
+        """The ``Ask · <title>`` header row above the question (the
+        v2.1.328+ frame), or ``-1``. The walk is bounded and stops at
+        the frame's rule or box border: the header lives INSIDE the
+        dialog's frame, under the rule."""
+        for index in range(
+            first_option - 1, max(-1, first_option - 1 - _ASK_HEADER_LOOKBACK), -1
+        ):
+            text = strip_gutter(lines[index]).strip()
+            if not text:
+                continue
+            if _ASK_HEADER.match(text):
+                return index
+            if _is_rule(text) or _is_box_border(text):
+                return -1
+        return -1
 
 
     # -- last-resort generic menu (S11) --------------------------------

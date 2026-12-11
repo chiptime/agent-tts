@@ -1,0 +1,55 @@
+
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   ~/Code/personal/agent-tts
+
+
+❯ /model
+  ⎿  Set model to Haiku 5.5 and saved as your default for new sessions
+
+❯ podrias lanzar una pregunta single-select
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Siguiente paso
+
+  ¿Qué quieres hacer a continuación con agent-tts?
+  ❯ 1. Revisar tests (Recomendado)
+       Ejecutar la suite del engine y del brain para comprobar el estado actual.
+    2. Cerrar roadmap parity-close
+       Continuar con el cambio pendiente en odd/roadmaps/parity-close/ROADMAP.md.
+    3. Otra cosa
+       Te lo describo en texto libre.
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

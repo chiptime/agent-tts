@@ -1,0 +1,55 @@
+
+[0m[38;2;215;119;87m ▐[0m[38;2;215;119;87m[48;2;0;0;0m▛███▛█   [0m[1mClaude Code [0m[38;2;153;153;153mv2.1.341[0m
+[0m[38;2;215;119;87m▝▜[0m[38;2;215;119;87m[48;2;0;0;0m█████[0m[38;2;215;119;87m█▀  [0m[38;2;153;153;153mHaiku 5.5 · Claude Max[0m
+[0m[38;2;215;119;87m ▝▝   ▝▝   [0m[38;2;153;153;153m~/Code/personal/agent-tts[0m
+
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯[0m[48;2;55;55;55m [0m[38;2;255;255;255m[48;2;55;55;55m/model[0m[48;2;55;55;55m                                                                                                                                                                                                                 [0m
+[0m[38;2;153;153;153m  ⎿  [0mSet model to [0m[38;2;177;185;249mHaiku 5.5 [0mand saved as your default for new sessions
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mpodrias lanzar una pregunta single-select[0m[48;2;55;55;55m                                                                                                                                                                              [0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [0m[1mAsk[0m[38;2;153;153;153m · [0mSiguiente paso
+
+  ¿Qué quieres hacer a continuación con agent-tts?
+  [0m[38;2;177;185;249m❯[0m [0m[38;2;153;153;153m1. Revisar tests (Recomendado)[0m
+       [0m[38;2;153;153;153mEjecutar la suite del engine y del brain para comprobar el estado actual.[0m
+    [0m[38;2;153;153;153m2.[0m [0m[38;2;153;153;153mCerrar roadmap parity-close[0m
+       [0m[38;2;153;153;153mContinuar con el cambio pendiente en odd/roadmaps/parity-close/ROADMAP.md.[0m
+    [0m[38;2;153;153;153m3. Otra cosa[0m
+       [0m[38;2;153;153;153mTe lo describo en texto libre.[0m
+    [0m[38;2;153;153;153m4. Type something else[0m
+
+  [0m[38;2;153;153;153m↑/↓ to navigate · enter to select · esc to cancel[0m

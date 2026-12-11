@@ -1,0 +1,10 @@
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Siguiente paso
+
+  ¿Qué quieres hacer a continuación con agent-tts?
+  ❯ 1. Revisar tests (Recomendado)
+    2. Cerrar roadmap parity-close
+    3. Otra cosa
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

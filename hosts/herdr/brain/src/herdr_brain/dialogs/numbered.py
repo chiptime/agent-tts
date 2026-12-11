@@ -49,6 +49,9 @@ _UNCHECKED_GLYPHS = ("[ ]", "(○)", "( )", "○", "☐", "○")
 FREE_TEXT_LABELS = (
     "type your own answer",
     "type something.",
+    # Claude v2.1.328+ draws the field row WITHOUT the trailing period
+    # (real capture, PC-07): same field, same digit-only recipe.
+    "type something else",
     "tell claude what to change",
     "add notes",
 )
