@@ -385,7 +385,7 @@ class TestRoundTrip:
     @pytest.mark.parametrize("url", ROUND_TRIP_URLS)
     def test_encode_then_decode_returns_the_url(self, url):
         matrix = ops_qr.encode_matrix(url)
-        assert _decode_qr(matrix) == url
+        assert decode_qr(matrix) == url
 
     def test_a_long_url_needs_a_higher_version_than_a_short_one(self):
         short = len(ops_qr.encode_matrix(ROUND_TRIP_URLS[0]))
@@ -393,10 +393,12 @@ class TestRoundTrip:
         assert (short, long) == (21, 49)
 
 
-def _decode_qr(matrix: list[list[bool]]) -> str:
+def decode_qr(matrix: list[list[bool]]) -> str:
     """Decodes a byte-mode QR matrix (no error correction is needed:
     the matrix carries no errors). Everything the decoder needs it
-    reads from the matrix itself: size, format information, mask."""
+    reads from the matrix itself: size, format information, mask.
+    Shared with ``tests/test_cutover.py``, which decodes what the verb
+    prints."""
     size = len(matrix)
     version = (size - 17) // 4
     function = ops_qr.function_map(version)
@@ -498,8 +500,8 @@ class TestRenderer:
     def test_rendered_text_decodes_back_to_the_url(self, path):
         fx, matrix = _encoded(path)
         text = ops_qr.render_terminal(matrix)
-        assert _parse_rendered(text, len(matrix)) == matrix
-        assert _decode_qr(_parse_rendered(text, len(matrix))) == fx["url"]
+        assert parse_rendered(text, len(matrix)) == matrix
+        assert decode_qr(parse_rendered(text, len(matrix))) == fx["url"]
 
     def test_only_half_height_block_characters(self):
         _, matrix = _encoded(FIXTURE_DIR / "medium.json")
@@ -523,8 +525,9 @@ class TestRenderer:
         assert "\x1b" not in ops_qr.render_terminal(matrix)
 
 
-def _parse_rendered(text: str, size: int) -> list[list[bool]]:
-    """The module matrix behind a rendering (default four-module quiet zone)."""
+def parse_rendered(text: str, size: int) -> list[list[bool]]:
+    """The module matrix behind a rendering (default four-module quiet
+    zone), with or without the black-on-white color wrapper."""
     rows: list[list[bool]] = []
     for line in text.split("\n"):
         line = line.removeprefix(COLOR_PREFIX).removesuffix(COLOR_SUFFIX)

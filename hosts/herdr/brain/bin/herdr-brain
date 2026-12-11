@@ -783,7 +783,7 @@ case "${1:-status}" in
     echo "  sdk    {pair CODE|herd|view [PANE_ID]|ask TEXT|approval-current|approval-action ID approve|reject}   headless client for the /sdk/v1 surface"
     echo "  serve  {[--root|--https=PORT] [--serve-status FILE|-]}   PRINT the tailscale serve command (never runs it)"
     echo "  unserve {[--root]}   PRINT the tailscale serve unset command"
-    echo "  qr     print the PWA's public URL"
+    echo "  qr     print the PWA's public URL and a scannable QR of it"
     echo "  logs   {[-n N] [-f]}   tail the daemon log"
     echo "  audit  {tail [--action X] [--device Y] [-n N]}   the audit trail, masked and filtered"
     echo "  config {check}   per-file report of the operator TOML surfaces (quick-replies, commands, keys, launchers)"

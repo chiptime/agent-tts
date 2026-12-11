@@ -1290,7 +1290,7 @@ bin/herdr-brain serve --root          # the post-cutover root: tailscale serve -
 bin/herdr-brain serve --root --serve-status <(tailscale serve status --json)
                                       # + warns when another service owns 443 (read from the RECORDED json)
 bin/herdr-brain unserve [--root]      # prints the matching off command
-bin/herdr-brain qr                    # prints the PWA's public URL (HERDR_BRAIN_REMOTE_URL / config.env)
+bin/herdr-brain qr                    # prints the PWA's public URL + a scannable QR of it (HERDR_BRAIN_REMOTE_URL / config.env)
 bin/herdr-brain logs [-n 50] [-f]     # tail $STATE_DIR/server.log
 bin/herdr-brain audit tail [--action X] [--device Y] [-n N]
                                       # tail the audit trail: last N lines (default 20),
@@ -1302,9 +1302,11 @@ copy — and masks every line on the way out, so lines written before the
 trail learned to mask never leak on display. With `--action`/`--device`
 the limit counts matching entries, not raw lines.
 
-`qr` prints the URL rather than an ASCII QR: a scannable QR needs an
-encoder and the brain is stdlib-only here — copy the URL or run any
-local `qrencode -t ANSI` yourself.
+`qr` prints the URL and, under it, a QR code of exactly that URL —
+encoded by the standard library alone (`ops_qr.py`, no extra
+dependency) and drawn with half-height block characters, forced black
+on white in a terminal so a dark theme cannot invert it. Point the
+phone's camera at it; the QR carries the URL and nothing else.
 
 Deep links: `GET /pane/{pane_id}` answers **302 → `/?pane_id=<id>`**,
 so an already-configured external «Open Web» button
