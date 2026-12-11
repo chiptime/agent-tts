@@ -232,6 +232,19 @@ class TestClaude:
         assert model.commit_keys == ("enter",)
         assert model.selected == 0
 
+    @pytest.mark.parametrize("name", ["claude-multi-eleven.txt", "claude-multi-v2-eleven.txt"])
+    def test_multi_digit_checkbox_rows_do_not_claim_digit_recipes(self, name):
+        model = detect("claude", fixture(name))
+        assert model is not None and model.kind == "multiselect"
+        assert recipes(model) == [(str(n),) for n in range(1, 10)] + [(), (), ()]
+        rows = model.payload()["options"]
+        assert all("unavailable_reason" not in row for row in rows[:9])
+        assert [row["unavailable_reason"] for row in rows[9:11]] == [
+            "unsupported_checkbox", "unsupported_checkbox"
+        ]
+        assert "unavailable_reason" not in rows[11]
+        assert all("keys" not in row for row in rows)
+
     def test_multi_select_fingerprint_ignores_its_own_pointer_and_boxes(self):
         """The answer choreography flips boxes and moves the pointer ON
         PURPOSE: the fingerprint must not falsify the race guard with

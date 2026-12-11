@@ -1342,6 +1342,12 @@ class BrainTools:
             return refused("invalid_target", "that option is not on this dialog")
 
         chosen = model.options[option]
+        if (
+            model.kind == "multiselect"
+            and chosen.checked is not None
+            and chosen.unavailable_reason == "unsupported_checkbox"
+        ):
+            return refused("unsupported_checkbox", "This checkbox cannot be answered safely.")
         if text is not None:
             return self._answer_free_text(
                 pane_id, text, option, model, target, reader, sender, refused,
@@ -1505,6 +1511,16 @@ class BrainTools:
 
         current = model
         requested = set(wanted)
+        # Refuse the entire request before any toggle if a checkbox that
+        # must change has no proven recipe. The submit walk is not a
+        # proven checkbox toggle and must never be reused as one.
+        if any(
+            option.checked is not None
+            and option.checked != (index in requested)
+            and option.unavailable_reason == "unsupported_checkbox"
+            for index, option in enumerate(model.options)
+        ):
+            return refused("unsupported_checkbox", "This checkbox cannot be answered safely.")
         for index, option in enumerate(model.options):
             if option.checked is None or option.checked == (index in requested):
                 continue

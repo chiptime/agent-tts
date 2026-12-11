@@ -8,6 +8,8 @@ the picker's own region, interior bytes untouched).
 
 | Fixture | Derived from (reference capture) |
 |---|---|
+| `claude-multi-eleven.txt` | Synthetic-derived from `claude-multi.txt`: checkbox rows expanded to eleven and labels replaced for the multi-digit refusal regression; not a real capture. |
+| `claude-multi-v2-eleven.txt` | Synthetic-derived from `claude-multi-v21328.txt`: eleven numbered boxes, synthetic labels and omitted descriptions; not a real capture. |
 | `claude-model-picker.txt` | `web/src/fixtures/panes/claude--menu-model-picker.txt` (Claude Code `/model` list) |
 | `claude-model-picker-moved.txt` | `web/src/fixtures/panes/claude--menu-model-picker-moved.txt` |
 | `claude-switch-model-yes.txt` | `web/src/fixtures/panes/claude--v2289-switch-model-yes.txt` (Claude Code 2.1.289 "Switch model?" confirmation, pointer on row 1) |
