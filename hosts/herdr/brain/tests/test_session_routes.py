@@ -1975,3 +1975,53 @@ class TestDialogAnswerWalkRecipes:
         assert response.status_code == 200, response.text
         assert response.json()["ok"] is True
         assert stub.key_calls == [{"pane_id": "w1:p3", "keys": ["2", "enter"]}]
+
+
+class TestHerdFreshPanePayload:
+    """PN-13 S3: a pane BEFORE its first request publishes the honest
+    absence in the /herd poll entry — ``model`` is null and the
+    ``context`` key is absent (tools.py's additive-on-purpose spread).
+    The model/context propagation rides the /herd poll, never SSE; the
+    ficha that claimed an SSE path was wrong, and this pin is the
+    contract the poll actually serves."""
+
+    def test_before_the_first_request_model_is_null_and_context_absent(
+        self, tmp_path, monkeypatch
+    ):
+        from herdr_brain.pane_model import ENABLE_ENV, PaneModelResolver
+        from herdr_brain.tools import BrainTools
+
+        monkeypatch.delenv(ENABLE_ENV, raising=False)
+
+        class HerdListStub:
+            def __init__(self, agents):
+                self._agents = list(agents)
+
+            def list_agents(self):
+                return list(self._agents)
+
+        fresh = AgentInfo(
+            pane_id="w1:p9",
+            agent="claude",
+            status="idle",
+            session_kind="id",
+            session_value="cccccccc-1111-2222-3333-444444444444",
+            cwd="/repo",
+            title="Fresh",
+            focused=True,
+        )
+        # spawn stays a no-op: no background probe ever writes a model
+        # behind the assertion, so the pin is deterministic.
+        resolver = PaneModelResolver(spawn=lambda job: None)
+        settings = Settings(**{
+            **SETTINGS_KWARGS,
+            "state_dir": str(tmp_path / "state"),
+            "audio_dir": str(tmp_path / "audio"),
+        })
+        tools = BrainTools(settings, herdr=HerdListStub([fresh]), pane_model=resolver)
+
+        entries = tools.herd()
+
+        entry = next(e for e in entries if e["pane_id"] == "w1:p9")
+        assert entry["model"] is None
+        assert "context" not in entry
