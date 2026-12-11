@@ -1,0 +1,308 @@
+"""PN-10: one gate push per opening, retracted when it stops being actionable.
+
+The approval store's observer hands gate lifecycle events to the push
+service's serial feed; the watcher poll's tick dispatches them. These
+tests pin S1-S5 of odd/roadmaps/parity-next/briefs/PN-10.md: exactly one
+push per opening (none on reprompt or patch), retraction on every
+terminal path (including hands-off expiry), nothing sent when push is
+off, no credentials in the payload, and approval routes identical with
+or without a push service attached.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+import herdr_brain.server as server_module
+from herdr_brain.approval import (
+    APPROVED,
+    DECISION_APPROVE,
+    DECISION_REJECT,
+    DECISION_REPROMPT,
+    EXPIRED,
+    GATE_EVENT_PROPOSED,
+    PROPOSED,
+    SUPERSEDED,
+    ApprovalGateStore,
+)
+from herdr_brain.config import Settings
+from herdr_brain.webpush import WebPushService
+from herdr_brain.webpush.coordinator import gate_tag
+from tests.test_approval import FakeClock
+from tests.test_server import FakeLLM, FakeTTS, make_replay_tools
+
+
+class FakeTransport:
+    def __init__(self, status=201, fail=False, sleep_s=0.0):
+        self.requests = []
+        self.status = status
+        self.fail = fail
+        self.sleep_s = sleep_s
+
+    def __call__(self, request):
+        self.requests.append(request)
+        if self.sleep_s:
+            time.sleep(self.sleep_s)
+        if self.fail:
+            raise OSError("push service unreachable")
+        return type("Resp", (), {"status": self.status})()
+
+
+@pytest.fixture()
+def keys_env(monkeypatch):
+    from herdr_brain.webpush import crypto
+
+    _private, public = crypto.generate_keypair()
+    monkeypatch.setenv("HERDR_BRAIN_VAPID_PUBLIC", crypto.b64url_encode(public))
+    monkeypatch.setenv(
+        "HERDR_BRAIN_VAPID_PRIVATE", crypto.b64url_encode(_private.to_bytes(32, "big"))
+    )
+    monkeypatch.setenv("HERDR_BRAIN_VAPID_SUBJECT", "mailto:ops@example.net")
+
+
+@pytest.fixture()
+def clock():
+    return {"now": 5_000_000.0}
+
+
+@pytest.fixture
+def audio_dir(tmp_path):
+    return tmp_path / "audio"
+
+
+def _service(tmp_path, transport, clock):
+    import os
+
+    return WebPushService(
+        state_dir=tmp_path,
+        transport=transport,
+        clock=lambda: clock["now"],
+        _environ=dict(os.environ),
+        coalesce_window_s=0.0,
+    )
+
+
+def _subscribe(service, endpoint="https://push.example/gate/1"):
+    """One subscription; returns (receiver_priv, auth_secret) to decrypt."""
+    from herdr_brain.webpush import crypto
+
+    receiver_priv, receiver_pub = crypto.generate_keypair()
+    auth_secret = b"G" * 16
+    service.subscribe(
+        {
+            "endpoint": endpoint,
+            "keys": {
+                "p256dh": crypto.b64url_encode(receiver_pub),
+                "auth": crypto.b64url_encode(auth_secret),
+            },
+        }
+    )
+    return receiver_priv, auth_secret
+
+
+def _decrypt(request, receiver_priv, auth_secret) -> dict:
+    from herdr_brain.webpush import crypto
+
+    body = request["body"]
+    delivery_public = body[21:86]
+    assert body[20] == 65  # idlen: the uncompressed point length
+    salt, sealed = body[:16], body[86:]
+    ikm = crypto.hkdf_sha256(
+        crypto.ecdh_p256(receiver_priv, delivery_public),
+        auth_secret,
+        b"WebPush: info\x00"
+        + crypto.public_from_private(receiver_priv)
+        + delivery_public,
+        32,
+    )
+    cek = crypto.hkdf_sha256(ikm, salt, b"Content-Encoding: aes128gcm\x00", 16)
+    nonce = crypto.hkdf_sha256(ikm, salt, b"Content-Encoding: nonce\x00", 12)
+    content = crypto.aes128gcm_decrypt(cek, nonce, sealed)
+    return json.loads(content[: content.rfind(b"\x02")])
+
+
+def _wire(store: ApprovalGateStore, service: WebPushService) -> None:
+    """The same handoff create_app wires: store events → the serial feed."""
+    store.set_observer(
+        lambda gate, event: service.notify_gate_event(
+            event,
+            gate_id=gate.gate_id,
+            tool=gate.tool,
+            summary=gate.action.text or gate.action.task or "",
+            pane_id=gate.action.pane_id,
+            agent=gate.action.agent or gate.action.agent_kind,
+        )
+    )
+
+
+def _gate_app(settings, audio_dir, monkeypatch, service, tools_cls=None):
+    """create_app wired like the approval tests, plus the push service."""
+    cfg = Settings(**{**settings.__dict__, "audio_dir": str(audio_dir)})
+    tools_cls = tools_cls or make_replay_tools()
+    monkeypatch.setattr(server_module, "BrainTools", tools_cls)
+    app = server_module.create_app(
+        settings=cfg,
+        llm_factory=lambda _cfg, _tools: FakeLLM(),
+        tts_renderer=FakeTTS(),
+        push_service=service,
+    )
+    app.state.test_tools_cls = tools_cls
+    return app
+
+
+def _propose(app, text="corre los tests"):
+    return app.state.approval_store.propose(
+        "s1", text=text, timeout_ms=300000, pane_id="w7:p4", agent="opencode"
+    )
+
+
+def _audit_lines(path):
+    import os
+    import re
+
+    if not os.path.exists(path):
+        return []
+    lines = []
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            entry = json.loads(line)
+            entry.pop("ts", None)  # wall-clock stamp is the one volatile field
+            # Gate ids are per-flow uuids: normalize to compare shapes.
+            lines.append(re.sub(r"\b[0-9a-f]{12}\b", "<gate-id>", json.dumps(entry)))
+    return lines
+
+
+class TestOnePushPerOpening:
+    """S1: exactly one push per opening; none on reprompt or patch."""
+
+    def test_proposed_gate_enqueues_one_push_dispatched_by_the_tick(
+        self, tmp_path, clock, keys_env
+    ):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        receiver_priv, auth_secret = _subscribe(service)
+        store = ApprovalGateStore(clock=FakeClock())
+        _wire(store, service)
+
+        gate = store.propose("s1", "corre los tests", pane_id="w7:p4", agent="opencode")
+        # Enqueued on the transition thread, never dispatched there.
+        assert transport.requests == []
+        service.tick()  # the serial watcher path drains
+        assert len(transport.requests) == 1
+        request = transport.requests[0]
+        assert request["headers"]["Topic"] == gate_tag(gate.gate_id)
+        payload = _decrypt(request, receiver_priv, auth_secret)
+        assert payload["kind"] == "gate"
+        assert payload["gate_id"] == gate.gate_id
+        assert payload["tool"] == "send_to_session"
+        assert payload["pane_id"] == "w7:p4"
+        assert [a["action"] for a in payload["actions"]] == ["approve", "reject"]
+        assert [a["gate"] for a in payload["actions"]] == [gate.gate_id, gate.gate_id]
+        service.tick()  # the same gate never re-sends
+        assert len(transport.requests) == 1
+
+    def test_reprompt_sends_no_new_push(self, tmp_path, clock, keys_env):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        store = ApprovalGateStore(clock=FakeClock())
+        _wire(store, service)
+        gate = store.propose("s1", "hola")
+        service.tick()
+        store.resolve(gate.gate_id, DECISION_REPROMPT)
+        service.tick()
+        assert len(transport.requests) == 1
+
+    def test_patch_sends_no_new_push(self, tmp_path, clock, keys_env):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        store = ApprovalGateStore(clock=FakeClock())
+        _wire(store, service)
+        gate = store.propose("s1", "texto original")
+        service.tick()
+        store.patch(gate.gate_id, "texto editado")
+        service.tick()
+        assert len(transport.requests) == 1
+
+    def test_superseding_gate_gets_its_own_single_push(self, tmp_path, clock, keys_env):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        store = ApprovalGateStore(clock=FakeClock())
+        _wire(store, service)
+        first = store.propose("s1", "primero")
+        service.tick()
+        second = store.propose("s1", "segundo")
+        service.tick()
+        # proposed(first), closed(first) — its slot retracts — then
+        # proposed(second): exactly ONE push for the superseding gate.
+        assert len(transport.requests) == 3
+        assert transport.requests[0]["headers"]["Topic"] == gate_tag(first.gate_id)
+        assert transport.requests[1]["headers"]["Topic"] == gate_tag(first.gate_id)
+        assert transport.requests[2]["headers"]["Topic"] == gate_tag(second.gate_id)
+
+    def test_the_transition_thread_never_waits_for_push_network(
+        self, tmp_path, clock, keys_env
+    ):
+        transport = FakeTransport(sleep_s=2.0)
+        service = _service(tmp_path, transport, clock)
+        _subscribe(service)
+        store = ApprovalGateStore(clock=FakeClock())
+        _wire(store, service)
+        started = time.monotonic()
+        store.propose("s1", "hola")
+        elapsed = time.monotonic() - started
+        assert elapsed < 0.5, "the gate transition must not wait on push I/O"
+        service.tick()  # the serial path takes the network hit
+        assert len(transport.requests) == 1
+
+
+class TestNothingSentWhenOff:
+    """S1: with push off, nothing is sent and nothing fails."""
+
+    def test_soft_off_sends_nothing_and_fails_nothing(
+        self, tmp_path, clock, monkeypatch
+    ):
+        from herdr_brain.webpush import vapid
+
+        def refuse(*args, **kwargs):
+            raise OSError("read-only file system")
+
+        monkeypatch.setattr(vapid, "_create_key_file", refuse)
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        assert service.enabled is False
+        _subscribe(service)
+        store = ApprovalGateStore(clock=FakeClock())
+        _wire(store, service)
+        gate = store.propose("s1", "hola")
+        service.tick()
+        assert gate.state == PROPOSED
+        assert transport.requests == []
+
+    def test_corrupt_store_sends_nothing_and_fails_nothing(
+        self, tmp_path, clock, keys_env
+    ):
+        (tmp_path / "push-subscriptions.json").write_bytes(b"{{{{")
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        store = ApprovalGateStore(clock=FakeClock())
+        _wire(store, service)
+        gate = store.propose("s1", "hola")
+        service.tick()
+        assert gate.state == PROPOSED
+        assert transport.requests == []
+
+    def test_no_subscriptions_sends_nothing(self, tmp_path, clock, keys_env):
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        store = ApprovalGateStore(clock=FakeClock())
+        _wire(store, service)
+        store.propose("s1", "hola")
+        service.tick()
+        assert transport.requests == []

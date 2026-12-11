@@ -11,13 +11,16 @@ every gate (no persistence, same as conversation memory).
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
 from dataclasses import dataclass, replace
-from typing import Optional
+from typing import Callable, Optional
 
 from .config import DEFAULT_APPROVAL_TIMEOUT_S
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_SESSION = "default"
 SEND_TO_SESSION = "send_to_session"
@@ -37,6 +40,16 @@ DECISION_APPROVE = "approve"
 DECISION_REJECT = "reject"
 DECISION_REPROMPT = "reprompt"
 DECISIONS = frozenset({DECISION_APPROVE, DECISION_REJECT, DECISION_REPROMPT})
+
+# Observer events (PN-10): fired on real transitions only. ``proposed``
+# on a new gate; ``closed`` on every terminal state. reprompt and patch
+# keep the gate PROPOSED and fire nothing. The observer may not call
+# back into the store nor dispatch network I/O — it only hands the
+# snapshot to a queue (the push feed enqueues, the serial tick sends).
+GATE_EVENT_PROPOSED = "proposed"
+GATE_EVENT_CLOSED = "closed"
+
+GateObserver = Callable[["ApprovalGate", str], None]
 
 
 @dataclass(frozen=True)
@@ -97,12 +110,27 @@ class ApprovalGateStore:
     already-approved gate is a no-op so approval executes exactly once.
     """
 
-    def __init__(self, timeout_s: int = DEFAULT_APPROVAL_TIMEOUT_S, clock=None):
+    def __init__(
+        self,
+        timeout_s: int = DEFAULT_APPROVAL_TIMEOUT_S,
+        clock=None,
+        on_event: Optional[GateObserver] = None,
+    ):
         self._timeout_s = timeout_s
         self._clock = clock or time.time
         self._lock = threading.Lock()
         self._gates: dict[str, ApprovalGate] = {}
         self._live: dict[str, str] = {}  # session key -> live gate_id
+        self._on_event: Optional[GateObserver] = on_event
+
+    def set_observer(self, on_event: Optional[GateObserver]) -> None:
+        """Attaches the transition observer (PN-10, wiring-time seam).
+
+        Called once at composition; the observer learns of every real
+        transition and may never fail one: :meth:`_emit` swallows and
+        logs whatever it raises.
+        """
+        self._on_event = on_event
 
     @staticmethod
     def normalize(session_id: str | None) -> str:
@@ -162,6 +190,7 @@ class ApprovalGateStore:
             )
             self._gates[gate_id] = gate
             self._live[key] = gate_id
+            self._emit(gate, GATE_EVENT_PROPOSED)
             return gate
 
     def get(self, gate_id: str) -> ApprovalGate | None:
@@ -360,6 +389,25 @@ class ApprovalGateStore:
             self._retire(gate, SUPERSEDED)
             return None
 
+    def expire_due(self) -> list:
+        """Drives the lazy expiry for EVERY gate (PN-10, tick seam).
+
+        The lazy model flips a gate only when something touches it; the
+        serial push tick calls this so a gate nobody touches still loses
+        its proposed state — and its notification — on time. Fires the
+        usual ``closed`` events through :meth:`_retire`. Returns the
+        gates this call expired.
+        """
+        with self._lock:
+            expired: list = []
+            for gate in list(self._gates.values()):
+                if gate.state != PROPOSED:
+                    continue
+                due = self._expire_if_due(gate)
+                if due.state == EXPIRED:
+                    expired.append(due)
+            return expired
+
     # All helpers below assume self._lock is held by the caller.
 
     def _live_gate(self, key: str) -> ApprovalGate | None:
@@ -383,4 +431,21 @@ class ApprovalGateStore:
         self._gates[gate.gate_id] = retired
         if self._live.get(gate.session_id) == gate.gate_id:
             self._live.pop(gate.session_id, None)
+        self._emit(retired, GATE_EVENT_CLOSED)
         return retired
+
+    def _emit(self, gate: ApprovalGate, event: str) -> None:
+        """One observer notification that can never fail a transition.
+
+        Called with the store lock held by design: the observer must not
+        call back into the store nor dispatch — it only enqueues. Any
+        exception it raises is logged and swallowed here.
+        """
+        if self._on_event is None:
+            return
+        try:
+            self._on_event(gate, event)
+        except Exception:  # noqa: BLE001 — an observer can never fail a gate
+            logger.warning(
+                "gate observer failed for %s (%s)", gate.gate_id, event, exc_info=True
+            )

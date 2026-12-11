@@ -16,17 +16,23 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from pathlib import Path
-from typing import Callable, Dict, Iterable, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
+from ..approval import GATE_EVENT_CLOSED, GATE_EVENT_PROPOSED
 from ..audit import AuditLog
+from ..secrets_mask import mask_text
 from .cachewarn import CacheWarnEngine
 from .coordinator import (
     TEST_TAG,
     NotificationCoordinator,
     cache_tag,
     cache_warn_payload,
+    gate_closed_payload,
+    gate_proposed_payload,
+    gate_tag,
 )
 from .sender import PushSender
 from .store import SubscriptionStore, push_service_origin
@@ -38,12 +44,69 @@ logger = logging.getLogger(__name__)
 #: (base64url, <=32 chars, length not ≡ 1 mod 4 — see topic_sendable).
 HELD_PERMISSION_TAG = "hookperm"
 
+#: A gate push's summary is bounded AFTER masking (PN-10 S3): mask
+#: first so a placeholder is never cut in half, then clamp.
+GATE_SUMMARY_MAX_CHARS = 200
+
 #: What a caller may pass as ``panes`` to :meth:`WebPushService.tick`.
 #: The third element is an idle DELTA in seconds — never an absolute
 #: stamp: a monotonic watcher and this service's wall clock cannot be
 #: subtracted from each other (they once were; every pane warned with
 #: a ~1.79e9 s idle).
 PaneActivity = Tuple[str, str, float]  # (pane_id, label, idle_s)
+
+
+class _GateFeed:
+    """Serial handoff between the threads that transition gates and the
+    watcher poll that drives pushes (PN-10).
+
+    A gate opens on a /ask request thread; the push service is called
+    serially from the watcher poll. Events enqueue here under a small
+    lock — never a dispatch, never the store lock — and
+    :meth:`WebPushService.tick` drains them in order. A gate resolved
+    BEFORE its first drain is cancelled instead of pushed: the phone
+    never knew, the same rule the coordinator applies to a pane handled
+    inside its window.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._events: List[tuple] = []  # (event, facts) FIFO
+        self._pending: set = set()  # gate ids with an undispatched proposed
+
+    def offer(self, event: str, facts: dict) -> None:
+        gate_id = str(facts.get("gate_id") or "")
+        if not gate_id:
+            return
+        with self._lock:
+            if event == GATE_EVENT_PROPOSED:
+                self._pending.add(gate_id)
+                self._events.append((event, dict(facts)))
+            elif event == GATE_EVENT_CLOSED:
+                if gate_id in self._pending:
+                    # Still queued: drop the proposed, no retraction needed.
+                    self._events = [
+                        (queued_event, queued)
+                        for queued_event, queued in self._events
+                        if not (
+                            queued_event == GATE_EVENT_PROPOSED
+                            and queued.get("gate_id") == gate_id
+                        )
+                    ]
+                    self._pending.discard(gate_id)
+                else:
+                    self._events.append((event, dict(facts)))
+            # Unknown events are dropped: no invented kinds.
+
+    def drain(self) -> List[tuple]:
+        """FIFO drain for the serial tick; proposed slots leave
+        ``pending`` so a later closed event retracts instead of cancel."""
+        with self._lock:
+            events, self._events = self._events, []
+            for event, facts in events:
+                if event == GATE_EVENT_PROPOSED:
+                    self._pending.discard(str(facts.get("gate_id") or ""))
+            return events
 
 
 class WebPushService:
@@ -87,6 +150,7 @@ class WebPushService:
             clock=self._clock,
             sink=self._dispatch,
         )
+        self._gate_feed = _GateFeed()
         if self._store.corrupt:
             logger.error(
                 "push subscriptions are corrupt; refusing sends until repaired"
@@ -221,6 +285,61 @@ class WebPushService:
         }
         self._dispatch(payload, HELD_PERMISSION_TAG)
 
+    def notify_gate_event(
+        self,
+        event: str,
+        gate_id: str,
+        tool: str,
+        summary: str,
+        pane_id: Optional[str] = None,
+        agent: Optional[str] = None,
+    ) -> None:
+        """One gate lifecycle event, handed to the serial tick path (PN-10).
+
+        Called from the approval store's observer — ANY thread. It only
+        enqueues: the /ask turn that opens a gate never waits for push
+        network I/O, and nothing here can fail a gate transition. The
+        tick drains the feed and dispatches; a gate that closes before
+        its first drain is cancelled, one that closes after is retraced
+        on its own slot.
+        """
+        try:
+            self._gate_feed.offer(
+                event,
+                {
+                    "gate_id": str(gate_id or ""),
+                    "tool": str(tool or ""),
+                    "summary": str(summary or ""),
+                    "pane_id": pane_id,
+                    "agent": agent,
+                },
+            )
+        except Exception:  # noqa: BLE001 — the feed must never break a gate
+            logger.warning("gate push feed failed", exc_info=True)
+
+    def _drain_gate_events(self) -> None:
+        """Serial-side drain: dispatch what the request threads queued.
+
+        The summary is masked BEFORE it is truncated (the sender masks
+        again on the wire); the payloads carry display facts only."""
+        for event, facts in self._gate_feed.drain():
+            try:
+                if event == GATE_EVENT_PROPOSED:
+                    summary = mask_text(facts["summary"])
+                    summary = summary[:GATE_SUMMARY_MAX_CHARS]
+                    payload = gate_proposed_payload(
+                        facts["gate_id"],
+                        facts["tool"],
+                        summary,
+                        pane_id=facts.get("pane_id"),
+                        agent=facts.get("agent"),
+                    )
+                else:
+                    payload = gate_closed_payload(facts["gate_id"])
+                self._dispatch(payload, payload["tag"])
+            except Exception:  # noqa: BLE001 — push is an advisory channel
+                logger.warning("gate push dispatch failed", exc_info=True)
+
     def test_notification(self) -> dict:
         """One round-trip notification per device (``push-test``)."""
         payload = {
@@ -238,7 +357,9 @@ class WebPushService:
         now: Optional[float] = None,
         panes: Optional[Iterable[PaneActivity]] = None,
     ) -> None:
-        """Flushes elapsed coalescing windows; emits due cache warnings."""
+        """Flushes elapsed coalescing windows; emits due cache warnings;
+        dispatches the queued gate pushes (PN-10)."""
+        self._drain_gate_events()
         self._coordinator.tick(now)
         if panes is None:
             return

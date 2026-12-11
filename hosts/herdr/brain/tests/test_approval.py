@@ -10,6 +10,8 @@ from herdr_brain.approval import (
     DECISION_REJECT,
     DECISION_REPROMPT,
     EXPIRED,
+    GATE_EVENT_CLOSED,
+    GATE_EVENT_PROPOSED,
     PROPOSED,
     REJECTED,
     SUPERSEDED,
@@ -387,3 +389,122 @@ class TestExplanationBinding:
         # A second approve is still a no-op.
         again, applied_again = store.resolve(gate.gate_id, DECISION_APPROVE)
         assert applied_again is False and again.state == APPROVED
+
+
+class TestObserverSeam:
+    """PN-10: the store's observer seam.
+
+    The observer learns of transitions; it can never change them. It is
+    called with the gate SNAPSHOT and the event name, only for real
+    transitions: proposed on a new gate, closed on every terminal state.
+    reprompt and patch keep the gate proposed and fire nothing.
+    """
+
+    @staticmethod
+    def _wired_store(clock=None):
+        store = ApprovalGateStore(clock=clock or FakeClock())
+        events: list = []
+        store.set_observer(lambda gate, event: events.append((gate.gate_id, gate.state, event)))
+        return store, events
+
+    def test_propose_fires_exactly_one_proposed_event(self):
+        store, events = self._wired_store()
+        gate = store.propose("s1", "hola")
+        assert events == [(gate.gate_id, PROPOSED, GATE_EVENT_PROPOSED)]
+
+    def test_reprompt_and_patch_fire_no_event(self):
+        store, events = self._wired_store()
+        gate = store.propose("s1", "hola")
+        events.clear()
+        store.resolve(gate.gate_id, DECISION_REPROMPT)
+        store.patch(gate.gate_id, "otro texto")
+        assert events == []
+        assert store.get(gate.gate_id).state == PROPOSED
+
+    def test_approve_and_reject_fire_closed_with_the_terminal_snapshot(self):
+        for decision, state in ((DECISION_APPROVE, APPROVED), (DECISION_REJECT, REJECTED)):
+            store, events = self._wired_store()
+            gate = store.propose("s1", "hola")
+            events.clear()
+            store.resolve(gate.gate_id, decision)
+            assert events == [(gate.gate_id, state, GATE_EVENT_CLOSED)]
+
+    def test_lazy_expiry_fires_closed(self):
+        clock = FakeClock()
+        store, events = self._wired_store(clock)
+        gate = store.propose("s1", "hola")
+        events.clear()
+        clock.advance(DEFAULT_APPROVAL_TIMEOUT_S + 1)
+        assert store.get(gate.gate_id).state == EXPIRED
+        assert events == [(gate.gate_id, EXPIRED, GATE_EVENT_CLOSED)]
+
+    def test_supersede_and_cancel_and_begin_turn_fire_closed(self):
+        store, events = self._wired_store()
+        gate = store.propose("s1", "hola")
+        events.clear()
+        assert store.cancel_proposed(gate.gate_id) is not None
+        assert events == [(gate.gate_id, SUPERSEDED, GATE_EVENT_CLOSED)]
+
+        gate2 = store.propose("s1", "hola")
+        events.clear()
+        store.supersede("s1")
+        assert events == [(gate2.gate_id, SUPERSEDED, GATE_EVENT_CLOSED)]
+
+        gate3 = store.propose("s1", "hola")
+        events.clear()
+        assert store.begin_turn("s1", decision_intent=False) is None
+        assert events == [(gate3.gate_id, SUPERSEDED, GATE_EVENT_CLOSED)]
+
+    def test_begin_turn_with_decision_intent_fires_nothing(self):
+        """A protected gate stays proposed: no transition, no event."""
+        store, events = self._wired_store()
+        gate = store.propose("s1", "hola")
+        events.clear()
+        assert store.begin_turn("s1", decision_intent=True) is gate
+        assert events == []
+
+    def test_propose_supersede_emits_closed_then_proposed(self):
+        store, events = self._wired_store()
+        first = store.propose("s1", "hola")
+        events.clear()
+        second = store.propose("s1", "chau")
+        assert events == [
+            (first.gate_id, SUPERSEDED, GATE_EVENT_CLOSED),
+            (second.gate_id, PROPOSED, GATE_EVENT_PROPOSED),
+        ]
+
+    def test_a_raising_observer_never_breaks_a_transition(self):
+        store = ApprovalGateStore(clock=FakeClock())
+        store.set_observer(lambda gate, event: (_ for _ in ()).throw(RuntimeError("boom")))
+        gate = store.propose("s1", "hola")
+        assert gate.state == PROPOSED
+        resolved, applied = store.resolve(gate.gate_id, DECISION_APPROVE)
+        assert applied is True and resolved.state == APPROVED
+
+    def test_expire_due_expires_only_due_gates_and_fires_closed(self):
+        """The serial tick's expiry driver: gates nobody touches still
+        lose their proposed state on time (PN-10 S2). Older gates expire
+        first — a gate proposed after the deadline already passed stays
+        proposed until its own window elapses."""
+        clock = FakeClock()
+        store, events = self._wired_store(clock)
+        old = store.propose("s1", "viejo")
+        clock.advance(DEFAULT_APPROVAL_TIMEOUT_S + 1)
+        fresh = store.propose("s2", "recien propuesto")
+        events.clear()
+        expired = store.expire_due()
+        assert [gate.gate_id for gate in expired] == [old.gate_id]
+        # Snapshots are frozen: the expired state lives in the store.
+        assert expired[0].state == EXPIRED
+        assert store.get(old.gate_id).state == EXPIRED
+        assert fresh.state == PROPOSED
+        assert events == [(old.gate_id, EXPIRED, GATE_EVENT_CLOSED)]
+        # Idempotent: nothing due, nothing fired.
+        assert store.expire_due() == []
+        assert events == [(old.gate_id, EXPIRED, GATE_EVENT_CLOSED)]
+
+    def test_constructor_accepts_the_observer(self):
+        events: list = []
+        store = ApprovalGateStore(clock=FakeClock(), on_event=lambda gate, event: events.append(event))
+        gate = store.propose("s1", "hola")
+        assert events == [GATE_EVENT_PROPOSED]

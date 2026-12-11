@@ -15,6 +15,9 @@ from herdr_brain.webpush.coordinator import (
     NotificationCoordinator,
     cache_tag,
     cache_warn_payload,
+    gate_closed_payload,
+    gate_proposed_payload,
+    gate_tag,
     send_tag,
 )
 from herdr_brain.webpush.sender import topic_sendable
@@ -285,3 +288,63 @@ class TestSendTrack:
         assert send_tag("w1:p1") == send_tag("w1:p1")
         assert send_tag("w1:p1") != cache_tag("w1:p1")  # its own slot
         assert topic_sendable(send_tag("w9:p9"))
+
+
+class TestGatePushPayloads:
+    """PN-10 S3: the gate push carries display facts only.
+
+    The gate id, the tool, the (already masked and bounded) summary, the
+    pane id when one exists, and the two actions bound to the gate id.
+    No device bearer, approval token, speech token or request id. The
+    Service Worker contract stays: a tap only focuses or opens
+    ``/?gate=<id>`` — these helpers add no field the worker would act on.
+    """
+
+    FORBIDDEN_KEYS = {"token", "request_id", "speech_request_id", "authorization", "device"}
+
+    def test_gate_proposed_payload_carries_display_facts_only(self):
+        payload = gate_proposed_payload(
+            "abc123def456",
+            "send_to_session",
+            "corre los tests",
+            pane_id="w7:p4",
+            agent="opencode",
+        )
+        assert set(payload) == {
+            "v", "kind", "gate_id", "tool", "pane_id",
+            "title", "body", "tag", "actions",
+        }
+        assert not (set(payload) & self.FORBIDDEN_KEYS)
+        assert payload["kind"] == "gate"
+        assert payload["gate_id"] == "abc123def456"
+        assert payload["tool"] == "send_to_session"
+        assert payload["pane_id"] == "w7:p4"
+        assert payload["tag"] == gate_tag("abc123def456")
+        assert "opencode" in payload["body"] and "corre los tests" in payload["body"]
+        # The two actions, bound to the gate id — the SW tap deep link.
+        assert payload["actions"] == [
+            {"action": "approve", "title": "Aprobar", "gate": "abc123def456"},
+            {"action": "reject", "title": "Rechazar", "gate": "abc123def456"},
+        ]
+
+    def test_gate_proposed_payload_without_pane_or_agent(self):
+        payload = gate_proposed_payload("abc123def456", "create_session", "prepara el release")
+        assert payload["pane_id"] is None
+        assert "create_session" in payload["body"]
+        assert "prepara el release" in payload["body"]
+
+    def test_gate_tag_is_sendable_and_per_gate(self):
+        assert topic_sendable(gate_tag("abc123def456"))
+        assert gate_tag("abc123def456") == gate_tag("abc123def456")  # re-send replaces
+        assert gate_tag("abc123def456") != gate_tag("other456789ab")
+        assert gate_tag("abc123def456") != cache_tag("abc123def456")  # its own slot
+        assert gate_tag("abc123def456") != send_tag("abc123def456")
+
+    def test_gate_closed_payload_reuses_the_gate_tag_without_credentials(self):
+        payload = gate_closed_payload("abc123def456")
+        assert set(payload) <= {
+            "v", "kind", "gate_id", "pane_id", "title", "body", "tag",
+        }
+        assert not (set(payload) & self.FORBIDDEN_KEYS)
+        assert payload["kind"] == "cleared"
+        assert payload["tag"] == gate_tag("abc123def456")  # same slot: replaces
