@@ -615,8 +615,11 @@ class TestClaudeSingleV2:
         ]
         assert model.selected == 0
         assert model.step == ""
-        assert model.nav_keys == ()
-        assert model.commit_keys == ()
+        # S1: the select's own footer names the arrows and Enter, so the
+        # walk facts ride the model — the keys-less multi-digit rows (and
+        # any future keys-less row) stay answerable by the walk.
+        assert model.nav_keys == ("up", "down")
+        assert model.commit_keys == ("enter",)
         assert model.hint == "↑/↓ to navigate · enter to select · esc to cancel"
         assert model.payload()["recipe"] == "keys"
         payload = model.payload()
@@ -751,9 +754,14 @@ class TestClaudeSingleV2:
             "Continuar version 1.2 rollout to 100% of users."
         )
 
-    def test_options_beyond_nine_keep_their_numbers_and_recipes(self):
-        """A list longer than one digit parses every number ``1..N`` with
-        the same select recipe — the row grammar is not 9-capped."""
+    def test_options_beyond_nine_keep_their_numbers_and_honest_recipes(self):
+        """A list longer than one digit parses every number ``1..N`` — the
+        row grammar is not 9-capped — but the recipes stay HONEST (S1):
+        the key dialect sends ONE key per digit (a digit is ONE key,
+        never a multi-digit number), so rows 10+ claim NO keys. The
+        dialog's own arrows plus Enter answer them by the walk; a
+        multi-digit recipe would only be refused at the answer path with
+        the 422 lie "Esa opción no está en este diálogo"."""
         opts = [f"    {n}. Option numero {n}" for n in range(1, 12)]
         opts[0] = "  ❯ 1. Option numero 1"
         screen = "\n".join([
@@ -772,7 +780,14 @@ class TestClaudeSingleV2:
         assert [option.label for option in model.options] == [
             f"Option numero {n}" for n in range(1, 12)
         ]
-        assert recipes(model) == [(str(n), "enter") for n in range(1, 12)]
+        assert recipes(model) == [
+            *[(str(n), "enter") for n in range(1, 10)],
+            (), (),
+        ]
+        # The screen's own footer named the arrows and Enter: the walk
+        # facts ride the model, so the keys-less rows stay answerable.
+        assert model.nav_keys == ("up", "down")
+        assert model.commit_keys == ("enter",)
 
     def test_the_pointer_on_another_row_moves_selected_only(self):
         screen = (

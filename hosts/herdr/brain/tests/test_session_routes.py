@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 import herdr_brain.server as server_module
 from herdr_brain import access, pairing
 from herdr_brain.config import Settings
+from herdr_brain.dialogs import recognize
 from herdr_brain.herdr import AgentInfo, HerdrError, PaneInfo, WorkspaceInfo
 from herdr_brain.launch_receipts import (
     LAUNCH_RECEIPTS_FILENAME,
@@ -1830,3 +1831,147 @@ class TestSessionRootsMuxSummary:
             assert client.get("/session/roots").json()["mux"] == {
                 "name": name, "children": [name],
             }
+
+
+# ── PN-13: the guarded dialog answer and the fresh-pane payload ──────
+# These two pins live here because this file is this milestone's route
+# test surface; the dialog-answer harness mirrors
+# tests/test_dialog_button_endpoint.py's real-BrainTools-over-a-double
+# pattern.
+
+DIALOG_FIXTURES = Path(__file__).parent / "fixtures" / "dialogs"
+CLAUDE_SELECT = (DIALOG_FIXTURES / "claude-select.txt").read_text(encoding="utf-8")
+BLOCKED_CLAUDE = AgentInfo(
+    pane_id="w1:p3",
+    agent="claude",
+    status="blocked",
+    session_kind="id",
+    session_value="00000000-1111-2222-3333-444444444444",
+    cwd="/repo",
+    title="Claude",
+    focused=True,
+)
+
+
+def select_11_screen(pointer: int) -> str:
+    """The 11-option single-select (v2.1.328 frame) with the pointer on
+    ``pointer`` (0-based) — the screen the walk answers row 10+ on."""
+    opts = []
+    for n in range(1, 12):
+        prefix = "  ❯ " if n - 1 == pointer else "    "
+        opts.append(f"{prefix}{n}. Option numero {n}")
+    return "\n".join([
+        "─" * 150,
+        "  Ask · Siguiente paso",
+        "",
+        "  ¿Qué quieres hacer a continuación con agent-tts?",
+        *opts,
+        "",
+        "  ↑/↓ to navigate · enter to select · esc to cancel",
+    ]) + "\n"
+
+
+class DialogTapStub:
+    """HerdrClient double: one blocked pane whose styled read IS the
+    dialog screen, with recorded key sends."""
+
+    def __init__(self, agents, screen):
+        self._agents = agents
+        self._screen = screen
+        self.key_calls: list = []
+
+    def list_agents(self):
+        return list(self._agents)
+
+    def read_screen(self, pane_id, n_lines=None, source="visible", as_ansi=False):
+        return self._screen
+
+    def send_keys(self, pane_id, keys):
+        self.key_calls.append({"pane_id": pane_id, "keys": list(keys)})
+        return {"ok": True, "error": ""}
+
+
+class WalkingSelectStub(DialogTapStub):
+    """The 11-option select with a LIVE pointer: the arrows move it and
+    the screen redraws, exactly what the guarded walk re-reads."""
+
+    def __init__(self, agents):
+        super().__init__(agents, select_11_screen(0))
+        self.pointer = 0
+
+    def read_screen(self, pane_id, n_lines=None, source="visible", as_ansi=False):
+        self._screen = select_11_screen(self.pointer)
+        return self._screen
+
+    def send_keys(self, pane_id, keys):
+        result = super().send_keys(pane_id, keys)
+        for key in keys:
+            if key == "down":
+                self.pointer = min(10, self.pointer + 1)
+            elif key == "up":
+                self.pointer = max(0, self.pointer - 1)
+        return result
+
+
+def make_dialog_client(tmp_path: Path, monkeypatch, stub) -> TestClient:
+    """POST /pane/dialog/answer over the REAL BrainTools with a herdr
+    double (mirrors tests/test_dialog_button_endpoint.py's client)."""
+
+    def factory(cfg, **_kwargs):
+        from herdr_brain.tools import BrainTools
+
+        return BrainTools(cfg, herdr=stub)
+
+    monkeypatch.setattr(server_module, "BrainTools", factory)
+    settings = Settings(**{
+        **SETTINGS_KWARGS,
+        "state_dir": str(tmp_path / "state"),
+        "audio_dir": str(tmp_path / "audio"),
+    })
+    return TestClient(server_module.create_app(settings=settings))
+
+
+class TestDialogAnswerWalkRecipes:
+    """PN-13 S1 at the route level: the guarded answer keeps its exact
+    contract for single-digit options and answers multi-digit options by
+    the walk — never the 422 "Esa opción no está en este diálogo"."""
+
+    def test_tapping_option_ten_walks_instead_of_the_422(
+        self, tmp_path, monkeypatch
+    ):
+        stub = WalkingSelectStub([BLOCKED_CLAUDE])
+        client = make_dialog_client(tmp_path, monkeypatch, stub)
+        fingerprint = recognize("claude", select_11_screen(0)).fingerprint
+
+        response = client.post(
+            "/pane/dialog/answer",
+            json={"pane_id": "w1:p3", "fingerprint": fingerprint, "option": 9},
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["ok"] is True
+        assert body["option"] == 9
+        # The walk: one verified arrow at a time, then the Enter commit —
+        # never a multi-digit recipe, never the 422 lie.
+        downs = [c for c in stub.key_calls if c["keys"] == ["down"]]
+        assert len(downs) == 9
+        assert stub.key_calls[-1]["keys"] == ["enter"]
+
+    def test_a_single_digit_tap_keeps_the_exact_recipe_contract(
+        self, tmp_path, monkeypatch
+    ):
+        """Risk item 3: the single-digit contract the installed PWA
+        consumes is unchanged — same guarded recipe, same key sequence."""
+        stub = DialogTapStub([BLOCKED_CLAUDE], CLAUDE_SELECT)
+        client = make_dialog_client(tmp_path, monkeypatch, stub)
+        fingerprint = recognize("claude", CLAUDE_SELECT).fingerprint
+
+        response = client.post(
+            "/pane/dialog/answer",
+            json={"pane_id": "w1:p3", "fingerprint": fingerprint, "option": 1},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["ok"] is True
+        assert stub.key_calls == [{"pane_id": "w1:p3", "keys": ["2", "enter"]}]
