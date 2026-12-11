@@ -60,14 +60,14 @@ T = tamaño · R = riesgo alto (C6). Los hitos de la oleada 1 tienen `owns` disj
 | PN-11 | Crew y mux en el backend: relevo de eventos peer→lead con `host`, barrido de peers fuera de la petición, versión de protocolo, capacidades en `/state` | `feature` | `backlog` | PN-10 | `crew/**`, `crew_runtime.py`, `watcher.py`, `server.py`, `mux/**` (solo lectura de capacidades), tests | L | sí | — |
 | PN-12 | Límite de `/pair` por identidad Tailscale y ventana de verificación de Stop por harness | `bug` | `backlog` | PN-11 | `server.py`, `pairing.py`, `send_receipts.py`, `receipts.js` (solo textos), tests | S | sí | — |
 | **Carril C — sin `static/` ni `server.py`, en paralelo** | | | | | | | | |
-| PN-04 | Guardias: tmux < 3.7 fail-closed (D3) y Pi fuera del Steer hasta reacreditar (D15) · oleada 1 | `bug` | `verified` | — | `mux/adapters/tmux.py`, `send_receipts.py`, `tests/test_mux_tmux.py`, `tests/test_send_receipts.py` | S | — | `pn-guards` (`fix/pn-04-guards` @ `185f8f7`); verificado por `pn-guards-v` |
+| PN-04 | Guardias: tmux < 3.7 fail-closed (D3) y Pi fuera del Steer hasta reacreditar (D15) · oleada 1 | `bug` | `integrated` | — | `mux/adapters/tmux.py`, `send_receipts.py`, `tests/test_mux_tmux.py`, `tests/test_send_receipts.py` | S | — | `pn-guards` (`fix/pn-04-guards` @ `185f8f7`); verificado por `pn-guards-v`; merge `ee68779` |
 | PN-13 | Diálogos: opciones multi-dígito con receta honesta, footer del menú genérico anclado al final, test del pane fresco sin modelo · oleada 1 | `bug` | `in_progress` | — | `dialogs/adapters/claude.py`, `tests/fixtures/dialogs/*`, `tests/test_harness_dialogs.py`, `tests/test_session_routes.py` | S | — | `pn-dialogs` (`fix/pn-13-dialogs`) |
 | PN-14 | Harness de navegador del wizard (390×844) | `feature` | `backlog` | — | `tests/browser/test_wizard_stepper.py` | M | — | — |
 | PN-15 | Re-pin en vivo de los 6 fixtures sintéticos de Claude | `bug` | `backlog` | PN-13 + autorización de captura en vivo | `tests/fixtures/dialogs/*`, `provenance.md`, `dialogs/adapters/claude.py` | M | — | — |
 | PN-16 | Herramienta de corte: plantilla `launchd` solo con claves válidas, filas de corte en `doctor`, `front-door.json` y `unserve` que no retira lo ajeno | `bug` | `backlog` | PN-03 | `deploy/**`, `doctor.py`, `ops_cli.py`, `tests/test_cutover.py`, `tests/test_doctor*` | M | sí | — |
 | PN-17 | Lanzamiento: el reintento retiene el `request_id`, y `oa` se comprueba antes de ofrecer opencode | `bug` | `backlog` | PN-01 | `static/app.js` (solo Nuevo/Retomar), `tools.py`, `session_launcher.py`, digests | S | sí | — |
 | **Documentación (lead)** | | | | | | | | |
-| PN-18 | Trasladar el registro en vivo de zellij 0.45.1 a `docs/multiplexer-live-probes.md` | `research` | `verified` | — | `docs/multiplexer-live-probes.md` | S | — | lead (`docs/pn-18-zellij-record` @ `73f96ed`) |
+| PN-18 | Trasladar el registro en vivo de zellij 0.45.1 a `docs/multiplexer-live-probes.md` | `research` | `integrated` | — | `docs/multiplexer-live-probes.md` | S | — | lead (`docs/pn-18-zellij-record` @ `73f96ed`); merge `40d353a` |
 | **P2 — en cola tras la validación externa** | | | | | | | | |
 | PN-20 | Presets con `shift+tab`, alt+F1–F12; `confirm` en comandos y `danger` en presets | `feature` | `backlog` | PN-06 | `herdr.py`, `operator_config.py`, `dock.js` | M | sí | — |
 | PN-21 | Paleta de comandos «/»; cursor de historial por frontera de turno; `feedback.focused` explícito | `feature` | `backlog` | PN-07 | `static/*`, `history_view.py`, `dialogs/model.py` | M | sí | — |
@@ -90,16 +90,16 @@ Briefs de los hitos de la oleada 1: `briefs/_COMMON.md` (entorno, método ODD, v
 3. **Reinicio de `herdr-brain.service`** — hecho el 2026-12-11 a las 13:15, con autorización: `/health` responde `status: ok`, `stt: ready`, `tts: ok`; PC-07 está en vivo.
 4. **Captura en vivo de Claude Code** para PN-15: necesita una sesión del operador o su autorización explícita. No bloquea la oleada 1.
 5. **Sesiones EXT-1..EXT-4:** se agendan cuando sus dependencias estén integradas.
-6. **Merge de los hitos verificados:** se pide por hito, cuando cada worker cierre con verificador.
+6. **Merge de los hitos verificados** — autorizado el 2026-12-11 («Integrá cada hito verificado»): el lead integra en `main` local cada hito al pasar su verificador, commitea el índice del roadmap, cierra los workers y lanza el siguiente hito del carril sin volver a preguntar. Sin push y sin reinicio del servicio.
 
 ---
 
 ## Relevo de sesión
 
-- **Estado global:** aprobado; 0/27 integrados. Oleada 1 en curso: PN-01, PN-02, PN-04, PN-13.
-- **Workers activos:** `pn-first` (PN-01, `feat/pn-01-first-run`), `pn-audit` (PN-02, `fix/pn-02-audit-trail`), `pn-guards` (PN-04, `fix/pn-04-guards`), `pn-dialogs` (PN-13, `fix/pn-13-dialogs`), cada uno en `agent-tts-worktrees/<slug>`.
-- **Pendiente del operador:** nada urgente; solicitudes 4, 5 y 6 abiertas.
-- **Siguiente lote `ready`:** PN-14 y PN-18 en la recarga; PN-03 al cerrar PN-02; PN-05 al cerrar PN-01.
+- **Estado global:** aprobado; 2/27 integrados (PN-04 `ee68779`, PN-18 `40d353a`). En curso: PN-01, PN-13. En revisión: PN-02.
+- **Workers activos:** `pn-first` (PN-01), `pn-dialogs` (PN-13), `pn-audit-v` (verificador de PN-02). Inactivos a la espera de cierre: `pn-audit` (PN-02, hasta integrar) y `pn-guards` (PN-04 ya integrado; cierre pendiente por timeout de `session-close`).
+- **Pendiente del operador:** nada urgente; solicitudes 4 y 5 abiertas.
+- **Siguiente lote `ready`:** PN-03 al integrar PN-02; PN-05 al integrar PN-01; PN-14 cuando el carril de `static/` esté libre.
 - **Lead loop:** al llegar cada reporte `done`, verificar (diff, pruebas, veredicto por `S#`), lanzar un verificador independiente si el worker no lo trae, pedir el merge al operador, y lanzar el siguiente hito del carril.
 - **Para retomar en una pestaña nueva:** `Carga la skill roadmap y retoma odd/roadmaps/parity-next/ROADMAP.md` (flota: `init` + `claim` desde la nueva pestaña; luego `herdr-fleet ls parity-next` e `inbox`).
 
@@ -117,3 +117,5 @@ Briefs de los hitos de la oleada 1: `briefs/_COMMON.md` (entorno, método ODD, v
 - **2026-12-11 — PN-04 `verified`:** verificador independiente `pn-guards-v`: S1, S2 y S3 MET en `185f8f7` frente a `5e4afa0`; pruebas focales 289 OK; unit/API 5478 passed / 0 failed (9 errores de entorno en el fixture de `tests/test_mux_zellij_live.py`, fuera del alcance de PN-04); JS 927 OK; sin bloqueantes. Aviso aplicado de inmediato: excluir `tests/test_mux_*_live.py` del comando del verificador. `herdr-fleet verify` registró `185f8f7`. El cierre de `pn-guards` y de `pn-guards-v` queda a la espera de la integración: la herramienta bloquea el cierre mientras la rama tenga commits sin fusionar.
 - **2026-12-11 — PN-02 `in_review`:** rama `fix/pn-02-audit-trail` @ `65220a5` (7 commits: S1 `64c7d76`, S2 `35ec25e`, S3 `8e5a07b`, S4 `41a5e49`, documento de tarea, README `873d251`, cierre). El worker reporta unit/API 5486 passed y JS 927; spot check del lead: 129 passed en auditoría, lector y pairing. El lead aprobó ampliar la superficie con `hosts/herdr/brain/README.md` (solo la entrada de `audit tail` y la línea de verbos auditados; commit solo de documentación) y ratificó `tests/test_pairing.py`, que no estaba en la lista y no tiene dueño. Sin verificador propio: lanzado `pn-audit-v`.
 - **2026-12-11 — Reanudación de `pn-dialogs`:** paró a las 13:44 con S1–S3 en tres commits (`5a1a86f`, `49c5417`, `7c20457`) y T4 pendiente; reanudado con `resume-silent`.
+- **2026-12-11 — Autorización de integración (operador):** «Integrá cada hito verificado». El lead integra en `main` local cada hito al pasar su verificador, commitea el índice del roadmap, cierra los workers y lanza el siguiente del carril sin volver a preguntar. Sin push y sin reinicio del servicio.
+- **2026-12-11 — PN-04 y PN-18 `integrated`:** merges `ee68779` (PN-04, rama `fix/pn-04-guards` @ `185f8f7`) y `40d353a` (PN-18, rama `docs/pn-18-zellij-record` @ `73f96ed`), ambos sin conflictos; índice del roadmap commiteado en `eecf4e5`; `main` queda 12 commits por delante de `origin`, sin push. `pn-guards-v` cerrado con 0,25 h registradas. Worktree y rama de PN-18 eliminados. **Cierre de `pn-guards` pendiente:** `session-close` agota sus 30 s con la carga del sistema en torno a 70 (hay otras cargas en la máquina además de esta flota); la integración ya está acreditada por ascendencia (`185f8f7` en `main`); se reintenta cuando baje la carga, sin repetir en bucle.
