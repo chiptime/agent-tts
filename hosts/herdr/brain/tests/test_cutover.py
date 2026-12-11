@@ -270,3 +270,90 @@ class TestLaunchdDeploy:
             ["bash", "-n", str(script)], capture_output=True, text=True
         )
         assert result.returncode == 0, result.stderr
+
+
+# ── PN-02 S3: `herdr-brain audit tail` ───────────────────────────────────────
+
+
+class TestAuditTailVerb:
+    def _trail(self, tmp_path, entries):
+        import json
+
+        path = tmp_path / "audit.log"
+        path.write_text(
+            "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries),
+            encoding="utf-8",
+        )
+        return path
+
+    def _entry(self, action, device=None, n=0):
+        entry = {"ts": f"2026-12-11T12:00:{n:02d}+00:00", "action": action}
+        if device:
+            entry["device"] = device
+        entry["detail"] = {"k": n}
+        return entry
+
+    def test_tail_prints_the_last_n_lines(self, tmp_path, capsys):
+        self._trail(tmp_path, [self._entry("pane.reply", n=i) for i in range(30)])
+        exit_code = ops_cli.main(
+            ["audit", "tail", "-n", "5"],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        out = capsys.readouterr().out.splitlines()
+        assert exit_code == 0
+        assert len(out) == 5
+        import json
+
+        assert json.loads(out[-1])["detail"]["k"] == 29
+
+    def test_tail_masks_lines_persisted_before_the_fix(self, tmp_path, capsys):
+        import json
+
+        key = "sk-ant-api03-A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
+        self._trail(
+            tmp_path,
+            [
+                {
+                    "ts": "t",
+                    "action": "pane.reply",
+                    "detail": {"text": f"key: {key}"},
+                }
+            ],
+        )
+        exit_code = ops_cli.main(
+            ["audit", "tail"], env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert key not in out
+        assert "[masked]" in out
+
+    def test_tail_filters_by_action_and_device(self, tmp_path, capsys):
+        entries = (
+            [self._entry("device.revoke", device="phone", n=1)]
+            + [self._entry("pair.mint", n=2)]
+            + [self._entry("device.revoke", device="pad", n=3)]
+        )
+        self._trail(tmp_path, entries)
+        exit_code = ops_cli.main(
+            ["audit", "tail", "--action", "device.revoke", "--device", "phone"],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        out = capsys.readouterr().out.splitlines()
+        assert exit_code == 0
+        assert len(out) == 1
+        import json
+
+        assert json.loads(out[0])["detail"]["k"] == 1
+
+    def test_missing_trail_is_an_honest_error(self, tmp_path, capsys):
+        exit_code = ops_cli.main(
+            ["audit", "tail"], env={"HERDR_BRAIN_STATE_DIR": str(tmp_path / "nope")}
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "audit.log" in captured.err
+
+    def test_audit_requires_a_subverb(self, capsys):
+        exit_code = ops_cli.main(["audit"], env={})
+        assert exit_code == 2
