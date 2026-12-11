@@ -114,7 +114,7 @@ def cmd_pair(args, state_dir: Optional[Path] = None) -> int:
             )
             return EXIT_USAGE
 
-    store = _store(state_dir)
+    store = _store(_resolve_state_dir(state_dir))
     pending_path = store.state_dir / PENDING_FILENAME
     replaced = pending_path.exists()
     try:
@@ -122,6 +122,18 @@ def cmd_pair(args, state_dir: Optional[Path] = None) -> int:
     except OSError as exc:
         print(f"error: could not write {pending_path} — {exc}", file=sys.stderr)
         return EXIT_FAIL
+
+    # The mint is an authority-granting action, so it belongs in the
+    # same trail as the sibling devices verbs (PN-02 S2). The line
+    # carries the pinned label and the token deadline — NEVER the code
+    # itself (only its hash is ever persisted) and never a token.
+    resolved = _resolve_state_dir(state_dir)
+    mint_detail: dict = {"via": "cli"}
+    if minted["label"]:
+        mint_detail["label"] = minted["label"]
+    if minted.get("expiresInS") is not None:
+        mint_detail["expires_in_s"] = minted["expiresInS"]
+    _audit(resolved).record({"action": "pair.mint", "detail": mint_detail})
 
     code = minted["code"]
     minutes = round(CODE_TTL_S / 60)
@@ -229,6 +241,13 @@ def cmd_devices_revoke(args, state_dir: Optional[Path] = None) -> int:
         print(f"error: could not write {store.registry_path} — {exc}", file=sys.stderr)
         return EXIT_FAIL
     remaining = _read_registry(resolved)["devices"]
+    # Revocation is an authority change, so the CLI records it in the
+    # same trail as the HTTP route (PN-02 S2): same action name, `via`
+    # naming the channel, exactly like the sibling registry verbs.
+    _audit(resolved).record({
+        "action": "device.revoke",
+        "detail": {"label": label, "via": "cli"},
+    })
     print(f"revoked \"{label}\" — it loses write access on its next request (no restart needed).")
     if not remaining:
         print("  That was the last paired device, so pairing is no longer enforced at all.")

@@ -323,3 +323,20 @@ def test_masking_runs_before_truncation(tmp_path):
     assert FAKE_KEY not in line
     assert "[masked]" in line
     assert "sk-ant-api03-A1b2C3" not in line  # no half-key prefix survives
+
+
+def test_via_is_channel_metadata_that_survives_none():
+    from herdr_brain.audit import METADATA_KEYS
+
+    assert "via" in METADATA_KEYS
+    line = format_audit_line(
+        {
+            "action": "device.revoke",
+            "detail": {"label": "phone", "via": "cli"},
+        },
+        FIXED_NOW,
+        content="none",
+    )
+    detail = json.loads(line)["detail"]
+    assert detail["via"] == "cli"        # channel attribution, not content
+    assert detail["label"] == REDACTED   # operator-originated still redacts

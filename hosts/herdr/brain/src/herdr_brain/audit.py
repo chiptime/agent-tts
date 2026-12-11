@@ -57,7 +57,8 @@ AuditValue = Union[None, bool, int, float, str, list, dict]
 # action PARAMETER — an id, an enum-ish outcome, a revision, a reply
 # word from a closed set, an utterance length, or the action's ATTRIBUTION
 # (``by`` — the decision's author: a device label or the verbal path's
-# "voice"; attribution is the envelope ``device``'s in-detail twin and
+# "voice"; ``via`` — the channel that ran the action, a closed set like
+# "cli"; attribution is the envelope ``device``'s in-detail twin and
 # must survive redaction the same way, T3/S3). The failed-crew-attempt
 # line's ``peer`` (a roster member id) and ``op`` (a closed operation
 # enum) are the same class of metadata, T3-fu. Anything
@@ -80,6 +81,7 @@ METADATA_KEYS = frozenset({
     "chars",
     "spoken",
     "by",
+    "via",
     "peer",
     "op",
 })
