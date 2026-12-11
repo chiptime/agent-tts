@@ -8,7 +8,7 @@ Runner: `uv run --extra dev python -m pytest` from `hosts/herdr/brain`.
 - **S3 — Provenance honest.** The fixture that proves S1 is either a real capture or is labeled as synthetic-derived in `tests/fixtures/dialogs/provenance.md`. `tests/test_harness_dialogs.py` stays green (baseline on `main` after PN-13: 245 passed).
 
 ## Tasks
-- T1 (S1–S3): inline implementation and tests in `5c81d93`; verification by lead pending. Risk: items 2 and 3 (terminal guard and shared choices contract).
+- T1 (S1–S3): independent verifier assessed `9860202`: S1 unmet, S2/S3 met. Correction 1 backend in progress; S1 stays open pending UI and independent recheck. Risk: items 2 and 3 (terminal guard and shared choices contract).
 
 ## Log
 - L1: Operator approved the parity-next roadmap and wave 1 on 2026-12-11, according to `briefs/_COMMON.md`; the brief is the approved plan.
@@ -22,3 +22,8 @@ Runner: `uv run --extra dev python -m pytest` from `hosts/herdr/brain`.
 - Suite: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e --ignore=tests/test_mux_tmux_live.py --ignore=tests/test_mux_zellij_live.py -q`: 5496 passed, 1 getpass warning.
 - JS: `node --test tests/js/`: 927 passed, 0 failed.
 - Independent verifier: pending lead dispatch. Browser, live panes and services not exercised. Tests used pytest's default OS temporary directory; no dedicated scratch path was created.
+- L7: Independent verifier verdict for `9860202`: S1 UNMET, S2/S3 MET; guards confirmed for both request forms. Lead approved correction 1 backend only: optional display-only unavailability signal and distinct stable API refusal; no static or browser edits. UI implementation and S1 recheck remain pending. Scratch HOME/TMPDIR: `/tmp/opencode/pn19-correction-3Ep06R`.
+- L8: Backend contract: unsupported checkbox rows alone carry display-only `unavailable_reason: "unsupported_checkbox"`; recipes remain private. Both answer forms return HTTP 409 with `detail.reason: "unsupported_checkbox"` and an explanatory `detail.message`; stale fingerprints retain their existing 409 string detail. Supported selections and Submit choreography remain unchanged.
+- Correction 1 RED: `HOME=/tmp/opencode/pn19-correction-3Ep06R TMPDIR=/tmp/opencode/pn19-correction-3Ep06R uv run --offline --no-sync --extra dev python -m pytest tests/test_harness_dialogs.py tests/test_dialog_button_endpoint.py -q -p no:cacheprovider`: 7 failed, 349 passed (missing payload marker and refusal mapping).
+- Correction 1 GREEN: same command: 358 passed. Independent verifier's `test_s1_choices_mixed_refuses_before_any_toggle` and `test_guard_scoped_choices_only_tappable_box_answers` were read from its scratch file and adapted into `tests/test_dialog_button_endpoint.py`. The RED run logged `held-permission socket unavailable — AF_UNIX path too long` (an environment artifact of the long scratch `TMPDIR`, unrelated to this change); reruns with the short scratch path `/tmp/opencode/pn19s` (separate `HOME`/`TMPDIR`) logged nothing.
+- Backend candidate ready for lead integration; S1 remains open until UI is proven and independently rechecked. No live probes or external access.
