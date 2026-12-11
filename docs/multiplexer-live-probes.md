@@ -51,7 +51,31 @@ passes after the fix.
 The `send_text` refusal, `pane_grid`, `ansi_screen`, `scrollback`, `keys` and
 `probe()` rows stand as recorded above (untouched by T7).
 
-## zellij — NOT VERIFIED LIVE
+## zellij — 2026-12-10, zellij 0.45.1 (parity-close PC-06c, t4-live)
+
+Supersedes the "NOT VERIFIED LIVE" state kept below as history. zellij
+0.45.1 is installed on this host (operator decision of 2026-11-22,
+`~/.local/bin` via mise). The evidence channel is
+`tests/test_mux_zellij_live.py`, which spawns ONLY its own uniquely named
+session on a scratch directory and asserts the teardown (`zellij ls` →
+"No active zellij sessions found."). Recorded by the research pass
+`odd/roadmaps/parity-close/research/PC-06c-t4-live.md` (rows 3, 14 and
+16); both live modules ran together that day:
+`pytest tests/test_mux_tmux_live.py tests/test_mux_zellij_live.py` →
+23 passed (13 tmux + 10 zellij).
+
+| Cell | Live result (zellij 0.45.1) |
+|---|---|
+| `probe()` | version read from the binary; the session-state touch exercised live |
+| `list-panes` (`pane_cwd`, `is_plugin`) | raw `action list-panes --all --json` carries plugin panes (`is_plugin` true, including a focusable wizard) and terminal panes; the adapter surfaces exactly the terminal ids (ids repeat across kinds, so equality with the terminal ids is the filter proof), no agent carries a plugin title, and every agent's `cwd` equals the session scratch directory: the real `pane_cwd` lands on `AgentInfo.cwd` |
+| `prompt_submit` (write path) | `write-chars` + `write 10` lands verbatim |
+| `failures` | a silent nonexistent pane receipts `unknown`; `send_keys` to a gone pane refuses `gone` instead of claiming ok |
+
+The three simulation-era claims are contradicted live: `cwd` is NOT
+empty, plugin panes ARE visible raw and filtered by the adapter, and
+error classification is correct.
+
+### History — NOT VERIFIED LIVE (until 2026-12-10)
 
 zellij is not installed on this host and the operator authorized no
 install (D2). Every zellij cell (`prompt_submit` write path, probe's
