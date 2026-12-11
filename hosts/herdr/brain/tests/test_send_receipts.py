@@ -1037,21 +1037,43 @@ def test_gemini_stays_unverified_and_refused():
     assert interrupt_recipe("gemini") is None
 
 
-def test_the_steer_table_gains_pi_and_the_reference_verified_rows():
-    """pi steer is LIVE-verified (2026-11-19, pi 1.5.2): text + Enter on
-    a working turn was accepted as a queued steering message («▸
-    Steering: Stop the loop now…» / «❁ queued») and answered the moment
-    the turn ended — the same mid-turn acceptance claude has. kiro,
-    muse and omp ride the reference product's verified profiles
+def test_the_steer_table_keeps_the_verified_rows_and_demotes_pi():
+    """kiro, muse and omp ride the reference product's verified profiles
     (enterWhileRunning "steers": kiro.json:85, muse.json:95,
     omp.json:280 with steer keys at omp.json:299). agy's steer is NOT
     added: its mid-turn message was accepted but with unclear
     semantics, and the reference ships no measured enterWhileRunning
-    for it either."""
-    for agent in ("claude", "opencode", "codex", "pi", "kiro", "muse", "omp"):
+    for it either.
+
+    PN-04 S2 (D15, 2026-12-11): pi is DEMOTED. The 2026-11-19 probe
+    («▸ Steering: …» queued, answered at turn end) could not be
+    re-verified (parity-close PC-06c-t4-live: unreproducible), so the
+    brain stops advertising and accepting steer for pi until a live
+    probe re-accredits it — the honest refusal beats an unverifiable
+    recipe."""
+    for agent in ("claude", "opencode", "codex", "kiro", "muse", "omp"):
         assert steer_supported(agent)
-    for agent in ("shell", "", "gemini", "agy", "antigravity"):
+    for agent in ("shell", "", "gemini", "agy", "antigravity", "pi"):
         assert not steer_supported(agent)
+
+
+def test_pi_steer_is_demoted_but_its_interrupt_recipe_stays():
+    """PN-04 S2 (D15): only the STEER membership is demoted. The stop
+    route's esc recipe was live-verified and is untouched: pi keeps its
+    interrupt, and the steer refusal is the canonical one — it names
+    the cause and what to do instead."""
+    assert not steer_supported("pi")
+    assert interrupt_recipe("pi") == ("esc",)
+
+    pi_mux = ScriptedMux([_agent(agent="pi", status="working")], screens=["work"])
+    result = _tools(pi_mux).verified_reply_to_pane(
+        "w1:p2", "steer a bit left", steer=True
+    )
+    assert result["outcome"] == "unsupported_steer"
+    assert "pi" in result["detail"]
+    assert "cannot be steered" in result["detail"]
+    assert "send a normal reply instead" in result["detail"]
+    assert not pi_mux.prompt_calls  # nothing was written
 
 
 def test_voice_stop_dispatch_uses_the_same_interrupt_table():

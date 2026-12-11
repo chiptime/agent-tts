@@ -79,12 +79,18 @@ ECHO_TAIL_CHARS = 40
 
 STEER_HARNESSES = frozenset({
     # Live-verified mid-turn acceptance (typed text is queued/steered,
-    # never refused): the claude/codex/opencode family plus pi (probe
-    # 2026-11-19: "▸ Steering: …" queued, answered at turn end).
-    "claude", "opencode", "codex", "pi",
+    # never refused): the claude/codex/opencode family.
+    "claude", "opencode", "codex",
     # Reference-verified (enterWhileRunning "steers"): kiro.json:85,
     # muse.json:95, omp.json:280 (steer keys at omp.json:299).
     "kiro", "muse", "omp",
+    # PN-04 S2 (D15, 2026-12-11): pi is DEMOTED from this table. The
+    # 2026-11-19 probe («▸ Steering: …» queued, answered at turn end)
+    # could not be re-verified (parity-close PC-06c-t4-live), so the
+    # brain refuses steer for pi — the canonical honest 422 — and /herd
+    # stops announcing can_steer, until a live probe re-accredits it.
+    # The INTERRUPT recipe below is untouched: that esc recipe was
+    # live-verified and the stop route keeps working for pi.
 })
 
 INTERRUPT_RECIPES: dict = {

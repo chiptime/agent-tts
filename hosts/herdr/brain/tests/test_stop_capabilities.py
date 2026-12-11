@@ -74,9 +74,12 @@ def test_herd_entries_carry_the_capability_keys_per_harness(settings):
     by_pane = {e["pane_id"]: e for e in entries}
     assert by_pane["w1:p1"]["can_stop"] is True
     assert by_pane["w1:p1"]["can_steer"] is True
-    # pi: live-verified interrupt AND steer.
+    # pi: live-verified interrupt only. PN-04 S2 (D15, 2026-12-11):
+    # steer is demoted — the 2026-11-19 probe could not be re-verified
+    # (PC-06c-t4-live) — so can_steer is False until a live probe
+    # re-accredits it.
     assert by_pane["w1:p2"]["can_stop"] is True
-    assert by_pane["w1:p2"]["can_steer"] is True
+    assert by_pane["w1:p2"]["can_steer"] is False
     # agy: live-verified interrupt only (steer unverified).
     assert by_pane["w1:p3"]["can_stop"] is True
     assert by_pane["w1:p3"]["can_steer"] is False

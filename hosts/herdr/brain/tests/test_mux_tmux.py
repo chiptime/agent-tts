@@ -53,6 +53,11 @@ class RecordedRunner:
 
 
 def adapter(runner: RecordedRunner, **kwargs) -> TmuxAdapter:
+    # The fixtures above were recorded on tmux 3.8: the version guard's
+    # cache is pre-seeded so every recorded argv sequence stays
+    # byte-identical (PN-04 S1). Guard tests override with an old or
+    # undeterminable version.
+    kwargs.setdefault("known_version", "3.8")
     return TmuxAdapter(bin_path="tmux-test", runner=runner, **kwargs)
 
 
@@ -608,6 +613,136 @@ class TestProbe:
         runner = RecordedRunner((("-V",), 1, "", "boom"))
         probe = adapter(runner).probe()
         assert probe.reachable is False
+
+
+class TestTmuxVersionGuard:
+    """PN-04 S1 (D3): fail-closed write guard for tmux older than 3.7.
+
+    On tmux < 3.7, ``window-size manual`` plus window creation SEGFAULTs
+    the server (upstream tmux #4849) — one ``create_tab`` away. The
+    version already rides the ``tmux -V`` source ``probe()`` parses, so
+    every WRITE refuses through the ONE refusal channel
+    (:class:`MuxRefusal`, reason ``refused`` — the brain refuses for
+    safety, never ``unsupported``: tmux can do it, this binary is
+    unsafe), naming the detected version and the upstream trap. Reads
+    stay open. An undeterminable version fails closed too.
+    """
+
+    def test_create_tab_refuses_on_36b_naming_version_trap_and_remedy(self):
+        runner = RecordedRunner()
+        with pytest.raises(MuxRefusal) as excinfo:
+            adapter(runner, known_version="3.6b").create_tab("Build")
+        assert excinfo.value.reason == "refused"
+        assert excinfo.value.capability == "tabs"
+        detail = str(excinfo.value)
+        assert "3.6b" in detail  # the detected version
+        assert "#4849" in detail  # the upstream trap
+        assert "3.7" in detail  # the remedy: the supported minimum
+        assert runner.calls == []  # refused BEFORE any spawn
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda m: m.send_keys("%3", ["enter"]),
+            lambda m: m.send_recipe_keys("%3", ["enter"]),
+            lambda m: m.pane_run("%3", "ls"),
+            lambda m: m.send_prompt("%3", "hi"),
+            lambda m: m.send_text("%3", "hi"),
+            lambda m: m.create_tab("Build"),
+        ],
+        ids=[
+            "send_keys", "send_recipe_keys", "pane_run",
+            "send_prompt", "send_text", "create_tab",
+        ],
+    )
+    def test_every_write_refuses_on_old_tmux_before_any_spawn(self, call):
+        runner = RecordedRunner()
+        with pytest.raises(MuxRefusal) as excinfo:
+            call(adapter(runner, known_version="3.6b"))
+        assert excinfo.value.reason == "refused"
+        assert "#4849" in str(excinfo.value)
+        assert runner.calls == []
+
+    def test_reads_keep_working_on_old_tmux(self):
+        runner = RecordedRunner(
+            (("list-panes",), 0, fixture("tmux/list-panes.txt"), ""),
+            (("list-clients",), 0, "main|0\n", ""),
+            (("capture-pane",), 0, fixture("tmux/capture-visible.txt"), ""),
+        )
+        mux = adapter(runner, known_version="3.6b")
+        assert [a.pane_id for a in mux.list_agents()] == ["%3", "%5", "%7"]
+        assert mux.read_screen("%3")
+
+    def test_undeterminable_version_fails_closed(self):
+        # `tmux -V` cannot answer: no version, no writes. Refused — not
+        # `unsupported` and never a blind pass-through.
+        runner = RecordedRunner((("-V",), 1, "", "no version for you"))
+        with pytest.raises(MuxRefusal) as excinfo:
+            TmuxAdapter(bin_path="tmux-test", runner=runner).create_tab("Build")
+        assert excinfo.value.reason == "refused"
+        assert "#4849" in str(excinfo.value)
+        assert runner.calls[0]["cmd"] == ["tmux-test", "-V"]
+
+    def test_unparseable_version_output_fails_closed(self):
+        # A stdout `tmux -V` cannot be parsed from (e.g. a master build
+        # without a version number) is an UNDETERMINABLE version.
+        runner = RecordedRunner((("-V",), 0, "tmux master\n", ""))
+        with pytest.raises(MuxRefusal) as excinfo:
+            TmuxAdapter(bin_path="tmux-test", runner=runner).send_keys("%3", ["enter"])
+        assert excinfo.value.reason == "refused"
+        assert "#4849" in str(excinfo.value)
+
+    def test_missing_binary_fails_closed_on_writes(self):
+        runner = RecordedRunner(FileNotFoundError("tmux-test"))
+        with pytest.raises(MuxRefusal) as excinfo:
+            TmuxAdapter(bin_path="tmux-test", runner=runner).pane_run("%3", "ls")
+        assert excinfo.value.reason == "refused"
+        assert "#4849" in str(excinfo.value)
+
+    def test_lazy_version_resolves_once_per_adapter(self):
+        # The version rides the existing -V source: resolved ONCE and
+        # cached — never a second shell-out per request.
+        runner = RecordedRunner(
+            (("-V",), 0, "tmux 3.8\n", ""),
+            (("send-keys",), 0, "", ""),
+            (("send-keys",), 0, "", ""),
+        )
+        mux = TmuxAdapter(bin_path="tmux-test", runner=runner)
+        mux.send_keys("%3", ["enter"])
+        mux.send_keys("%3", ["down"])
+        assert [c["cmd"][1] for c in runner.calls] == ["-V", "send-keys", "send-keys"]
+
+    def test_probe_warms_the_guard(self):
+        # probe() already parses the version: a write after the probe
+        # consumes the cache with NO second -V.
+        runner = RecordedRunner(
+            (("-V",), 0, "tmux 3.6b\n", ""),
+            (("list-sessions",), 0, "scratch: 1 windows\n", ""),
+            (("new-window",), 0, fixture("tmux/new-window.txt"), ""),
+        )
+        mux = TmuxAdapter(bin_path="tmux-test", runner=runner)
+        assert mux.probe().version == "3.6b"
+        with pytest.raises(MuxRefusal) as excinfo:
+            mux.create_tab("Build")
+        assert excinfo.value.reason == "refused"
+        assert [c["cmd"][1] for c in runner.calls] == ["-V", "list-sessions"]
+
+    @pytest.mark.parametrize(
+        "raw,allowed",
+        [
+            ("3.7", True), ("3.8", True), ("3.10", True), ("4.0", True),
+            ("3.2a", False), ("3.6b", False), ("next-3.4", False),
+        ],
+    )
+    def test_version_boundary(self, raw, allowed):
+        runner = RecordedRunner((("send-keys",), 0, "", ""))
+        if allowed:
+            result = adapter(runner, known_version=raw).send_keys("%3", ["enter"])
+            assert result["ok"] is True
+        else:
+            with pytest.raises(MuxRefusal):
+                adapter(runner, known_version=raw).send_keys("%3", ["enter"])
+            assert runner.calls == []  # refused BEFORE any spawn
 
 
 class TestCreateTab:

@@ -71,9 +71,12 @@ class TestHerdrAdapterRecipeKeys:
 
 
 class TestTmuxAdapterRecipeKeys:
+    # The recorded fixtures ride tmux 3.8: the version guard's cache is
+    # pre-seeded so the recorded argv sequences stay byte-identical
+    # (PN-04 S1, same setup as the test_mux_tmux helper).
     def test_a_footer_letter_translates_as_a_literal(self):
         runner = RecordedRunner((0, "", ""))
-        adapter = TmuxAdapter(bin_path="tmux-test", runner=runner)
+        adapter = TmuxAdapter(bin_path="tmux-test", runner=runner, known_version="3.8")
 
         result = adapter.send_recipe_keys("3", ["d"])
 
@@ -82,7 +85,7 @@ class TestTmuxAdapterRecipeKeys:
 
     def test_uppercase_and_shifted_tokens_stay_refused(self):
         runner = RecordedRunner((0, "", ""))
-        adapter = TmuxAdapter(bin_path="tmux-test", runner=runner)
+        adapter = TmuxAdapter(bin_path="tmux-test", runner=runner, known_version="3.8")
 
         for letter in ("A", "Q", "ctrl+z"):
             with pytest.raises(MuxRefusal):

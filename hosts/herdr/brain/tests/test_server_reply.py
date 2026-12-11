@@ -528,9 +528,12 @@ def tmux_client(settings, tmp_path, monkeypatch):
         (("capture-pane",), 0, _fixture("tmux/prompt-after-sent.txt"), ""),
         (("capture-pane",), 0, _fixture("tmux/prompt-after-sent.txt"), ""),
     )
+    # The recorded fixtures ride tmux 3.8: the version guard's cache is
+    # pre-seeded so the recorded argv sequences stay byte-identical
+    # (PN-04 S1, same setup as the test_mux_tmux helper).
     client = _mux_client(
         monkeypatch, settings, tmp_path, "tmux",
-        TmuxAdapter(bin_path="tmux-test", runner=runner),
+        TmuxAdapter(bin_path="tmux-test", runner=runner, known_version="3.8"),
     )
     return client, runner
 
@@ -657,7 +660,7 @@ class TestMultiplexerReplyParity:
         )
         client = _mux_client(
             monkeypatch, settings, tmp_path, "tmux",
-            TmuxAdapter(bin_path="tmux-test", runner=runner),
+            TmuxAdapter(bin_path="tmux-test", runner=runner, known_version="3.8"),
         )
         resp = client.post(
             "/pane/reply", json={"pane_id": "tmux:%3", "text": "run the probes"}

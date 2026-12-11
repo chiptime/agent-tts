@@ -25,13 +25,24 @@ WRITE only (``send-keys`` exited 0), never completion, so the claim
 handed to the classifier stays neutral: the screens decide ``sent`` /
 ``typed_not_submitted`` / ``unknown``, and ``effective`` (turn
 completion) is never claimed — tmux exposes no agent-turn state.
+
+PN-04 (D3): the write path is fail-closed on the server version. On
+tmux older than 3.7, ``window-size manual`` plus window creation
+SEGFAULTs the server (upstream tmux #4849), so every WRITE operation
+refuses through :class:`MuxRefusal` (reason ``refused``) naming the
+detected version, the trap and the remedy; an undeterminable version
+(``tmux -V`` answers nothing usable) refuses too. The version comes
+from the ONE ``tmux -V`` source ``probe()`` already parses — cached on
+the adapter, resolved lazily on the first write when no probe ran —
+and reads (list/capture/probe) never gate on it.
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
 import uuid
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from ...config import MAX_BACKLOG_LINES, MAX_SCREEN_LINES
 from ...herdr import (
@@ -48,6 +59,37 @@ from ..keys import is_recipe_key, is_sendable_key, normalize_key, tmux_key
 from ..refusal import MuxRefusal
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+#: Minimum tmux version the write path trusts (PN-04 S1, D3). On older
+#: servers ``window-size manual`` plus window creation SEGFAULTs the
+#: server (upstream tmux #4849) — one ``create_tab`` away — so every
+#: WRITE refuses fail-closed below this pair and an undeterminable
+#: version refuses too. Reads never gate on it.
+MIN_TMUX_VERSION = (3, 7)
+
+_TMUX_TRAP = (
+    "tmux older than 3.7 can SEGFAULT its server on window creation "
+    "(upstream tmux #4849)"
+)
+
+_TMUX_REMEDY = "upgrade tmux to 3.7 or newer"
+
+
+def parse_tmux_version(raw: str) -> Optional[Tuple[int, int]]:
+    """Parses a ``tmux -V`` version token into a comparable pair.
+
+    Accepts the shapes ``tmux -V`` emits in the wild: ``3.8``, distro
+    suffixes (``3.2a``) and OpenBSD master builds (``next-3.4``).
+    Returns ``None`` when no (major, minor) pair can be read — the
+    caller fails closed on it.
+    """
+    text = (raw or "").strip().lower()
+    if text.startswith("next-"):
+        text = text[len("next-"):]
+    match = re.match(r"(\d+)\.(\d+)", text)
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)))
 
 #: How many immediate re-reads back the receipt after a submit. No
 #: sleeps here: the route's own verified poll adds the time-spaced
@@ -117,10 +159,20 @@ class TmuxAdapter:
         bin_path: str = "tmux",
         runner: Optional[Runner] = None,
         screen_lines: int = MAX_SCREEN_LINES,
+        known_version: Optional[str] = None,
     ) -> None:
         self._bin_path = bin_path
         self._run: Runner = runner if runner is not None else subprocess.run
         self._screen_lines = screen_lines
+        # The write guard's version cache (PN-04 S1): one `tmux -V`
+        # reading, resolved once per adapter. `known_version` pre-seeds
+        # it for callers that already know the version (the recorded
+        # test fixtures ride tmux 3.8); everyone else resolves lazily.
+        self._version_checked = False
+        self._version_raw = ""
+        self._version_tuple: Optional[Tuple[int, int]] = None
+        if known_version is not None:
+            self._note_version(known_version)
 
     @property
     def bin_path(self) -> str:
@@ -160,6 +212,9 @@ class TmuxAdapter:
             detail = (proc.stderr or proc.stdout or "").strip()
             return MuxProbe(False, f"tmux -V exited with {proc.returncode}: {detail}")
         version = (proc.stdout or "").strip().split()[-1] if proc.stdout.strip() else ""
+        # PN-04 S1: the probe's own -V reading warms the write guard —
+        # a write after a probe never shells -V a second time.
+        self._note_version(version)
         try:
             self._run_cli(["list-sessions"], "pane_grid", timeout_s=10)
         except HerdrError as exc:
@@ -170,6 +225,56 @@ class TmuxAdapter:
         if version:
             detail = f"{detail} (tmux {version})"
         return MuxProbe(True, detail, version)
+
+    def _note_version(self, raw: str) -> None:
+        """Caches ONE ``tmux -V`` reading — the version source ``probe()``
+        already parses. An unparseable reading is cached as unknown: the
+        guard fails closed on it, deterministically, every time."""
+        self._version_checked = True
+        self._version_raw = (raw or "").strip()
+        self._version_tuple = parse_tmux_version(self._version_raw)
+
+    def _resolve_version(self) -> None:
+        """Lazily resolves the version once, from the SAME ``tmux -V``
+        source ``probe()`` reads — never a second shell-out per request."""
+        try:
+            proc = self._run(
+                [self._bin_path, "-V"], capture_output=True, text=True, timeout=10
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            self._note_version("")
+            return
+        raw = ""
+        if (proc.stdout or "").strip():
+            raw = proc.stdout.strip().split()[-1]
+        self._note_version(raw)
+
+    def _ensure_supported_version(self, capability: str) -> None:
+        """PN-04 S1 (D3): the fail-closed write guard.
+
+        Every WRITE method gates here before any spawn: a server older
+        than 3.7 (or one whose version cannot be determined) refuses
+        with reason ``refused`` — the brain refuses for safety, never
+        ``unsupported`` (tmux can do it, this binary is unsafe). The
+        detail names the detected version, the upstream trap and the
+        remedy; reads never gate.
+        """
+        if not self._version_checked:
+            self._resolve_version()
+        if self._version_tuple is None:
+            raise MuxRefusal(
+                "refused", capability,
+                "tmux version could not be determined (`tmux -V` answered "
+                f"nothing usable): writes are refused fail-closed because "
+                f"{_TMUX_TRAP}; {_TMUX_REMEDY}, or fix `tmux -V`",
+            )
+        if self._version_tuple < MIN_TMUX_VERSION:
+            raise MuxRefusal(
+                "refused", capability,
+                f"tmux {self._version_raw or '.'.join(map(str, self._version_tuple))} "
+                f"is older than the supported 3.7 minimum: writes are refused "
+                f"fail-closed because {_TMUX_TRAP}; {_TMUX_REMEDY}",
+            )
 
     # -- internals -----------------------------------------------------------
 
@@ -399,6 +504,7 @@ class TmuxAdapter:
             raise MuxRefusal(
                 "refused", "keys", f"too many keys: {len(keys)} (max {MAX_SEND_KEYS})"
             )
+        self._ensure_supported_version("keys")
         translated = [tmux_key(normalize_key(key)) for key in keys]
         try:
             self._run_cli(["send-keys", "-t", pane_id, *translated], "keys")
@@ -426,6 +532,7 @@ class TmuxAdapter:
             raise MuxRefusal(
                 "refused", "keys", f"too many keys: {len(keys)} (max {MAX_SEND_KEYS})"
             )
+        self._ensure_supported_version("keys")
         translated = [tmux_key(normalize_key(key)) for key in keys]
         try:
             self._run_cli(["send-keys", "-t", pane_id, *translated], "keys")
@@ -437,12 +544,14 @@ class TmuxAdapter:
         clean = (command or "").strip()
         if not clean:
             raise HerdrError("refusing to run an empty command")
+        self._ensure_supported_version("keys")
         self._paste_text(pane_id, clean, "keys", submit=True)
 
     def send_prompt(self, pane_id: str, text: str, timeout_ms: Optional[int] = None) -> dict:
         clean = sanitize_prompt_text(text)
         if not clean:
             raise HerdrError("refusing to send an empty prompt")
+        self._ensure_supported_version("prompt_submit")
         # f7f S2: the fire-and-forget write gains its verified read-back.
         # Plain-text capture (the classifier matches echo tails on
         # unstyled lines), the SAME classifier herdr rides, and a
@@ -471,9 +580,14 @@ class TmuxAdapter:
         clean = sanitize_prompt_text(text)
         if not clean:
             raise HerdrError("refusing to send empty text")
+        self._ensure_supported_version("send_text")
         self._paste_text(pane_id, clean, "send_text", submit=False)
 
     def create_tab(self, label: str, cwd: Optional[str] = None) -> dict:
+        # PN-04 S1 (D3): new-window is the SEGFAULT trigger itself
+        # (`window-size manual` + window creation, tmux #4849), so the
+        # tab surface gates on the version guard first.
+        self._ensure_supported_version("tabs")
         # Finding (live, tmux 3.8 isolated probe): ``new-window`` without
         # ``-d`` made the new window the session's current one — visible
         # focus theft from whoever is attached. ``-d`` creates the window

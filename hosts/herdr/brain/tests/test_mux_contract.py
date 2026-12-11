@@ -260,7 +260,11 @@ class TestSendTextSurface:
 
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-        TmuxAdapter(bin_path="tmux-test", runner=run).send_text("w1:p9", "hi;")
+        # The recorded 3.8 behavior (PN-04 S1): the version guard's cache
+        # is pre-seeded so the port contract pins the SAME argv sequence.
+        TmuxAdapter(bin_path="tmux-test", runner=run, known_version="3.8").send_text(
+            "w1:p9", "hi;"
+        )
         load, paste, delete = calls
         buffer_name = load[3]
         # The exact bytes ride stdin (checked by the adapter unit suite);
