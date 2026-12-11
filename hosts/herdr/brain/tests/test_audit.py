@@ -264,3 +264,62 @@ def test_by_is_attribution_metadata_that_survives_none():
     assert detail["by"] == "voice"          # attribution, not content
     assert detail["decision"] == "allow"    # already allowlisted
     assert detail["tool_name"] == REDACTED  # unlisted names still redact
+
+
+# ── PN-02 S1: every persisted string is masked ───────────────────────────────
+
+# A shape-real fake provider key (sk-ant- + 16+ credential chars) and a
+# multi-line PEM block: the two secrets the brief names.
+FAKE_KEY = "sk-ant-api03-A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
+PEM_BLOCK = (
+    "-----BEGIN RSA PRIVATE KEY-----\n"
+    "MIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn\n"
+    "yGg+0Z3VS5JJcds3xfnyGg\n"
+    "-----END RSA PRIVATE KEY-----"
+)
+
+
+def _written_line(tmp_path, entry):
+    log = AuditLog(tmp_path / "audit.log")
+    log.record(entry)
+    return (tmp_path / "audit.log").read_text(encoding="utf-8").strip()
+
+
+def test_preview_masks_a_provider_key_in_the_persisted_line(tmp_path):
+    line = _written_line(
+        tmp_path,
+        {
+            "action": "pane.reply",
+            "detail": {"outcome": "ok", "text": f"here is the key: {FAKE_KEY}"},
+        },
+    )
+    assert FAKE_KEY not in line
+    assert "[masked]" in line
+
+
+def test_preview_masks_a_multiline_pem_block(tmp_path):
+    line = _written_line(
+        tmp_path,
+        {
+            "action": "pane.reply",
+            "detail": {"outcome": "ok", "text": f"creds:\n{PEM_BLOCK}\ndone"},
+        },
+    )
+    assert "BEGIN RSA PRIVATE KEY" not in line
+    assert "MIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn" not in line
+    assert "[masked:private-key]" in line
+    assert "\n" not in line  # the JSONL single-line guarantee holds
+
+
+def test_masking_runs_before_truncation(tmp_path):
+    """A secret spanning the 120-char cut is masked whole: the legacy
+    order (truncate, then emit) would paste half a key into the line."""
+    text = "x" * 100 + " " + FAKE_KEY + " trailing"
+    assert len(text) > MAX_STR
+    line = _written_line(
+        tmp_path,
+        {"action": "pane.reply", "detail": {"outcome": "ok", "text": text}},
+    )
+    assert FAKE_KEY not in line
+    assert "[masked]" in line
+    assert "sk-ant-api03-A1b2C3" not in line  # no half-key prefix survives
