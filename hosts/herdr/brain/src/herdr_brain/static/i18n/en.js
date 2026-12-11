@@ -19,6 +19,8 @@
     /* ---- header ---- */
     "header.pane_picker_title": "Switch conversation",
     "header.connecting": "connecting…",
+    "header.locked": "blocked: pair this device",
+    "header.offline": "no network",
     "header.settings_title": "Settings",
     "header.mute_title": "Mute announcements",
     "header.voice_unlock": "🔊 Enable voice",

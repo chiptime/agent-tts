@@ -19,6 +19,8 @@
     /* ---- header ---- */
     "header.pane_picker_title": "Cambiar de conversación",
     "header.connecting": "conectando…",
+    "header.locked": "bloqueado: empareja este dispositivo",
+    "header.offline": "sin conexión",
     "header.settings_title": "Ajustes",
     "header.mute_title": "Silenciar anuncios",
     "header.voice_unlock": "🔊 Activar voz",
