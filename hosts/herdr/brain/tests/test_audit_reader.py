@@ -108,3 +108,29 @@ def test_parse_entry_and_entry_matches_shapes():
     assert entry_matches(entry, None, None)
     no_device = _entry("pair.mint")
     assert not entry_matches(no_device, None, "phone")  # absent never matches
+
+
+# ── PN-02 S4: lines the previous version wrote still read ────────────────────
+
+# The exact bytes the pre-PN-02 writer produced (base @ 5e4afa0): the
+# reader must parse and show them verbatim — masking is identity on a
+# clean line.
+PREVIOUS_LINES = (
+    '{"ts":"2023-11-14T22:13:20+00:00","action":"pane.reply","pane_id":"w1:p2",'
+    '"session_id":"sess-9","device":"phone","identity":"req-7",'
+    '"detail":{"outcome":"ok","text":"hello plain world","chars":17}}',
+    '{"ts":"2023-11-14T22:13:21+00:00","action":"hook.permission.answer",'
+    '"detail":{"decision":"allow","by":"voice","text":"⟨redacted⟩"}}',
+    '{"ts":"2023-11-14T22:13:22+00:00","action":"pair.mint",'
+    '"detail":{"via":"cli","label":"phone"}}',
+)
+
+
+def test_reads_previous_version_lines_verbatim(tmp_path):
+    path = tmp_path / "audit.log"
+    path.write_text("\n".join(PREVIOUS_LINES) + "\n", encoding="utf-8")
+    out = tail(path, 10)
+    assert out == list(PREVIOUS_LINES)
+    for line in out:
+        entry = parse_entry(line)
+        assert entry is not None
