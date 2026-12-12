@@ -439,12 +439,10 @@ nada falla.
   en un feed (`_GateFeed`); `HerdNotifier.tick` dispara primero el vencido
   perezoso del store (`ApprovalGateStore.expire_due`) y después
   `WebPushService.tick` drena y despacha. Un gate resuelto ANTES de su
-  primer tick se cancela (el teléfono nunca se enteró), igual que la
-  cancelación dentro de la ventana del coordinator. Nunca se despacha
+  primer tick se envía y luego se retrae en el mismo slot. Nunca se despacha
   network I/O desde el thread del request ni con el lock del store tomado.
 - **Advisory**: un fallo del push nunca cambia el estado del gate ni la
   respuesta de una ruta de aprobación; las rutas, las guardas de carrera y
   las líneas de auditoría son idénticas con o sin push. Un gate remoto (crew)
   vive en su host dueño: solo ese host emite (el store del lead nunca lo
   tuvo).
-

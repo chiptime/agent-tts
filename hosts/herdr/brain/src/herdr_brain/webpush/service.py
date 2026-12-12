@@ -64,9 +64,7 @@ class _GateFeed:
     serially from the watcher poll. Events enqueue here under a small
     lock — never a dispatch, never the store lock — and
     :meth:`WebPushService.tick` drains them in order. A gate resolved
-    BEFORE its first drain is cancelled instead of pushed: the phone
-    never knew, the same rule the coordinator applies to a pane handled
-    inside its window.
+    BEFORE its first drain is sent and then retracted in FIFO order.
     """
 
     def __init__(self):
@@ -83,19 +81,7 @@ class _GateFeed:
                 self._pending.add(gate_id)
                 self._events.append((event, dict(facts)))
             elif event == GATE_EVENT_CLOSED:
-                if gate_id in self._pending:
-                    # Still queued: drop the proposed, no retraction needed.
-                    self._events = [
-                        (queued_event, queued)
-                        for queued_event, queued in self._events
-                        if not (
-                            queued_event == GATE_EVENT_PROPOSED
-                            and queued.get("gate_id") == gate_id
-                        )
-                    ]
-                    self._pending.discard(gate_id)
-                else:
-                    self._events.append((event, dict(facts)))
+                self._events.append((event, dict(facts)))
             # Unknown events are dropped: no invented kinds.
 
     def drain(self) -> List[tuple]:
@@ -300,8 +286,7 @@ class WebPushService:
         enqueues: the /ask turn that opens a gate never waits for push
         network I/O, and nothing here can fail a gate transition. The
         tick drains the feed and dispatches; a gate that closes before
-        its first drain is cancelled, one that closes after is retraced
-        on its own slot.
+        its first drain is sent and then retracted on its own slot.
         """
         try:
             self._gate_feed.offer(

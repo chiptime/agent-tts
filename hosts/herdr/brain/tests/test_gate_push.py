@@ -411,7 +411,7 @@ class TestRetraction:
         assert len(transport.requests) == 1
         assert store.get(gate.gate_id).state == PROPOSED
 
-    def test_resolved_before_first_tick_never_reaches_the_phone(
+    def test_resolved_before_first_tick_is_sent_then_retracted(
         self, tmp_path, clock, keys_env
     ):
         transport = FakeTransport()
@@ -422,7 +422,9 @@ class TestRetraction:
         gate = store.propose("s1", "hola")
         store.resolve(gate.gate_id, DECISION_APPROVE)
         service.tick()
-        assert transport.requests == []  # cancelled like an in-window transition
+        assert len(transport.requests) == 2
+        assert all(request["headers"]["Topic"] == gate_tag(gate.gate_id)
+                   for request in transport.requests)
         assert store.get(gate.gate_id).state == APPROVED
 
 
