@@ -222,7 +222,13 @@ EXPECTED_DIGESTS = {
     # local mutation, paintWizardCapture renders the multiselect
     # walk-row disabled and paints aria-current from pickedIndex, and
     # paintStructuredDialog announces an options-changed step.
-    "/app.js": "073ac274b8bdccd52b03e344cc4e24996c2dd2dab0ae7149a12df28887310ed4",
+    # PN-26: app.js re-pinned for the honest review sheet — the Edit
+    # delegation reads data-wizard-edit (data-step was always null and
+    # the tap did nothing), paintWizardReview offers Edit only on the
+    # unsent answer and paints the sent note for the submitted ones,
+    # and the abort card/status pick their message by the abort's
+    # cause (wizardAbortMessage).
+    "/app.js": "a91f630444bf7cb06c772f25c4dce3e5fa9b35fb468183d69cf58ba63392cb05",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",

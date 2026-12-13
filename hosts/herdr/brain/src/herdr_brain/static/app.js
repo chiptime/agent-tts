@@ -4414,17 +4414,22 @@
           dialogButtonsBox.appendChild(submit);
         }
         /* An aborted wizard keeps the plain card (the dialog stays
-         * answerable exactly as before S4) and adds the drift notice:
-         * nothing is retried behind the user's back. */
+         * answerable exactly as before S4) and adds the abort notice:
+         * nothing is retried behind the user's back. PN-26 S3: the
+         * message follows the abort's cause — a failed send says the
+         * answer could not be sent; a refusal or drift keeps the
+         * changed card. Card and status line agree. */
         if (wizardView && wizardView.mode === "aborted") {
           var abortCard = document.createElement("div");
           abortCard.className = "dlg-wizard-abort";
           var abortTitle = document.createElement("strong");
-          abortTitle.textContent = window.Dialogs.wizardChangedMessage();
+          abortTitle.textContent = window.Dialogs.wizardAbortMessage(
+            wizardView.error);
           abortCard.appendChild(abortTitle);
           dialogButtonsBox.insertBefore(
             abortCard, dialogButtonsBox.firstChild);
-          setDialogStatus(window.Dialogs.wizardChangedMessage());
+          setDialogStatus(window.Dialogs.wizardAbortMessage(
+            wizardView.error));
         }
       } else if (dialogMultiSelection &&
                  window.Dialogs.isMultiselect(structured)) {
@@ -4657,9 +4662,19 @@
       }
       chosen.textContent = text;
       row.appendChild(chosen);
-      /* Edit returns to that step's capture WITHOUT sending anything;
-       * re-sending an already-submitted step stays the server's call
-       * (its fingerprint guard), never the PWA's optimism. */
+      /* PN-26 S1: only the step still on screen and NOT yet sent
+       * offers Edit — a step the server already accepted cannot be
+       * edited, so its row says why (the same spirit as Back's rule)
+       * instead of offering a button whose tap could only end in the
+       * server's refusal. */
+      if (answer.submitted) {
+        var note = document.createElement("span");
+        note.className = "dlg-opt-desc";
+        note.textContent = window.Dialogs.wizardEditSentNote();
+        row.appendChild(note);
+        dialogButtonsBox.appendChild(row);
+        return;
+      }
       var edit = document.createElement("button");
       edit.type = "button";
       edit.setAttribute("data-wizard-edit", String(answer.step));
@@ -4732,8 +4747,11 @@
       }
       if (dialogWizard.view().mode === "aborted") {
         /* Drift the server refused (409 changed) or the stepper saw
-         * (unexpected step): surface it, never retry. */
-        setDialogStatus(window.Dialogs.wizardChangedMessage());
+         * (unexpected step): surface it, never retry. PN-26 S3: a send
+         * that FAILED (network error or a non-409 status) has its own
+         * message — the card and the status line agree on the cause. */
+        setDialogStatus(window.Dialogs.wizardAbortMessage(
+          dialogWizard.view().error));
         repaintWizardCard();
       }
     });
@@ -4941,7 +4959,10 @@
         }
         var wizardEdit = closest("button[data-wizard-edit]");
         if (wizardEdit) {
-          doWizardEdit(wizardEdit.getAttribute("data-step"));
+          /* PN-26 S1: the button carries its step in data-wizard-edit
+           * (the dead data-step read handed edit() null and the tap
+           * did nothing). */
+          doWizardEdit(wizardEdit.getAttribute("data-wizard-edit"));
           return;
         }
         var wizardConfirm = closest("button[data-wizard-confirm]");

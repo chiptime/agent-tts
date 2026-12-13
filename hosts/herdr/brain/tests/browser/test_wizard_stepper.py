@@ -122,6 +122,14 @@ CHANGED_MESSAGE = (
     "difieren de lo revisado). No se envió nada más; mira la pantalla y "
     "responde al diálogo actual, o usa el teclado."
 )
+# PN-26: the honest review sheet (Edit only where it can) and the
+# failed-send abort card.
+EDIT_SENT_NOTE = "Los pasos ya enviados no se pueden editar."
+SEND_FAILED_MESSAGE = (
+    "La respuesta no se pudo enviar (error de red o del servidor). "
+    "No se envió nada más; revisa la conexión y responde al diálogo "
+    "actual, o usa el teclado."
+)
 
 
 def _view_for(structured):
@@ -236,8 +244,10 @@ def test_review_shows_the_collected_answers_and_confirm_sends_once(karaoke_app):
     expect(answers.nth(0)).to_contain_text("Manzana")
     expect(answers.nth(1)).to_contain_text("Paso 2 de 2 · Which toppings?")
     expect(answers.nth(1)).to_contain_text("Cheese, Pepperoni")
-    expect(page.locator('button[data-wizard-edit="1"]')).to_be_visible()
     expect(page.locator('button[data-wizard-edit="2"]')).to_be_visible()
+    # PN-26 S1: a step already sent offers no Edit and says why.
+    expect(page.locator('button[data-wizard-edit="1"]')).to_have_count(0)
+    expect(answers.nth(0)).to_contain_text(EDIT_SENT_NOTE)
 
     # Confirm sends ONLY the pending last step, as the state machine
     # builds it — one synchronous double tap, one POST.
@@ -638,3 +648,125 @@ def test_a_same_step_repaint_with_new_options_never_ships_a_stale_pick(karaoke_a
         f"{body['fingerprint']}, but the operator picked 'Production' "
         "(index 0 on fp-swap-a); the new screen names index 0 "
         "'Stage_v2'")
+
+
+# ── PN-26 S1: Edit works where it can and is honest where it cannot ──────
+
+
+def test_edit_then_next_returns_to_the_review_with_the_new_answer_and_no_post(karaoke_app):
+    harness = _load(karaoke_app, SELECT_STEP1, answer={"ok": True, "option": 0})
+    page = _walk_to_review(harness)
+    expect(page.locator('button[data-wizard-edit="2"]')).to_be_visible()
+
+    # Edit returns to the last step's capture with its marks restored.
+    page.locator('button[data-wizard-edit="2"]').click()
+    expect(page.locator("button[data-wizard-confirm]")).to_have_count(0)
+    expect(page.locator(".dlg-wizard-progress")).to_have_text("Paso 2 de 2")
+    expect(page.locator('button[data-wizard-index="0"]')).to_have_attribute(
+        "aria-pressed", "true")
+    expect(page.locator('button[data-wizard-index="1"]')).to_have_attribute(
+        "aria-pressed", "true")
+
+    # The answer changes locally (Cheese off)…
+    page.locator('button[data-wizard-index="0"]').click()
+    expect(page.locator('button[data-wizard-index="0"]')).to_have_attribute(
+        "aria-pressed", "false")
+
+    # …and Next brings the review back with the updated answer, with
+    # NO POST in between (only the step-1 send ever left).
+    page.locator("button[data-wizard-next]").click()
+    expect(page.locator("button[data-wizard-confirm]")).to_be_visible()
+    answers = page.locator(".dlg-wizard-answer")
+    expect(answers.nth(1)).to_contain_text("Pepperoni")
+    expect(answers.nth(1)).not_to_contain_text("Cheese")
+    assert len(_answer_posts(harness)) == 1
+
+
+def test_a_sent_step_shows_the_note_and_no_edit_button(karaoke_app):
+    harness = _load(karaoke_app, SELECT_STEP1, answer={"ok": True, "option": 0})
+    page = _walk_to_review(harness)
+
+    # Step 1 was sent (its POST left at the first Next): no Edit button,
+    # the note in the page language instead.
+    expect(page.locator('button[data-wizard-edit="1"]')).to_have_count(0)
+    expect(page.locator(".dlg-wizard-answer").nth(0)).to_contain_text(
+        EDIT_SENT_NOTE)
+    # The unsent last step still offers Edit.
+    expect(page.locator('button[data-wizard-edit="2"]')).to_be_visible()
+
+
+# ── PN-26 S2: the raced accept shows the shipped label ──────────────────
+
+
+def test_the_raced_accept_shows_the_shipped_label(karaoke_app):
+    harness = _load(karaoke_app, PROD_STEP_A, answer={"ok": True, "option": 0})
+    page = harness.page
+    expect(page.locator(".dlg-wizard-progress")).to_have_text("Paso 1 de 2")
+
+    production = page.locator('button[data-wizard-index="0"]')
+    production.click()
+    expect(production).to_have_attribute("aria-current", "true")
+
+    # Hold the answer POST so the race is deterministic: while it is in
+    # flight the step re-reads with swapped options, and only then does
+    # the server accept what was posted.
+    held = []
+    page.route("**/pane/dialog/answer", lambda route: held.append(route))
+    page.locator("button[data-wizard-next]").click()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not held:
+        page.wait_for_timeout(100)
+    assert held, "the answer POST never left"
+
+    reads = len(_view_reads(harness))
+    harness.respond("/view", _view_for(PROD_STEP_B), query=("pane_id",))
+    _wait_for_view_reads(harness, reads + 1)
+    # The re-seed happened under the POST: the screen shows the raced
+    # options and the options-changed notice.
+    expect(page.locator('button[data-wizard-index="0"]')).to_contain_text(
+        "Stage_v2")
+
+    # The server accepts what was posted; the machine moves to waiting.
+    held[0].fallback()
+    page.wait_for_timeout(300)
+
+    reads = len(_view_reads(harness))
+    harness.respond("/view", _view_for(MULTI_STEP2), query=("pane_id",))
+    _wait_for_view_reads(harness, reads + 1)
+    expect(page.locator(".dlg-wizard-progress")).to_have_text("Paso 2 de 2")
+    page.locator('button[data-wizard-index="0"]').click()
+    page.locator('button[data-wizard-index="1"]').click()
+    page.locator("button[data-wizard-next]").click()
+    expect(page.locator("button[data-wizard-confirm]")).to_be_visible()
+
+    # The review shows the answer that actually shipped: the pick, with
+    # its label on the options it was picked on — never the raced
+    # screen's (re-seeded, empty) capture.
+    answers = page.locator(".dlg-wizard-answer")
+    expect(answers.nth(0)).to_contain_text("Production")
+    expect(answers.nth(0)).not_to_contain_text("Stage_v2")
+
+
+# ── PN-26 S3: a failed send says why ────────────────────────────────────
+
+
+def test_a_failed_send_shows_the_failure_message(karaoke_app):
+    harness = _load(
+        karaoke_app, SELECT_STEP1, answer={"detail": "boom"},
+        answer_status=500,
+    )
+    page = harness.page
+    expect(page.locator(".dlg-wizard-progress")).to_have_text("Paso 1 de 2")
+    page.locator('button[data-wizard-index="0"]').click()
+    expect(page.locator('button[data-wizard-index="0"]')).to_have_attribute(
+        "aria-current", "true")
+    page.locator("button[data-wizard-next]").click()
+
+    # The 500 is a failed send, not a dialog change: its own card, and
+    # the status line agrees with it.
+    abort = page.locator(".dlg-wizard-abort")
+    expect(abort).to_be_visible()
+    expect(abort).to_contain_text("no se pudo enviar")
+    expect(abort).to_contain_text("No se envió nada más")
+    expect(page.locator("#dialog-status")).to_have_text(SEND_FAILED_MESSAGE)
+    assert len(_answer_posts(harness)) == 1
