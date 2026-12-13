@@ -23,7 +23,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from ..approval import GATE_EVENT_CLOSED, GATE_EVENT_PROPOSED
 from ..audit import AuditLog
-from ..secrets_mask import mask_text
+from ..secrets_mask import mask_text, masking_enabled
 from .cachewarn import CacheWarnEngine
 from .coordinator import (
     TEST_TAG,
@@ -287,14 +287,25 @@ class WebPushService:
         network I/O, and nothing here can fail a gate transition. The
         tick drains the feed and dispatches; a gate that closes before
         its first drain is sent and then retracted on its own slot.
+
+        Masking happens HERE, at BUILD time: the queue never holds an
+        unmasked summary. A push lands on a lock screen, so when
+        masking is off — nothing can prove the text is free of secrets
+        — the action text does not travel at all: the queued summary is
+        empty and the push names only the tool and the agent or pane.
+        The sender's wire mask stays as defence in depth.
         """
         try:
+            if masking_enabled():
+                bounded = mask_text(str(summary or ""))[:GATE_SUMMARY_MAX_CHARS]
+            else:
+                bounded = ""
             self._gate_feed.offer(
                 event,
                 {
                     "gate_id": str(gate_id or ""),
                     "tool": str(tool or ""),
-                    "summary": str(summary or ""),
+                    "summary": bounded,
                     "pane_id": pane_id,
                     "agent": agent,
                 },
@@ -305,17 +316,16 @@ class WebPushService:
     def _drain_gate_events(self) -> None:
         """Serial-side drain: dispatch what the request threads queued.
 
-        The summary is masked BEFORE it is truncated (the sender masks
-        again on the wire); the payloads carry display facts only."""
+        The queued summary was already masked and bounded at BUILD time
+        (see :meth:`notify_gate_event`); the payloads carry display
+        facts only."""
         for event, facts in self._gate_feed.drain():
             try:
                 if event == GATE_EVENT_PROPOSED:
-                    summary = mask_text(facts["summary"])
-                    summary = summary[:GATE_SUMMARY_MAX_CHARS]
                     payload = gate_proposed_payload(
                         facts["gate_id"],
                         facts["tool"],
-                        summary,
+                        facts["summary"],
                         pane_id=facts.get("pane_id"),
                         agent=facts.get("agent"),
                     )

@@ -428,12 +428,16 @@ apagado (sin claves, store corrupto, sin suscripciones) no se envía nada y
 nada falla.
 
 - **Contrato del payload** (solo hechos de pantalla): `gate_id`, `tool`,
-  resumen acotado y enmascarado (`secrets_mask.mask_text` ANTES de recortar
-  a 200 caracteres; el sender re-enmascara en el wire), `pane_id` cuando
-  existe, y las dos acciones. Nunca un bearer de dispositivo, token de
-  aprobación, token de habla o request id. El tap solo enfoca o abre
-  `/?gate=<id>` — el contrato del Service Worker no cambió (`sw.js` intacto);
-  el consumo del deep link es de PN-08.
+  resumen acotado y enmascarado — se enmascara en el MOMENTO de encolar
+  (`secrets_mask.mask_text` ANTES de recortar a 200 caracteres): nada sin
+  máscara espera en la cola. Con el enmascarado apagado
+  (`HERDR_BRAIN_SECRET_MASKING=off`) el texto de la acción NO viaja: el
+  cuerpo es genérico y nombra solo el tool y el agente o pane, porque nada
+  puede probar que el texto está libre de secretos. El sender re-enmascara
+  en el wire como defensa en profundidad, nunca como garantía. Nunca un
+  bearer de dispositivo, token de aprobación, token de habla o request id.
+  El tap solo enfoca o abre `/?gate=<id>` — el contrato del Service Worker
+  no cambió (`sw.js` intacto); el consumo del deep link es de PN-08.
 - **Camino serial**: un gate se abre en el thread de un request `/ask`, pero
   el push lo maneja el ciclo del watcher. El observer del store solo encola
   en un feed (`_GateFeed`); `HerdNotifier.tick` dispara primero el vencido

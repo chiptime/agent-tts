@@ -32,6 +32,7 @@ from herdr_brain.approval import (
 from herdr_brain.config import Settings
 from herdr_brain.webpush import WebPushService
 from herdr_brain.webpush.coordinator import gate_tag
+from herdr_brain.webpush.service import GATE_SUMMARY_MAX_CHARS
 from tests.test_approval import FakeClock
 from tests.test_server import FakeLLM, FakeTTS, make_replay_tools
 
@@ -429,9 +430,18 @@ class TestRetraction:
 
 
 class TestPayloadContract:
-    """S3: display facts only; masked before truncated."""
+    """S3: display facts only; masked at BUILD time, before truncated.
 
-    def test_summary_is_masked_before_truncated(self, tmp_path, clock, keys_env):
+    A push leaves the host and lands on a lock screen, so it must be
+    safe regardless of HERDR_BRAIN_SECRET_MASKING: the queued item only
+    ever holds the already masked and bounded summary, and with masking
+    OFF the action text does not travel at all — the body names only
+    the tool and the agent or pane. The sender's wire mask stays as
+    defence in depth; nothing relies on it.
+    """
+
+    def test_summary_is_masked_before_truncated(self, tmp_path, clock, keys_env, monkeypatch):
+        monkeypatch.setenv("HERDR_BRAIN_SECRET_MASKING", "on")
         transport = FakeTransport()
         service = _service(tmp_path, transport, clock)
         receiver_priv, auth_secret = _subscribe(service)
@@ -452,6 +462,73 @@ class TestPayloadContract:
         assert secret not in body
         assert "[masked]" in body
         assert len(body) < 300  # bounded: mask FIRST, cut second
+
+    def test_the_queue_never_holds_an_unmasked_summary(self, tmp_path, clock, keys_env, monkeypatch):
+        monkeypatch.setenv("HERDR_BRAIN_SECRET_MASKING", "on")
+        service = _service(tmp_path, FakeTransport(), clock)
+        _subscribe(service)
+        secret = "sk-ant-" + "a" * 24
+        service.notify_gate_event(
+            GATE_EVENT_PROPOSED,
+            gate_id="abc123def456",
+            tool="send_to_session",
+            summary=f"usar {secret} y " + "palabra " * 100,
+            agent="opencode",
+        )
+        with service._gate_feed._lock:
+            queued = [facts for _event, facts in service._gate_feed._events]
+        assert queued, "the event must be queued"
+        for facts in queued:
+            assert secret not in facts["summary"], "nothing unmasked waits in the queue"
+            assert len(facts["summary"]) <= GATE_SUMMARY_MAX_CHARS
+
+    def test_masking_off_sends_a_generic_body_without_the_prompt(self, tmp_path, clock, keys_env, monkeypatch):
+        monkeypatch.setenv("HERDR_BRAIN_SECRET_MASKING", "off")
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        receiver_priv, auth_secret = _subscribe(service)
+        prompt = f"despliega con sk-ant-{'a' * 24} y borra la base"
+        service.notify_gate_event(
+            GATE_EVENT_PROPOSED,
+            gate_id="abc123def456",
+            tool="send_to_session",
+            summary=prompt,
+            pane_id="w7:p4",
+            agent="opencode",
+        )
+        with service._gate_feed._lock:
+            queued = [facts for _event, facts in service._gate_feed._events]
+        assert all(prompt not in facts["summary"] for facts in queued)
+        service.tick()
+        payload = _decrypt(transport.requests[0], receiver_priv, auth_secret)
+        body = payload["body"]
+        assert prompt not in body
+        assert "sk-ant" not in body
+        assert "despliega" not in body  # no action text at all
+        # The display facts and the no-credential rule still hold.
+        assert payload["gate_id"] == "abc123def456"
+        assert payload["tool"] == "send_to_session"
+        assert "opencode" in payload["body"]
+        assert [a["action"] for a in payload["actions"]] == ["approve", "reject"]
+
+    def test_pem_block_is_masked_in_the_body(self, tmp_path, clock, keys_env, monkeypatch):
+        monkeypatch.setenv("HERDR_BRAIN_SECRET_MASKING", "on")
+        transport = FakeTransport()
+        service = _service(tmp_path, transport, clock)
+        receiver_priv, auth_secret = _subscribe(service)
+        pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----"
+        service.notify_gate_event(
+            GATE_EVENT_PROPOSED,
+            gate_id="abc123def456",
+            tool="send_to_session",
+            summary=f"rotar la clave {pem} y seguir",
+            agent="opencode",
+        )
+        service.tick()
+        payload = _decrypt(transport.requests[0], receiver_priv, auth_secret)
+        body = payload["body"]
+        assert "PRIVATE KEY" not in body
+        assert "[masked:private-key]" in body
 
     def test_minimal_facts_without_pane_or_agent(self, tmp_path, clock, keys_env):
         transport = FakeTransport()
