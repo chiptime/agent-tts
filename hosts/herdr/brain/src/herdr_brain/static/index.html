@@ -3417,6 +3417,17 @@
       border-color: var(--line);
       opacity: 0.62;           /* gray/disabled state (PRD §6) */
     }
+    /* PN-06 S4: a gate carrying destructive_reason is highlighted
+     * (danger palette instead of warn) and shows the reason line. */
+    .ap-card.destructive { border-color: var(--danger); }
+    .ap-card.destructive .ap-title { color: var(--danger); }
+    .ap-reason {
+      font-size: var(--fs-xs);
+      font-weight: 800;
+      color: var(--danger);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
     .ap-head { display: flex; align-items: center; gap: 10px; }
     .ap-title {
       flex: 1;

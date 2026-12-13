@@ -51,6 +51,7 @@ from .approval_lexicon import (
     OUTCOME_APPROVE,
     OUTCOME_REJECT,
     OUTCOME_REPLACE_INTENT,
+    destructive_text_reason,
     resolve_utterance,
 )
 from . import access as access_module
@@ -402,9 +403,24 @@ def approval_payload(gate: ApprovalGate, timeout_s: int, now: Optional[float] = 
     Send gates carry the frozen prompt (``text``/``pane_id``); create
     gates carry the frozen panel spec (``title``/``task``/``cwd``) with
     the agent kind in ``agent`` — no pane exists yet.
+
+    PN-06 S4, additive only: a gate whose exposed action text is
+    destructive under the SAME server-side classifier the guard already
+    uses (``approval_lexicon.destructive_text_reason``) also carries
+    ``destructive_reason`` — the first matched rule's reason — so the
+    PWA's card can say why. The key is ABSENT for a non-destructive
+    gate: its payload is byte-identical to before.
     """
     elapsed = (time.time() if now is None else now) - gate.created_at
-    remaining = timeout_s - elapsed
+    payload = _approval_payload_shape(gate, timeout_s - elapsed)
+    reason = destructive_text_reason(payload.get("text") or payload.get("task") or "")
+    if reason is not None:
+        payload["destructive_reason"] = reason
+    return payload
+
+
+def _approval_payload_shape(gate: ApprovalGate, remaining: float) -> dict:
+    """The pre-PN-06 payload shape per gate tool (countdown included)."""
     if gate.tool == CREATE_SESSION:
         return {
             "gate_id": gate.gate_id,

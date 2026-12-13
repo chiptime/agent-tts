@@ -159,7 +159,7 @@ EXPECTED_DIGESTS = {
     # body.detail.reason (probe-verified wire shape) and app.js
     # re-applies the unavailable row state on same-fingerprint
     # repaints; app.js + dialogs.js re-pinned.
-    "/": "5664969bce56a0be4e4c273a11e8096e296514292958223496d7adc06f9c6ea4",
+    "/": "69ac1523e614176357342773332cd1d3887a8fe42d508ac38021c10f8f1d9cd3",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -236,7 +236,7 @@ EXPECTED_DIGESTS = {
     # card styles ride index.html, and app.js boot-injects confirm.js
     # (no index tag: the offline-shell pin keeps index-referenced
     # assets inside sw.js's SHELL precache, untouched per S6).
-    "/app.js": "25258678460df90de704bf4c7a2c0ba9de7087b4cc6a828ba93fb2fd6eb4d663",
+    "/app.js": "a3b3e3b7bee87a1cfcf617b60a53444e01b9fbe36edb6b33ef8cb873bde03537",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -275,7 +275,11 @@ EXPECTED_DIGESTS = {
     # approval-binding and B1–B8 correction changes (gate speech id +
     # explanation receipts, clarify identity, item-aware playback proof);
     # no other static bytes changed.
-    "/approval.js": "af8c8517ec62e9ee8bc82aa9804e2656c722c690164c07709c1e1e32f70c8c8d",
+    # PN-06 S4: approval.js cardModel carries the additive highlight
+    # fields (destructive/reason); app.js paints the .ap-reason line and
+    # the .ap-card.destructive highlight (styles + approval.destructive_
+    # reason key in index.html/both i18n).
+    "/approval.js": "3102929d8dffdad4274c37a8760ceab0afb83f8f298a17363f8832b604bc5431",
     "/consult.js": "fc2e4d18c206164fcec7a8baf2be1697e5b6d86152ed12c432169a70c1113bc4",
     "/endpointing.js": "7f5b6e58ecbae33f3134625fb242e6f5b5001c579714ad79cddb18f4044eb9f8",
     "/vad.js": "0bb7e5891c2da564aa1ab88b763a6d85381f374b0ed4c90e8eab498b4ffe2cad",
@@ -299,8 +303,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "15cdafe743e14f392776b26a2c6a34880490ef81dff534bba066dcdfa961ec27",
-    "/i18n/es.js": "99fc7aaf7293d3f0f1be08e78d572745894bb1c5cbe16ee71f8ad6904597cc89",
+    "/i18n/en.js": "caec396ae0a5a88e0fd1af3192c1c144d0ce235315e6c33fa8aca7a636c3b715",
+    "/i18n/es.js": "be46b603dc1d0df8a57459dbe8dc2164df01cd1164a258c6ee6764a73421692b",
     "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",

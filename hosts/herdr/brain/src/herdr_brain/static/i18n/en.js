@@ -469,6 +469,7 @@
     "approval.edit": "✏️ Edit",
     "approval.redict": "🎙 Re-dictate",
     "approval.cancel": "✕ Cancel",
+    "approval.destructive_reason": "⚠️ Destructive: {reason}",
     "approval.sending": "📤 Sending…",
     "approval.expired": "⏱ Time ran out",
     "approval.create": "🆕 Create panel",

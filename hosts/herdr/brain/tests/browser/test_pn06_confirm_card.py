@@ -240,6 +240,7 @@ def test_composer_card_controls_inside_viewport_and_44px(composer):
     for ctrl in geo["ctrls"]:
         assert ctrl["w"] >= 44 and ctrl["h"] >= 44, ctrl
         assert ctrl["top"] >= 0 and ctrl["bottom"] <= geo["vh"]
+    print("PN06_CARD_LAYOUT", geo)
 
 
 # ── free-text dialog answer ──────────────────────────────────────────────

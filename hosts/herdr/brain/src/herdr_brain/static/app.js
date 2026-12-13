@@ -8337,6 +8337,12 @@
     text.className = "ap-text";
     el.appendChild(text);
 
+    /* PN-06 S4: a destructive gate says why — the reason line under the
+     * text (hidden unless the payload carries destructive_reason). */
+    var reason = document.createElement("div");
+    reason.className = "ap-reason hidden";
+    el.appendChild(reason);
+
     /* Create variant (payload.tool === "create_session"): labelled rows
      * for the frozen panel spec; hidden on send gates. */
     var createRows = document.createElement("div");
@@ -8385,6 +8391,7 @@
 
     var card = {
       el: el, title: title, ring: ring, ringNum: ringNum, text: text,
+      reason: reason,
       createRows: createRows, agentRowV: agentRow.value, titleRowV: titleRow.value,
       taskRowV: taskRow.value,
       dict: dict, editBox: editBox, editArea: editArea, actions: actions,
@@ -8485,6 +8492,19 @@
     }
     approvalCard.text.classList.toggle("hidden", isCreate);
     approvalCard.createRows.classList.toggle("hidden", !isCreate);
+    /* PN-06 S4: the card highlights a gate that carries
+     * destructive_reason and shows it (the reason is data, painted as
+     * a text node; a non-destructive gate keeps the exact previous
+     * paint). */
+    var gateModel = window.ApprovalFlow.cardModel(g);
+    var reasonLine = gateModel.reason
+      ? t("approval.destructive_reason", { reason: gateModel.reason })
+      : "";
+    if (approvalCard.reason.textContent !== reasonLine) {
+      approvalCard.reason.textContent = reasonLine;
+    }
+    approvalCard.reason.classList.toggle("hidden", !gateModel.reason);
+    approvalCard.el.classList.toggle("destructive", gateModel.destructive);
     /* Countdown ring: warn wedge shrinks with the remaining window. */
     var pct = Math.max(0, Math.min(100, Math.round((remaining / (total || 60)) * 100)));
     approvalCard.ring.style.setProperty("--ap-pct", pct + "%");

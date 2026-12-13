@@ -945,6 +945,9 @@ test("cardModel(): create payload renders heading + Agente/Título/Tarea rows", 
     { label: "Tarea", value: "corre los tests del modulo de auth" }
   ]);
   assert.equal(model.editable, "corre los tests del modulo de auth");  // task is editable
+  // PN-06 S4 (additive): a gate without destructive_reason is not highlighted.
+  assert.equal(model.destructive, false);
+  assert.equal(model.reason, "");
 });
 
 test("cardModel(): send payload keeps the send shape (editable text, no rows)", () => {
@@ -953,10 +956,24 @@ test("cardModel(): send payload keeps the send shape (editable text, no rows)", 
   assert.equal(model.heading, null);
   assert.deepEqual(model.rows, []);
   assert.equal(model.editable, "arregla el bug del login");
+  assert.equal(model.destructive, false);
+  assert.equal(model.reason, "");
+});
+
+test("cardModel(): a destructive_reason gate is highlighted and carries the reason", () => {
+  const reason = "rm -r (borrado recursivo)";
+  const send = cardModel({ ...GATE, destructive_reason: reason });
+  assert.equal(send.destructive, true);
+  assert.equal(send.reason, reason);
+  const create = cardModel({ ...GATE_CREATE, destructive_reason: reason });
+  assert.equal(create.destructive, true);
+  assert.equal(create.reason, reason);
 });
 
 test("cardModel(): null-ish gate degrades to the send shape", () => {
+  // PN-06 S4: the model gains exactly the two additive highlight fields.
   assert.deepEqual(cardModel(null), {
-    variant: "send", heading: null, rows: [], editable: ""
+    variant: "send", heading: null, rows: [], editable: "",
+    destructive: false, reason: ""
   });
 });
