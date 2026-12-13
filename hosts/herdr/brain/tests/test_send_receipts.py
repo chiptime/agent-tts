@@ -608,7 +608,9 @@ def test_discard_keeps_typed_when_the_text_survives():
 def test_stop_sends_the_recipe_and_verifies_the_turn_ended():
     """S2: the sent keys alone are never the verdict — ``stopped`` rides
     the pane leaving its running state (herdr ``agent wait``), which the
-    route waits for within VERIFIED_STOP_WAIT_MS."""
+    route waits for within the harness's own window (PN-12 S2: claude's
+    measured window, 8000 ms; every other harness keeps the 3000 ms
+    default, pinned in tests/test_stop_window.py)."""
     mux = ScriptedMux(
         [_agent(agent="claude", status="working")],
         screens=["work"],
@@ -619,7 +621,7 @@ def test_stop_sends_the_recipe_and_verifies_the_turn_ended():
     assert result["keys"] == ["esc"]
     assert result["detail"]
     assert mux.key_calls == [("w1:p2", ["esc"])]
-    assert mux.wait_calls == [("w1:p2", "idle", VERIFIED_STOP_WAIT_MS)]
+    assert mux.wait_calls == [("w1:p2", "idle", 8_000)]
 
 
 def test_stop_dialog_open_refuses_without_keys():

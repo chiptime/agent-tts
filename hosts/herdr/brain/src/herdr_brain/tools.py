@@ -61,7 +61,6 @@ from .pane_model import (
 from .quotas import QuotaService, format_reset
 from .send_receipts import (
     STOP_ENDED_STATUSES,
-    VERIFIED_STOP_WAIT_MS,
     classify_followup,
     classify_send,
     classify_stop,
@@ -70,6 +69,7 @@ from .send_receipts import (
     input_line,
     interrupt_recipe,
     steer_supported,
+    stop_window_ms,
 )
 from .history_view import (
     HISTORY_DEFAULT_LIMIT,
@@ -3701,7 +3701,7 @@ class BrainTools:
         # ── the evidence (S2): the mux's own state ends the claim chain
         status_after: Optional[str] = "idle"
         try:
-            self._herdr.agent_wait(pane_id, "idle", VERIFIED_STOP_WAIT_MS)
+            self._herdr.agent_wait(pane_id, "idle", stop_window_ms(target.agent))
         except HerdrError:
             # The state was not reached in time — one fresh read decides
             # between «still running» and «unreadable».
