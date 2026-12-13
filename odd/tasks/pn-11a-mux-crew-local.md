@@ -25,23 +25,34 @@ Out of scope: `static/`, `doctor.py`, `ops_cli.py`, `deploy/`, `approval.py`, `w
 
 ## Tasks
 
-- T1 (S1) — watcher cycle cache + `attach_cycle_job` seam; `CompositeMux.child_probes()` (declared mux/ deviation, see Log L2); `_mux_state_snapshot` in server.py; `/state` gains additive `mux` key from the cache; RED→GREEN in `tests/test_mux_state.py` + `tests/test_mux_composite.py`. Route: inline. Commit: feat(mux).
-- T2 (S2) — `CrewGateway.sweep_herd()` (short per-peer timeout) + `cached_herd()` (pending/fresh/unreachable + sweep age); `CrewClient.herd(timeout_s=...)`; `/herd` serves the cache; sweep attached as a watcher cycle job only when crew exists; hang-proof bound test; solo byte-identical pin. Route: inline. Commit: feat(crew).
-- T3 (S3) — `CREW_PROTOCOL_VERSION = 1` + `x-crew-protocol-version`; service refuses present-mismatch (typed 400 naming both versions, before routing incl. enrol); client sends the header and refuses mismatched answers (`CrewProtocolMismatch`); response header added in `create_crew_app`; `crew_call` maps the mismatch to a legible 502. Route: inline. Commit: feat(crew).
-- T4 (S4) — pins: solo `/herd` byte-identical (existing + explicit), existing `/state` fields pinned, watcher duties unchanged; focused suites; full unit/API suite; JS suite. Route: inline. No separate commit (pins live inside T1–T3 commits); evidence recorded here.
+- T1 (S1) — DONE, commit `609df8e`: watcher cycle cache (`CycleCache`) + `attach_cycle_job`/`run_cycle_jobs` seam; `CompositeMux.child_probes()` (declared mux/ deviation, Log L2); `_mux_state_snapshot` in server.py; `/state` additive `mux` key; cache on `app.state.mux_state_cache`. Route: inline. RED observed (ImportError), GREEN observed.
+- T2 (S2) — DONE, commit `eaced79`: `CrewGateway.sweep_herd()` (2.0 s per-peer ceiling) + `cached_herd()` (pending/fresh/unreachable + `sweep_age_s`); `CrewClient.herd(timeout_s=...)`; `/herd` serves the cache; sweep attached as a watcher cycle job only when crew exists and offers the seam (hasattr guard, commit `9bedd3b`); hang-proof bound test (<1 s cold+warm); solo byte-identical pin. Route: inline. RED observed, GREEN observed.
+- T3 (S3) — DONE, commit `1baa018`: `CREW_PROTOCOL_VERSION = 1` + `x-crew-protocol-version`; typed 400 refusal before routing/enrol; `CrewProtocolMismatch` on the client; response header in `create_crew_app`; `crew_call` 502 mapping; sweep treats mismatch as honest unreachable. Route: inline. RED observed (ImportError + 2 test-factor fixes), GREEN observed.
+- T4 (S4) — IN PROGRESS: focused suites green (321 passed); full unit/API 5766 passed / 1 failed — the 1 failure is `tests/test_crew_msg_wire.py::test_message_client_uses_existing_pinned_transport`, an OUT-OF-SURFACE test pinning the exact pre-S3 request-header dict (see Log L3, question sent to lead); JS `node --test tests/js/` 959 passed. Route: inline.
 
 ## Verification (commands + observed results, appended as run)
 
-(to be appended)
+- `uv run --extra dev python -m pytest tests/test_mux_state.py tests/test_mux_composite.py -q`: RED first (ImportError: CycleCache), then `60 passed` (one test-expectation fix: sorted capability cells order).
+- `uv run --extra dev python -m pytest tests/test_mux_state.py tests/test_mux_composite.py tests/test_server.py -q`: `175 passed`.
+- `uv run --extra dev python -m pytest tests/test_watcher.py -q`: `23 passed`.
+- `uv run --extra dev python -m pytest tests/test_crew_sweep.py tests/test_crew_integration.py tests/test_crew_aggregate.py -q`: `90 passed`.
+- `uv run --extra dev python -m pytest tests/test_crew_client.py tests/test_server.py -q`: `123 passed`.
+- `uv run --extra dev python -m pytest tests/test_crew_protocol.py -q`: RED first (ImportError: CrewProtocolMismatch), then `12 passed` (two tests initially missing the second auth factor — fixed by passing `PEER_DER`).
+- Focused set (service/client/integration/aggregate/sweep/protocol/mux_state/server/watcher/mux_composite): `321 passed` after updating the wire-bytes `_Response` stub with the headers attribute (test_crew_integration.py, in surface).
+- Full unit/API: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e -q`: `2 failed, 5766 passed, 1 warning in 213.22s`. `test_gate_push` failure fixed in-code (commit `9bedd3b`, hasattr seam guard); `test_crew_msg_wire` failure is the out-of-surface pin (Log L3) — rerun pending after the lead's answer.
+- `node --test tests/js/`: `959 pass, 0 fail`.
+- No browser suite needed (no `static/` change — contract C1 respected).
 
 ## Verifier verdict per S#
 
 - S1: pending (verifier pending — lead dispatches)
 - S2: pending (verifier pending — lead dispatches)
 - S3: pending (verifier pending — lead dispatches)
-- S4: pending (verifier pending — lead dispatches)
+- S4: pending (verifier pending — lead dispatches; one out-of-surface test pin blocks the fully green suite, Log L3)
 
 ## Log
 
 - L1 (2026-12-11, operator): roadmap parity-next approved with wave 1; "los briefs SON el plan aprobado. Empieza ahora; no hace falta aprobar ningun plan en esta pestana." Milestone dispatched by the lead via herdr-fleet dossier (worker pn-muxcrew): contracts C1 (no `static/`), C2 (only worker touching `server.py`, limited to `/state`, `/herd`, watcher-cycle wiring), C4 fail-closed, C5 payloads additive only, C6 one commit per spec + independent verifier, C7 ODD mandatory, C8 no push/merge/restart. EXT-2 (two real machines) is the operator's validation session — not claimed here.
 - L2 (2026-12-13, worker): declared mux/ deviation for S1 — per-child reachability cannot be obtained from the public port without re-running probes or parsing the composite's human-readable `probe().detail`; added `CompositeMux.child_probes()` (one pass, reusing each child's own `probe()`; `probe()` now derives from it — no second probe run). This is the brief's allowed exception: "change them only if a fact cannot be obtained otherwise, and say so".
+- L3 (2026-12-13, worker): SURFACE CONFLICT, question sent to the lead. The full unit/API suite fails exactly one test: `tests/test_crew_msg_wire.py::test_message_client_uses_existing_pinned_transport` (line 42 pins the exact request-header dict `== {"authorization": ...}`), and that file is NOT in this milestone's allowed edit surfaces. S3 (approved brief) mandates the client sends `x-crew-protocol-version` on every `/crew/v1/*` call — the lead ruling itself says "Same-version traffic is unchanged apart from the added header", so this exact-dict pin cannot stay green. Proposed one-line fix (mechanical, preserves the test's purpose that authenticated identity travels outside the body): assert the authorization header instead of the whole dict; the version header is already pinned in `tests/test_crew_protocol.py::test_client_sends_the_version_header_on_every_call`. Waiting for the lead's authorization to touch that path (or for the lead to patch it).
+- L4 (2026-12-13, worker): commits on `feat/pn-11a-mux-crew-local`: `609df8e` (S1), `eaced79` (S2), `1baa018` (S3), `9bedd3b` (sweep-attach hasattr guard + maintainer doc `docs/mux-state-and-crew-sweep.md` + service route-table note). EXT-2 (two real machines) NOT executed here — it is the operator's validation session, per the brief.
