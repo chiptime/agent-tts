@@ -1519,6 +1519,23 @@ Anything else: connector returns nothing → screen fallback.
 
 ## Tests and smoke
 
+**Isolation rule (PN-23):** before ANY test command, point `HOME`, `TMPDIR`,
+`HERDR_BRAIN_STATE_DIR`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` at a short
+`mktemp -d` directory OUTSIDE the workspace (for example `/tmp/pn23`), e.g.:
+
+```bash
+export T=$(mktemp -d /tmp/pn23-XXXXXX)
+export HOME="$T/home" TMPDIR="$T" HERDR_BRAIN_STATE_DIR="$T/state"
+export XDG_CONFIG_HOME="$T/xdg-config" XDG_STATE_HOME="$T/xdg-state"
+```
+
+Why: some tests run the server entrypoint for real, and without this
+isolation `server.main()` writes its `daemon.pid` into
+`~/.local/state/herdr-brain/`, overwriting the live service pidfile with
+the pytest PID and producing false `FAIL daemon` reports. Keep the temp
+path short: a long `TMPDIR` breaks the hook-permission socket tests
+(`AF_UNIX` path limit).
+
 ```bash
 .venv/bin/python -m pytest -q        # unit tests; ALL herdr/herdr-tts subprocess mocked
 scripts/smoke_readonly.sh           # live READ-ONLY checks only, never sends prompts

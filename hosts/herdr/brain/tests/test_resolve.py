@@ -7,6 +7,7 @@ bash launchers carry the identical ``herdr_resolve_*`` mirror block.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -293,8 +294,18 @@ class TestBrainPortKnob:
         cfg_dir = tmp_path / "herdr-brain"
         cfg_dir.mkdir()
         (cfg_dir / "config.env").write_text("HERDR_BRAIN_PORT=9005\n")
+        state_dir = tmp_path / "state"
+        fake_home = tmp_path / "home"
         monkeypatch.delenv("HERDR_BRAIN_PORT", raising=False)
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        # PN-23/S1: main() writes daemon.pid into settings.state_dir, and
+        # load_settings resolves state_dir from HERDR_BRAIN_STATE_DIR else the
+        # HOME-based default (~/.local/state/herdr-brain). Isolating only the
+        # config dir made this test rewrite the operator's live service pidfile.
+        # Pin the state dir to the temporary directory AND fake HOME, then
+        # prove the pid file landed under the state dir and nowhere else.
+        monkeypatch.setenv("HERDR_BRAIN_STATE_DIR", str(state_dir))
+        monkeypatch.setenv("HOME", str(fake_home))
         monkeypatch.setenv("HERDR_BRAIN_HOST", "127.0.0.1")
         monkeypatch.setenv("GLM_API_KEY", "test-key")
         received = {}
@@ -303,3 +314,10 @@ class TestBrainPortKnob:
         server.main()
         assert received["app"].brain_port == received["port"] == 9005
         assert received["host"] == "127.0.0.1"
+        pid_file = state_dir / "daemon.pid"
+        assert pid_file.read_text() == f"{os.getpid()}\n"
+        default_under_home = fake_home / ".local" / "state" / "herdr-brain" / "daemon.pid"
+        assert not default_under_home.exists(), (
+            "the server entrypoint must never write the daemon.pid under $HOME "
+            "when HERDR_BRAIN_STATE_DIR points elsewhere"
+        )
