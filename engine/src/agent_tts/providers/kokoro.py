@@ -410,14 +410,23 @@ class KokoroTTSProvider(TTSProvider):
 
     @staticmethod
     def _floats_to_wav(raw_f32: bytes, sample_rate: int = 24000) -> bytes:
-        """Converts little-endian float32 PCM samples into a 16-bit WAV file."""
+        """Converts little-endian float32 PCM samples into a 16-bit WAV file.
+
+        Vectorized with numpy (PN-31 S2): the historical per-sample Python
+        loop cost seconds per long render on this box. The output is
+        byte-identical to that loop (pinned by the golden test): clip to
+        [-1, 1], NaN -> 1.0 (Python's min/max chain mapped NaN to 1.0),
+        scale by 32767 in float64 (Python-float math), then truncate
+        toward zero into int16 (C cast, like ``int()``).
+        """
+        import numpy as np  # arrives with onnxruntime (the 'kokoro' extra)
+
         count = len(raw_f32) // 4
-        floats = struct.unpack(f"<{count}f", raw_f32[: count * 4])
-        pcm = bytearray(count * 2)
-        for i, sample in enumerate(floats):
-            clamped = max(-1.0, min(1.0, sample))
-            pcm[i * 2 : i * 2 + 2] = struct.pack("<h", int(clamped * 32767))
-        data = bytes(pcm)
+        floats = np.frombuffer(raw_f32[: count * 4], dtype="<f4")
+        clipped = np.clip(floats, -1.0, 1.0)
+        clipped = np.where(np.isnan(clipped), 1.0, clipped)
+        pcm = (clipped.astype(np.float64) * 32767.0).astype("<i2")
+        data = pcm.tobytes()
         header = b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE"
         header += b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, sample_rate, sample_rate * 2, 2, 16)
         header += b"data" + struct.pack("<I", len(data))
