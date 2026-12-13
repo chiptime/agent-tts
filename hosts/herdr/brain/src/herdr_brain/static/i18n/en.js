@@ -19,9 +19,16 @@
     /* ---- header ---- */
     "header.pane_picker_title": "Switch conversation",
     "header.connecting": "connecting…",
+    "header.locked": "blocked: pair this device",
+    "header.offline": "no network",
     "header.settings_title": "Settings",
     "header.mute_title": "Mute announcements",
     "header.voice_unlock": "🔊 Enable voice",
+
+    /* ---- settings sheet sections (PN-01 S4) ---- */
+    "settings.section_identity": "Identity",
+    "settings.section_prefs": "Preferences",
+    "settings.section_system": "System status",
 
     /* ---- call ---- */
     "call.start": "📞 Call",
@@ -73,6 +80,7 @@
     "reply.steering": "Injecting into the running turn…",
     "reply.destructive_confirm": "This send looks destructive: {match}.\n\n{text}\n\nSend anyway?",
     "reply.fail": "Could not send: {detail}",
+    "reply.fail_locked": "Could not send: pair this device",
     "reply.fail_offline": "Could not send: no connection to the brain",
     "reply.followup_fail": "Could not complete: {detail}",
     "reply.followup_fail_offline": "Could not complete: no connection to the brain",
@@ -155,12 +163,18 @@
     "permission.always_toast": "Permission granted always",
     "permission.reject_toast": "Permission denied",
     "permission.sent_toast": "Permission sent",
+    "permission.fail": "Could not answer: {detail}",
+    "permission.fail_locked": "Could not answer: pair this device",
+    "permission.fail_offline": "Could not answer: no connection to the brain",
 
     /* ---- held Claude hook permission (f7e S3) ---- */
     "holdpermission.title": "Claude permission waiting",
     "holdpermission.allow": "Allow",
     "holdpermission.deny": "Deny",
     "holdpermission.more": "more waiting",
+    "hold.fail": "Could not answer: {detail}",
+    "hold.fail_locked": "Could not answer: pair this device",
+    "hold.fail_offline": "Could not answer: no connection to the brain",
 
     /* ---- cockpit tabs ---- */
     "tabs.aria": "Agent views",
@@ -465,7 +479,9 @@
     "quotas.unavailable": "No quota data right now",
     "quotas.stale": "Cached data — it may be out of date",
     "quotas.fail": "Could not load the quotas — no connection",
+    "quotas.locked": "Quotas locked: pair this device",
     "quotas.refetch_fail": "Not refreshed — no connection (showing the last data)",
+    "quotas.refetch_locked": "Not refreshed — the device is locked (showing the last data)",
     "quotas.resets": "Resets {when}",
     "quotas.cost_today": "{amount} today",
     "quotas.cost_month": "{amount} month",
@@ -481,7 +497,9 @@
     "load.unavailable": "Host load not available on this machine",
     "load.waiting": "Waiting for the monitor's first sample…",
     "load.fail": "Could not load the host load — no connection",
+    "load.locked": "Host load locked: pair this device",
     "load.refetch_fail": "Not refreshed — no connection (showing the last data)",
+    "load.refetch_locked": "Not refreshed — the device is locked (showing the last data)",
     "load.alerts": "⚠ {active}/{configured} active alerts",
     "themes.title": "Themes",
     "themes.refresh_title": "Refresh themes",
@@ -489,6 +507,7 @@
     "themes.default": "Default",
     "themes.default_title": "Back to the base theme (light/dark)",
     "themes.fail": "Could not load the theme catalog — no connection",
+    "themes.locked": "Themes locked: pair this device",
     "themes.local_title": "Active on this device only — not in the server catalog",
     "themes.export": "Export active",
     "themes.export_title": "Download the active theme as .json",

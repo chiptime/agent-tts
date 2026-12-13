@@ -1457,6 +1457,110 @@
   var pollUnreachable = false;
   var paintOfflineBanner = function () {};
 
+  /* @header-state-pure-start */
+  /* PN-01 S1: the header picker label is a tiny machine over the poll
+   * evidence. Boot = "connecting" (the HTML default); a pairing 403
+   * = "locked" (the server answered, the device is the problem); two
+   * consecutive transport failures = "offline"; fresh herd data =
+   * "ready" (renderHerd paints the data label itself — apply() must
+   * not fight it). Locked is the more specific verdict: a 403 proved
+   * the server answers, so a later transport failure keeps "locked"
+   * until a success clears it. apply(state, label) is the only seam
+   * the wiring fills; no DOM beyond it. */
+  function createHeaderState(apply) {
+    var state = "connecting";
+    var dataLabel = null;
+    function set(next) {
+      if (state === next) return;
+      state = next;
+      apply(next, dataLabel);
+    }
+    return {
+      state: function () { return state; },
+      locked: function () { set("locked"); },
+      offline: function () {
+        if (state === "locked") return;
+        set("offline");
+      },
+      ready: function (label) {
+        if (typeof label === "string" && label) dataLabel = label;
+        if (state === "ready") {
+          /* renderHerd repaints the label itself; re-emit only so an
+           * observer hears the label change on the same state. */
+          if (arguments.length > 0) apply("ready", dataLabel);
+          return;
+        }
+        set("ready");
+      },
+      label: function () { return dataLabel; },
+      /* PN-01 D1: re-emit the CURRENT verdict, unchanged. A locale change
+       * repaints the static chrome (data-i18n) over this label, so the
+       * wiring asks for the same state again — in the new language. It
+       * never moves the state, so repeated 403s (whose locked() is a
+       * same-state no-op) cannot leave a stale label behind. */
+      repaint: function () { apply(state, dataLabel); },
+    };
+  }
+  /* @header-state-pure-end */
+
+  /* @lock-backoff-pure-start */
+  /* PN-01 S2: while the device is locked (repeated pairing 403s), the
+   * 5s state beat skips its fetches on an exponential schedule and
+   * returns to the normal cadence on the first success (or pairing).
+   * The model counts BEATS, not endpoint failures: one refused beat is
+   * one fail(). The first two refused beats keep the normal beat (the
+   * pairing offer may still be settling); from the third on the budget
+   * doubles 1, 2, 4, 8 — capped at 8 (40s of quiet at the 5s beat,
+   * roughly one fetch attempt per minute instead of twelve). */
+  function backoffBeats(failures) {
+    if (failures <= 2) return 0;
+    return Math.min(8, Math.pow(2, failures - 3));
+  }
+  function createLockBackoff() {
+    var failures = 0;
+    var skipsLeft = 0;
+    return {
+      failures: function () { return failures; },
+      fail: function () {
+        failures += 1;
+        skipsLeft = backoffBeats(failures);
+      },
+      ok: function () {
+        failures = 0;
+        skipsLeft = 0;
+      },
+      /* True when this beat must not fetch; each blocked beat consumes
+       * one skip from the budget armed by the last refusal. */
+      skipBeat: function () {
+        if (skipsLeft > 0) {
+          skipsLeft -= 1;
+          return true;
+        }
+        return false;
+      },
+      skipsLeft: function () { return skipsLeft; },
+    };
+  }
+  /* @lock-backoff-pure-end */
+
+  /* PN-01 wiring: one header machine + one beat gate, fed by the SAME
+   * poll evidence the diagnostics already classify (markPollError /
+   * markPollOk). beatRefused dedupes the five endpoints of one beat
+   * into a single fail(). */
+  var headerState = createHeaderState(function (state, label) {
+    paintHeaderState(state, label);
+  });
+  var lockBackoff = createLockBackoff();
+  var beatRefused = false;
+
+  function paintHeaderState(state) {
+    if (state === "ready") return;  // renderHerd owns the data label
+    panePickerLabel.textContent =
+      state === "locked" ? t("header.locked") :
+      state === "offline" ? t("header.offline") :
+      t("header.connecting");
+  }
+
   function noteServerReachable() {
     pollNetworkFailures = 0;
     if (pollUnreachable) {
@@ -1467,6 +1571,7 @@
 
   function markPollOk() {
     noteServerReachable();
+    lockBackoff.ok();  // PN-01 S2: a success returns the beat to normal
     diag.lastPoll = new Date();
     diag.errorKey = "diag.none";
     renderDiag();
@@ -1477,14 +1582,26 @@
     diag.lastPoll = new Date();
     diag.lastError = scope + ": " + msg;
     renderDiag();
-    if ((scope === "view" || scope === "conversación" || scope === "herd") &&
-        msg.indexOf("HTTP ") !== 0) {
-      pollNetworkFailures += 1;
-      if (pollNetworkFailures >= 2 && !pollUnreachable) {
-        pollUnreachable = true;
-        paintOfflineBanner();
+    if (scope !== "view" && scope !== "conversación" && scope !== "herd") return;
+    var status = msg.indexOf("HTTP ") === 0 ? parseInt(msg.slice(5), 10) : null;
+    if (status === 403) {
+      /* PN-01 S1: a pairing refusal is NOT an outage — the header says
+       * locked, and the beat gate arms its back-off. Once per beat: the
+       * five endpoints of one beat refuse together. */
+      headerState.locked();
+      if (!beatRefused) {
+        beatRefused = true;
+        lockBackoff.fail();
       }
+      return;
     }
+    if (status !== null) return;  // server errors are not connectivity
+    pollNetworkFailures += 1;
+    if (pollNetworkFailures >= 2 && !pollUnreachable) {
+      pollUnreachable = true;
+      paintOfflineBanner();
+    }
+    if (pollNetworkFailures >= 2) headerState.offline();
   }
 
   function renderDiag() {
@@ -2361,6 +2478,11 @@
   }
 
   var lastHerd = [];
+  /* PN-01 D1: true once a REAL /herd answer has been rendered — even an
+   * empty one. lastHerd starts as an empty array, so it cannot tell "no
+   * panes" from "no answer yet"; only this flag can, and only a real
+   * answer may paint the picker label or mark the header ready. */
+  var herdKnown = false;
   var lastPeers = [];
   var lastPending = { detected: false };
   var lastPendingSignal = null;
@@ -2694,9 +2816,20 @@
       for (i = 0; i < ordered.length; i++) convList.appendChild(ordered[i]);
     }
     /* Picker trigger label: the effective pane's display name, with the
-     * workspace as a gray tail ("name · workspace"). */
-    var label = pickerName || "sin agente";
-    if (panePickerLabel.textContent !== label) panePickerLabel.textContent = label;
+     * workspace as a gray tail ("name · workspace"). PN-01 D1: only a
+     * REAL /herd answer may paint it. Without one (locked or offline at
+     * boot) the header holds its state label instead: the locale
+     * subscriber re-renders through here right after the static chrome
+     * repainted "conectando…" over it, and the "sin agente" fallback
+     * would both lie to the operator and flip the state to ready — and
+     * the back-off may skip the beat that would have corrected it. */
+    if (herdKnown) {
+      var label = pickerName || "sin agente";
+      if (panePickerLabel.textContent !== label) panePickerLabel.textContent = label;
+      headerState.ready(label);  // PN-01 S1: fresh herd data = paired/ready
+    } else {
+      headerState.repaint();
+    }
     if (panePickerSub.textContent !== pickerSub) panePickerSub.textContent = pickerSub;
     panePickerSub.classList.toggle("hidden", !pickerSub);
     renderGlanceLabel();       // lastHerd just refreshed: recompute name
@@ -3028,7 +3161,13 @@
           function (body) { return body && body.detail; },
           function () { return null; }
         ).then(function (detail) {
-          showToast(t("reply.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }), 6000);
+          /* PN-01 S3: a pairing 403 names the lock, not a generic error. */
+          showToast(
+            resp.status === 403
+              ? t("reply.fail_locked")
+              : t("reply.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
+            6000
+          );
           /* POST-13B: a rejected reply feeds the failure streak. */
           recordSendOutcome(paneId, false);
         });
@@ -3591,11 +3730,18 @@
           function (body) { return body && body.detail; },
           function () { return null; }
         ).then(function (detail) {
-          showToast("No se pudo responder: " + (typeof detail === "string" ? detail : "error " + resp.status), 6000);
+          /* PN-01 S3: the copy names the real cause and rides t() —
+           * never a hard-coded Spanish literal. */
+          showToast(
+            resp.status === 403
+              ? t("permission.fail_locked")
+              : t("permission.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
+            6000
+          );
         });
       })
       .catch(function () {
-        showToast("No se pudo responder: sin conexión con el brain", 6000);
+        showToast(t("permission.fail_offline"), 6000);
       })
       .then(function () { setPermissionBusy(false); });
   }
@@ -3762,13 +3908,15 @@
           function () { return null; }
         ).then(function (detail) {
           showToast(
-            "No se pudo responder: " + (typeof detail === "string" ? detail : "error " + resp.status),
+            resp.status === 403
+              ? t("hold.fail_locked")
+              : t("hold.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
             6000
           );
         });
       })
       .catch(function () {
-        showToast("No se pudo responder: sin conexión con el brain", 6000);
+        showToast(t("hold.fail_offline"), 6000);
       })
       .then(function () {
         holdsBusy = false;
@@ -6282,6 +6430,7 @@
          * solo answers the plain list. Unwrap the object so the renderer
          * keeps its array contract — remote panes and unreachable peers
          * must be visible, never swallowed as "not an array". */
+        herdKnown = true;  // PN-01 D1: a real /herd answer, even an empty one
         if (herd && !Array.isArray(herd) && Array.isArray(herd.panes)) {
           safeRender("herd", renderHerd, herd.panes, herd.peers || []);
           return;
@@ -6294,6 +6443,12 @@
   }
 
   function refreshState() {
+    /* PN-01 S2: while locked, refused beats back off; a skipped beat
+     * costs no fetch at all. The poller keeps its normal arm — only the
+     * fetches pause — so pairing (ok() from markPollOk / onPaired)
+     * restores the full cadence on the very next tick. */
+    if (lockBackoff.skipBeat()) return;
+    beatRefused = false;
     refreshHerd();
     refreshView();
     refreshConversation();
@@ -7737,6 +7892,10 @@
       sessionStorage: sessionStorage,
       onPaired: function () {
         showToast(t("pair.paired_toast"), 4000);
+        /* PN-01 S2: pairing is the definitive unlock — clear the beat
+         * gate NOW and fetch once instead of waiting out the back-off. */
+        lockBackoff.ok();
+        refreshState();
         /* B1: the claim stored a NEW credential — the SSE transport
          * must carry it from here on (the boot source was built bare,
          * or on the expired token that opened the pair form). */

@@ -139,7 +139,13 @@ EXPECTED_DIGESTS = {
     # a pending purge completes at boot before the first refresh, and
     # both i18n gain pair.revoked_status/revoked_hint. pairing.js also
     # changed (the purge flow) but was never pinned here.
-    "/": "b7e9bac125c333690010f05cd443265fe7c15bf6455b9255f6d6517eadfb3df3",
+    # Re-pinned for PN-01 (first run): index.html reorders Ajustes with
+    # the identity section (pairing + push) first; app.js adds the
+    # header locked/offline states and the locked-beat back-off;
+    # pairing.js reveals the pairing form on an offer; settings.js
+    # classifies the pairing 403 (locked copy); both i18n gain the
+    # header/settings-section/locked-copy keys.
+    "/": "270e85bcc7c693e8388622a923dc7d4f30d7f7d30ab25e4f764a9291166f4da2",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -189,7 +195,11 @@ EXPECTED_DIGESTS = {
     # aria-expanded honest on every rail/sheet state change.
     # POST-06B: re-pinned for the multiselect card (same-fingerprint
     # mark re-sync + disabled walk row) — see /dialogs.js below.
-    "/app.js": "e4dea93eff9edaceadae340eb72a8f0050acae766101051ebd229c3d308c65e5",
+    # PN-01 correction 2 (D1): renderHerd paints the picker label only
+    # after a real /herd answer and re-asserts the header state
+    # otherwise (headerState.repaint) — a locale change on a locked or
+    # offline device keeps its verdict instead of «sin agente».
+    "/app.js": "44bc21500e9452e8a85f378d84f3d38d29b8516683a5cf89e5b023631a362be7",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -232,9 +242,9 @@ EXPECTED_DIGESTS = {
     # Re-pinned for W3-P2: the tabs.files and files.* keys (the
     # «Ficheros» workspace tab label, toolbar, empty/binary/truncated
     # notices and the diff viewer copy).
-    "/i18n/en.js": "1ab0a72fceb8441f110421d1d0f2606002c23a662cdb360b2101f4559042a076",
-    "/i18n/es.js": "2379aa2b1830fa13d17725ab0f114733d789b0c44eefa58043be6d7a63074e17",
-    "/settings.js": "a7f9d9d678415362f71d4e7eb6c9980b7790ae659d79c2783a2a11875f158191",
+    "/i18n/en.js": "158535e7228a471637cd28c6bd1e12e73983248b454d383fc25c399e199ae414",
+    "/i18n/es.js": "fd21279c750d3999329cd06ff8d0f5234e5464962ba3c35612da7c3c7931d742",
+    "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",
     # On-demand static assets (not fetched at boot, pinned so any byte edit
@@ -246,7 +256,10 @@ EXPECTED_DIGESTS = {
     "/manifest.webmanifest": "0a5003e58a1b593a788fbd617f85c798fc3c3227cc25ef7dff77ba1b0f613f2d",
     "/mermaid-viewer.js": "b16ac6613a5634565e1ea2fe9b97000844376df25e788fdcc701d225fc389a6f",
     "/mermaid.min.js": "b8252d96d67fcbb2cc4885fc0c9c64454165f5456880ceb8e92819b8bc015e1c",
-    "/pairing.js": "76866243399e02ffa10da38ca427562389e1f421f88fbcc66721e9606cf7a6ff",
+    # PN-01 correction 2 (D2): pairing.js re-reveals the form on every
+    # render while an offer is pending (a late boot /devices answer used
+    # to rebuild the card and drop the focus off the code input).
+    "/pairing.js": "e3ae1c584ba282050c908eb953ccda7e39fa5d153094b9a54866e05dd6f9ec03",
     "/stream-uplink.js": "b6219ada4a8f5753cdd3608b6e5733eba477f0027c79811b00914c85230f2324",
     "/stream-worklet.js": "af0ce65c1775eac8babad1c6727c345b30c59906581edd4f07d70ac8d2b61eec",
     "/tts-engine.js": "f7e024a9b95b9006f33dc469e0e8b5f124a5eee03a77c535d4eed0b6b838b911",

@@ -472,3 +472,58 @@ test("a failed re-fetch over live data paints a visible notice (S8)", async () =
   /* the last good payload stays on screen under the notice */
   assert.ok(find(made.quotasBox(), "quota-name"));
 });
+
+/* ---- PN-01 S3: a pairing 403 is never "sin conexión" ---- */
+
+function lockedTranslator(key) {
+  return {
+    "quotas.title": "AI quotas",
+    "load.title": "Host load",
+    "quotas.locked": "QUOTAS-LOCKED",
+    "quotas.fail": "QUOTAS-OFFLINE",
+    "quotas.refetch_locked": "QUOTAS-REFETCH-LOCKED",
+    "quotas.refetch_fail": "QUOTAS-REFETCH-OFFLINE",
+    "load.locked": "LOAD-LOCKED",
+    "load.fail": "LOAD-OFFLINE",
+  }[key] || null;
+}
+
+test("a pairing 403 paints the locked line, never the offline line", async () => {
+  const made = makeCards(lockedTranslator);
+  made.http.responder.queue = [
+    { status: 403, json: { detail: "dispositivo no emparejado" } },
+    { status: 403, json: { detail: "dispositivo no emparejado" } },
+  ];
+  await made.cards.refresh();
+  assert.equal(made.cards.state().quotas.failed, true);
+  const line = find(made.quotasBox(), "push-status");
+  assert.ok(line, "the failure line is on the card");
+  assert.equal(line.textContent, "QUOTAS-LOCKED");
+  assert.equal(find(made.loadBox(), "push-status").textContent, "LOAD-LOCKED");
+});
+
+test("a 500 still paints the offline-class line (only 403 is locked)", async () => {
+  const made = makeCards(lockedTranslator);
+  made.http.responder.queue = [
+    { status: 500, json: { detail: "boom" } },
+    { status: 500, json: { detail: "boom" } },
+  ];
+  await made.cards.refresh();
+  assert.equal(find(made.quotasBox(), "push-status").textContent, "QUOTAS-OFFLINE");
+  assert.equal(find(made.loadBox(), "push-status").textContent, "LOAD-OFFLINE");
+});
+
+test("a locked refetch over live data paints the locked notice (S3)", async () => {
+  const made = makeCards(lockedTranslator);
+  queueOk(made.http);
+  await made.cards.refresh();
+  made.http.responder.queue = [
+    { status: 403, json: { detail: "dispositivo no emparejado" } },
+  ];
+  find(made.quotasBox(), "cards-refresh").dispatch("click", {});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const notice = find(made.quotasBox(), "cards-refetch-fail");
+  assert.ok(notice, "the notice is on the card");
+  assert.equal(notice.textContent, "QUOTAS-REFETCH-LOCKED");
+  assert.ok(find(made.quotasBox(), "quota-name"), "stale rows stay");
+});
