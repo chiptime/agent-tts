@@ -415,3 +415,38 @@ pruebas AC1–AC6 en Chrome Android y una decisión sobre el tamaño de revisió
 antes de abrir ninguna PR. La entrega 2 (identificación de la sesión, FR-09 y
 FR-10) y la entrega 3 (Web Push, FR-11 a FR-21) no se han implementado. La
 Fase 2 sigue siendo solo documental.
+
+## PN-10 — Push de gates de aprobación (2026-12-11)
+
+Un gate de aprobación que se abre (`ApprovalGateStore.propose`, los cinco
+tools) produce **exactamente un** Web Push con sus dos acciones (aprobar /
+rechazar) ligadas a su `gate_id`; cuando el gate deja de ser accionable
+(aprobado, rechazado, expirado, superado por un turno nuevo o cancelado con
+su turno), su notificación se retrae en su propio slot de colapso
+(`gate_tag`). `reprompt` y `patch` no envían ni retraen nada. Con push
+apagado (sin claves, store corrupto, sin suscripciones) no se envía nada y
+nada falla.
+
+- **Contrato del payload** (solo hechos de pantalla): `gate_id`, `tool`,
+  resumen acotado y enmascarado — se enmascara en el MOMENTO de encolar
+  (`secrets_mask.mask_text` ANTES de recortar a 200 caracteres): nada sin
+  máscara espera en la cola. Con el enmascarado apagado
+  (`HERDR_BRAIN_SECRET_MASKING=off`) el texto de la acción NO viaja: el
+  cuerpo es genérico y nombra solo el tool y el agente o pane, porque nada
+  puede probar que el texto está libre de secretos. El sender re-enmascara
+  en el wire como defensa en profundidad, nunca como garantía. Nunca un
+  bearer de dispositivo, token de aprobación, token de habla o request id.
+  El tap solo enfoca o abre `/?gate=<id>` — el contrato del Service Worker
+  no cambió (`sw.js` intacto); el consumo del deep link es de PN-08.
+- **Camino serial**: un gate se abre en el thread de un request `/ask`, pero
+  el push lo maneja el ciclo del watcher. El observer del store solo encola
+  en un feed (`_GateFeed`); `HerdNotifier.tick` dispara primero el vencido
+  perezoso del store (`ApprovalGateStore.expire_due`) y después
+  `WebPushService.tick` drena y despacha. Un gate resuelto ANTES de su
+  primer tick se envía y luego se retrae en el mismo slot. Nunca se despacha
+  network I/O desde el thread del request ni con el lock del store tomado.
+- **Advisory**: un fallo del push nunca cambia el estado del gate ni la
+  respuesta de una ruta de aprobación; las rutas, las guardas de carrera y
+  las líneas de auditoría son idénticas con o sin push. Un gate remoto (crew)
+  vive en su host dueño: solo ese host emite (el store del lead nunca lo
+  tuvo).

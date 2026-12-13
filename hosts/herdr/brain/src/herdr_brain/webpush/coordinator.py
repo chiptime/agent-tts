@@ -183,6 +183,70 @@ def send_track_payload(pane_id: str, label: str, state: str, error: Optional[dic
     }
 
 
+# -- approval gates (PN-10) ----------------------------------------------------
+
+#: Payload kind of an open gate's push. A NEW kind on purpose: the
+#: watcher's herd slot and the gate pushes are different facts. The
+#: Service Worker renders unknown kinds verbatim and reads the actions
+#: kind-agnostically, so its tap contract is unchanged.
+GATE_KIND = "gate"
+
+
+def gate_tag(gate_id: str) -> str:
+    """One collapse key per gate: a re-send for the same gate replaces,
+    it never stacks, and its retraction lands on the same slot.
+    ``bg-`` + 5 chars of base64url digest = 8 chars, a length
+    ``topic_sendable`` accepts (the same rules as :func:`cache_tag`)."""
+    digest = hashlib.sha256(f"gate:{gate_id}".encode("utf-8")).digest()
+    return "bg-" + base64.urlsafe_b64encode(digest).decode("ascii")[:5]
+
+
+def gate_proposed_payload(
+    gate_id: str,
+    tool: str,
+    summary: str,
+    pane_id: Optional[str] = None,
+    agent: Optional[str] = None,
+) -> dict:
+    """One open gate's payload: display facts ONLY.
+
+    The gate id, the tool, the masked-and-bounded summary and the pane
+    id when one exists — never a device bearer, approval token, speech
+    token or request id (the Service Worker holds no credentials; its
+    tap only opens ``/?gate=<id>``). ``summary`` must arrive already
+    masked and bounded from the facade; the sender masks again on the
+    wire as defence in depth."""
+    body = f"{agent or 'el agente'} · {tool}"
+    if summary:
+        body += f": {summary}"
+    return {
+        "v": PAYLOAD_VERSION,
+        "kind": GATE_KIND,
+        "gate_id": gate_id,
+        "tool": tool,
+        "pane_id": pane_id,
+        "title": "Aprobación pendiente",
+        "body": body,
+        "tag": gate_tag(gate_id),
+        "actions": _gate_actions(gate_id),
+    }
+
+
+def gate_closed_payload(gate_id: str) -> dict:
+    """Retract one gate's push: same per-gate slot, ``cleared`` kind —
+    the way attention notifications are retracted today. The gate id is
+    a display fact (the tap deep link), never a credential."""
+    return {
+        "v": PAYLOAD_VERSION,
+        "kind": "cleared",
+        "gate_id": gate_id,
+        "pane_id": None,
+        "title": "Aprobación resuelta",
+        "body": "La aprobación pendiente ya fue resuelta.",
+        "tag": gate_tag(gate_id),
+    }
+
+
 class NotificationCoordinator:
     """Owns the pending→outstanding lifecycle; emits (payload, topic)."""
 

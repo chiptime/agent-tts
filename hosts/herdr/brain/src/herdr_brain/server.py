@@ -1371,9 +1371,15 @@ class HerdNotifier:
     one failing backend should not take the other down with it).
     """
 
-    def __init__(self, push: Optional[WebPushService], msg: Optional[WalkyService]):
+    def __init__(self, push: Optional[WebPushService], msg: Optional[WalkyService],
+                 gate_tick: Optional[Callable[[], None]] = None):
         self._push = push
         self._msg = msg
+        # PN-10: drives the approval store's lazy expiry from THIS poll —
+        # a gate nobody touches still loses its notification on time.
+        # Must run before the push tick so the retraction it queues is
+        # dispatched in the same beat.
+        self._gate_tick = gate_tick
 
     def transition(self, pane_id, label, status, text=None, question=None,
                    gate_id=None) -> None:
@@ -1396,6 +1402,11 @@ class HerdNotifier:
             logger.warning("web push handled hook failed", exc_info=True)
 
     def tick(self, panes=()) -> None:
+        if self._gate_tick is not None:
+            try:
+                self._gate_tick()
+            except Exception:  # noqa: BLE001 — expiry is advisory for the poll
+                logger.warning("gate expiry tick failed", exc_info=True)
         if self._push is not None:
             try:
                 self._push.tick(panes=panes)
@@ -1787,7 +1798,32 @@ def create_app(
     # timer). Wall clock by design — the only domain comparable with
     # the opencode store's epochs and the receipts' created_at. The
     # notify hook rides the same HerdrNotifier fan-out as the watcher.
-    herd_notifier = HerdNotifier(push_service_, msg_service_)
+    # Gate pushes (PN-10): the approval store's observer hands gate
+    # lifecycle events to the push service's serial feed. The closure
+    # derives display facts from the SAME approval_payload the routes
+    # serve (never a second description of a gate) and can never fail a
+    # transition: it only enqueues — the watcher's tick dispatches, so
+    # the /ask turn that opens a gate waits for no push network I/O.
+    if push_service_ is not None:
+        def _gate_push_observer(gate: ApprovalGate, event: str) -> None:
+            try:
+                card = approval_payload(gate, cfg.approval_timeout_s)
+                push_service_.notify_gate_event(
+                    event,
+                    gate_id=card["gate_id"],
+                    tool=card["tool"],
+                    summary=str(card.get("text") or card.get("task") or ""),
+                    pane_id=card.get("pane_id"),
+                    agent=card.get("agent"),
+                )
+            except Exception:  # noqa: BLE001 — push is an advisory channel
+                logger.warning("gate push observer failed", exc_info=True)
+
+        approval_store.set_observer(_gate_push_observer)
+
+    herd_notifier = HerdNotifier(
+        push_service_, msg_service_, gate_tick=approval_store.expire_due
+    )
     send_tracker = SendTracker(notify=herd_notifier.send_track)
 
     # Held Claude hook permissions (parity-f7e S3): the broker the
@@ -2017,6 +2053,9 @@ def create_app(
     app.state.transcriber = transcriber
     app.state.live_transcriber = live_transcriber
     app.state.approval_store = approval_store
+    # PN-10: the notifier is the serial tick path the gate pushes ride —
+    # tests drive it directly instead of waiting on the watcher thread.
+    app.state.herd_notifier = herd_notifier
     app.state.call_context = call_context_store
     app.state.speech_jobs = speech_jobs
     app.state.sse_heartbeat_s = sse_heartbeat_s
