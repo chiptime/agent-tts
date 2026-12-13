@@ -4302,11 +4302,19 @@
      * While it holds the pane (capturing / reviewing / waiting) the
      * stepper IS the card; idle and aborted fall through to today's
      * plain card below. */
-    if (dialogWizard) dialogWizard.feed(structured, paneId);
+    var wizardNotice = dialogWizard
+      ? dialogWizard.feed(structured, paneId) : null;
     var wizardView = dialogWizard ? dialogWizard.view() : null;
     if (wizardView && wizardView.mode !== "idle" &&
         wizardView.mode !== "aborted") {
       paintWizardStepper(wizardView);
+      if (wizardNotice && wizardNotice.optionsChanged) {
+        /* PN-25 S1: the step's options changed underneath the operator
+         * and the marks were reset — say so where the decline line
+         * would appear, in the page language. Painted AFTER the
+         * stepper so the rebuild's own status clear cannot eat it. */
+        setDialogStatus(window.Dialogs.wizardOptionsChanged());
+      }
       if (dialogUnreadCard) dialogUnreadCard.classList.add("hidden");
       return true;
     }
@@ -4496,13 +4504,43 @@
     paintStructuredDialog(lastStructured);
   }
 
-  function paintWizardStepper(view) {
-    if (!dialogButtonsBox) return;
+  /* The stepper's paint identity: everything its DOM is a function of.
+   * PN-25 S3: the local marks are part of it (Back's enabled state is
+   * painted from canBack), so the marks revision rides beside the
+   * fingerprint — a repaint can never key a stale Back. */
+  function wizardPaintKey(view) {
     var paneId = replyKeys.getAttribute("data-pane") || "";
     var fingerprint = view.structured ? view.structured.fingerprint : "";
-    var identity = [
+    return [
       paneId, view.mode, view.current, view.steps, fingerprint,
+      view.marksRevision,
     ].join("|");
+  }
+
+  /* PN-25 S3: Back's enabled state follows the LOCAL marks, which move
+   * without any read (a pick, a toggle, typed text). Refresh it in
+   * place — no rebuild, so the row the operator tapped and any open
+   * free-text editor survive — and advance the stored paint identity so
+   * the next poll beat does not rebuild either. */
+  function refreshWizardBack() {
+    if (!dialogWizard || !dialogButtonsBox) return;
+    var view = dialogWizard.view();
+    var back = dialogButtonsBox.querySelector("button[data-wizard-back]");
+    if (back) {
+      if (view.canBack) {
+        back.disabled = false;
+        back.removeAttribute("title");
+      } else {
+        back.disabled = true;
+        back.title = window.Dialogs.wizardBackDisabledReason(view.backReason);
+      }
+    }
+    wizardPaintIdentity = wizardPaintKey(view);
+  }
+
+  function paintWizardStepper(view) {
+    if (!dialogButtonsBox) return;
+    var identity = wizardPaintKey(view);
     if (identity !== wizardPaintIdentity) {
       wizardPaintIdentity = identity;
       /* The plain card must fully rebuild whenever the wizard stops
@@ -4551,9 +4589,21 @@
           note.textContent = window.Dialogs.unavailableNote();
           button.appendChild(note);
         }
+      } else if (window.Dialogs.isMultiselect(view.structured)) {
+        /* PN-25 S4: the walk/submit row of a wizard multiselect
+         * (checked null) is not a checkbox — a dead checkbox-lookalike
+         * invites a tap that can never do anything. Render it disabled
+         * exactly like the plain card does; the step's Next is the
+         * commit affordance. */
+        button.disabled = true;
       }
       if (option.free_text === true) {
         button.setAttribute("data-free-text", "1");
+      }
+      if (dialogWizard.pickedIndex() === index) {
+        /* PN-25 S3: a rebuild keeps the radio mark the machine holds —
+         * the painted rows always match the local capture. */
+        button.setAttribute("aria-current", "true");
       }
       var label = document.createElement("span");
       label.textContent = option.label == null ? "" : String(option.label);
@@ -4639,6 +4689,8 @@
       if (dialogWizard.toggle(index)) {
         button.setAttribute(
           "aria-pressed", String(dialogWizard.isSelected(index)));
+        setDialogStatus("");
+        refreshWizardBack();
       }
       return;
     }
@@ -4647,13 +4699,15 @@
       return;
     }
     /* The pick is a radio: one row carries aria-current at a time. */
-    dialogWizard.pick(index);
+    if (!dialogWizard.pick(index)) return;
     var siblings = dialogButtonsBox.querySelectorAll(
       "button[data-wizard-index]");
     for (var i = 0; i < siblings.length; i++) {
       siblings[i].removeAttribute("aria-current");
     }
     button.setAttribute("aria-current", "true");
+    setDialogStatus("");
+    refreshWizardBack();
   }
 
   function runWizardSend(action) {
@@ -11043,15 +11097,16 @@
       return match ? { confirm: true, match: match } : { confirm: false };
     }
 
-    /* One client-minted request id per LAUNCH TAP (S2, doc 03 §4): the
-     * server registers it after every refusal passed and replays the
-     * cached response to a repeat, so a double-tap or a duplicated
-     * send of the same tap yields ONE tab. A network-failed tap mints
-     * a NEW id on the next tap — if the first attempt actually landed
-     * server-side, that retry may create a second tab; the receipt
-     * makes the common double-send case safe, not every retry. The
-     * uuid rides crypto.randomUUID when the context offers it and
-     * falls back to an ns-<time>-<rand> shape otherwise. */
+    /* One client-minted request id per LAUNCH OPERATION (S2, doc 03
+     * §4): the server registers it after every refusal passed and
+     * replays the cached response to a repeat, so a double-tap or a
+     * duplicated send of the same tap yields ONE tab. PN-17 S1 closes
+     * the old gap — a network-failed tap used to mint a NEW id on the
+     * next tap, so a retry could open a second tab: the hold in
+     * launchRequestId below now rides the SAME id until the outcome is
+     * known. Minting itself stays exactly as it was; the uuid rides
+     * crypto.randomUUID when the context offers it and falls back to an
+     * ns-<time>-<rand> shape otherwise. */
     function mintRequestId(uuidFn, nowMs, random) {
       try {
         var id = typeof uuidFn === "function" ? uuidFn() : null;
@@ -11079,6 +11134,38 @@
         retry: { session_id: sessionId, request_id: id },
         reused: false,
       };
+    }
+
+    /* PN-17 S1: a retried LAUNCH is one tab. The "Nueva sesión" tap
+     * decides the id exactly like a resume tap (S4): a retry of the
+     * SAME launch — same harness, folder, workspace, title and task —
+     * rides the SAME request id until the outcome is known, so a lost
+     * answer or an in-flight repeat reaches the server's receipt
+     * instead of opening a second tab. Any changed launch input mints
+     * fresh (a new explicit launch) and a malformed hold never freezes
+     * an id. The five compared fields are the exact body values the
+     * tap sends. */
+    function launchRequestId(retry, launch, uuidFn, nowMs, random) {
+      if (retry && launch && sameLaunchForm(retry.launch, launch) &&
+          typeof retry.request_id === "string" && retry.request_id) {
+        return { request_id: retry.request_id, retry: retry, reused: true };
+      }
+      var id = mintRequestId(uuidFn, nowMs, random);
+      return {
+        request_id: id,
+        retry: { launch: launch, request_id: id },
+        reused: false,
+      };
+    }
+
+    /* Exact equality on the five launch inputs; a missing field and an
+     * empty one differ, so a malformed hold can never fake a match. */
+    function sameLaunchForm(a, b) {
+      var keys = ["harness", "cwd", "workspace_id", "title", "task"];
+      for (var i = 0; i < keys.length; i++) {
+        if ((a && a[keys[i]]) !== (b && b[keys[i]])) return false;
+      }
+      return true;
     }
 
     /* Resume display rows (parity-f7c S3): the server already filtered
@@ -11114,6 +11201,7 @@
       taskGuard: taskGuard,
       mintRequestId: mintRequestId,
       resumeRequestId: resumeRequestId,
+      launchRequestId: launchRequestId,
       resumeRows: resumeRows,
     };
   }
@@ -11140,6 +11228,11 @@
    * flight) reuses it so the server's receipt answers instead of a
    * second launch; success, a sheet close or another row retires it. */
   var newResumeRetry = null;
+  /* PN-17 S1: the held { launch, request_id } of the last UNFINISHED
+   * launch attempt (the same shape a resume holds, keyed by the five
+   * launch inputs). A same-launch retry rides its id; a confirmed
+   * answer — success or refusal — or a sheet close retires it. */
+  var newLaunchRetry = null;
   var newArmedLaunchers = {};
   var NEW_ARM_TIMEOUT_MS = 3000;
   var nsModel = newSessionModel();
@@ -11188,8 +11281,10 @@
     newSheetOpen = false;
     setNewSheet(false);
     /* A closed sheet ends any resume operation: the next open+tap is a
-     * NEW explicit operation with a fresh request id (S4). */
+     * NEW explicit operation with a fresh request id (S4). The launch
+     * hold retires the same way (PN-17 S1): starting over mints fresh. */
     newResumeRetry = null;
+    newLaunchRetry = null;
     if (history.state && history.state.herdrNewSheet) history.back();  // pop our entry
     /* The ✚ opener left the header (2026-11-19): focus returns to the
      * conversation-sheet opener — the sheet's surviving entry point. */
@@ -11250,7 +11345,19 @@
       option.textContent = name;
       newHarnessSel.appendChild(option);
     }
+    /* PN-17 S2: a selection that vanished from the offer (opencode
+     * unstartable on this host) must not survive as a stale choice —
+     * the gate re-evaluates against what the sheet actually offers. */
+    var still = false;
+    for (var j = 0; j < newHarnessSel.options.length; j++) {
+      if (newHarnessSel.options[j].value === newSessionState.harness) {
+        still = true;
+        break;
+      }
+    }
+    if (!still) newSessionState.harness = "";
     newHarnessSel.value = newSessionState.harness || "";
+    updateNewLaunchGate();
   }
 
   function folderButton(entry) {
@@ -11619,6 +11726,27 @@
     )) return;
     var title = (newTitleInput.value || "").trim();
     newLaunchBtn.disabled = true;
+    /* PN-17 S1: the SAME launch rides the SAME request id until the
+     * outcome is known — a lost answer or an in-flight repeat reaches
+     * the server's receipt; any changed input mints fresh. */
+    var launchForm = {
+      harness: newSessionState.harness,
+      cwd: newSessionState.cwd,
+      workspace_id: newSessionState.workspaceId || "",
+      title: title || "",
+      task: taskText || "",
+    };
+    var op = nsModel.launchRequestId(
+      newLaunchRetry,
+      launchForm,
+      function () {
+        return window.crypto && window.crypto.randomUUID
+          ? window.crypto.randomUUID() : null;
+      },
+      Date.now(),
+      Math.random()
+    );
+    newLaunchRetry = op.retry;
     fetch("/session/new", withDeviceAuth({
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -11631,22 +11759,19 @@
         workspace_id: newSessionState.workspaceId || null,
         title: title || null,
         task: taskText || null,
-        /* Fresh per tap (S2): a repeat of this same request_id replays
-         * the first response server-side; see mintRequestId above. */
-        request_id: nsModel.mintRequestId(
-          function () {
-            return window.crypto && window.crypto.randomUUID
-              ? window.crypto.randomUUID() : null;
-          },
-          Date.now(),
-          Math.random()
-        ),
+        /* PN-17 S1: the held operation's id — the request shape is
+         * unchanged, only the id's lifetime grew past the tap. */
+        request_id: op.request_id,
       }),
     }))
       .then(function (resp) {
         if (resp.status === 200) return resp.json();
         maybeOfferPairing(resp);
         return resp.json().then(function (body) {
+          /* A parsed refusal is a CONFIRMED answer (PN-17 S1): the
+           * hold retires, the next tap mints fresh. Only an answer
+           * still unknown — network loss, unparsable body — keeps it. */
+          newLaunchRetry = null;
           if (resp.status === 422 && body && body.detail === "roots_unconfigured") {
             newSessionState.rootsConfigured = false;
             newSessionState.cwd = "";
@@ -11667,6 +11792,7 @@
       })
       .then(function (body) {
         if (!body) return;
+        newLaunchRetry = null;  /* parsed success ends the operation (PN-17 S1) */
         showToast(t("newsession.launched"), 4000);
         closeNewSheet();
         refreshHerd();  /* the new pane joins the conversation list */

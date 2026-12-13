@@ -271,6 +271,22 @@
     return { step: step, steps: steps };
   }
 
+  /* PN-25 S1: does the operator still see the SAME options? Same
+   * number of rows and the same label at every index — anything else
+   * (a changed label, a row added or removed) invalidates the local
+   * marks, because the index they name no longer says what it said. */
+  function sameStepOptions(a, b) {
+    var optionsA = (a && a.options) || [];
+    var optionsB = (b && b.options) || [];
+    if (optionsA.length !== optionsB.length) return false;
+    for (var i = 0; i < optionsA.length; i++) {
+      var labelA = optionsA[i] ? optionsA[i].label : null;
+      var labelB = optionsB[i] ? optionsB[i].label : null;
+      if (labelA !== labelB) return false;
+    }
+    return true;
+  }
+
   /* The stepper's state machine: PWA-side orchestration over the
    * EXISTING guarded answers. Each step is captured locally with the
    * same option/choices/text model; Next posts ONE step at a time as
@@ -295,6 +311,7 @@
     var error = "";
     var answers = [];       // one record per captured step, in step order
     var capture = null;     // {structured, fingerprint, pick, selection, freeText}
+    var marksRev = 0;       // PN-25 S3: bumps whenever the local marks move
 
     function reset() {
       mode = "idle";
@@ -303,13 +320,22 @@
       answers = []; capture = null;
     }
 
-    function abort(reason) {
+    /* PN-25 S2: the fingerprint of the screen that caused the abort.
+     * The stepper restarts only when a fresh step-1 wizard with a
+     * DIFFERENT fingerprint is on screen — the refused screen (the
+     * repaint re-feeds it after a 409) never restarts the machine. */
+    var abortedFingerprint = "";
+
+    function abort(reason, causeFingerprint) {
       mode = "aborted";
       error = reason;
+      abortedFingerprint = causeFingerprint != null
+        ? causeFingerprint : (capture ? capture.fingerprint : "");
       capture = null;
     }
 
     function seedCapture(structured) {
+      marksRev++;
       capture = {
         structured: structured,
         fingerprint: structured.fingerprint,
@@ -391,11 +417,14 @@
             onOk();
             return { ok: true };
           }
-          abort(result && result.status === 409 ? "changed" : "fail");
+          /* The refused capture's screen is the abort's cause: the same
+           * screen re-fed later must not restart the machine (S2). */
+          abort(result && result.status === 409 ? "changed" : "fail",
+            capture ? capture.fingerprint : "");
           return { ok: false, reason: error };
         },
         function () {
-          abort("fail");
+          abort("fail", capture ? capture.fingerprint : "");
           return { ok: false, reason: "fail" };
         }
       );
@@ -409,8 +438,11 @@
 
       if (mode === "aborted") {
         /* Only a fresh step-1 wizard on screen restarts the stepper;
-         * the screen that caused the abort never does. */
-        if (meta && meta.step === 1) reset();
+         * the screen that caused the abort never does — not even the
+         * same step-1 screen the repaint re-feeds after a 409 (S2):
+         * a restart needs a DIFFERENT fingerprint. */
+        if (meta && meta.step === 1 &&
+            structured.fingerprint !== abortedFingerprint) reset();
         else return;
       }
 
@@ -428,7 +460,7 @@
       if (mode === "waiting") {
         if (!meta) {
           if (finishing) reset();  // the dialog left: the wizard is done
-          else abort("changed");   // it vanished between steps instead
+          else abort("changed", structured && structured.fingerprint);
           return;
         }
         if (finishing && meta.step === 1) {
@@ -447,7 +479,7 @@
             structured.fingerprint === capture.fingerprint) {
           return;  // the pane has not redrawn the next step yet
         }
-        abort("changed");  // not the step this wizard is on: drift
+        abort("changed", structured.fingerprint);  // drift: not this wizard's step
         return;
       }
 
@@ -456,17 +488,28 @@
        * refreshes the capture (pointer moves change the fingerprint),
        * so a Next always posts against the screen being looked at. */
       if (!meta) {
-        abort("changed");
+        abort("changed", structured && structured.fingerprint);
         return;
       }
       if (meta.step === current && meta.steps === steps) {
         if (capture) {
-          capture.structured = structured;
-          capture.fingerprint = structured.fingerprint;
+          if (sameStepOptions(capture.structured, structured)) {
+            /* Same rows, same label at every index: only the screen
+             * refreshes, the operator's marks survive. */
+            capture.structured = structured;
+            capture.fingerprint = structured.fingerprint;
+          } else {
+            /* PN-25 S1: the step came back with DIFFERENT options —
+             * the marks may name rows that no longer exist. Reset the
+             * step through the one capture seeder, stay on it, and
+             * let the paint tell the operator to mark again. */
+            seedCapture(structured);
+            return { optionsChanged: true };
+          }
         }
         return;
       }
-      abort("changed");
+      abort("changed", structured.fingerprint);
     }
 
     function captureDirty() {
@@ -496,16 +539,19 @@
         var option = (capture.structured.options || [])[index];
         if (!option) return false;
         capture.pick = index;
+        marksRev++;
         return true;
       },
       toggle: function (index) {
         if (mode !== "capturing" || !capture || !capture.selection) return false;
         capture.selection.toggle(index);
+        marksRev++;
         return true;
       },
       setText: function (value) {
         if (mode !== "capturing" || !capture || !capture.freeText) return false;
         capture.freeText.value = String(value || "").trim();
+        marksRev++;
         return true;
       },
       pickedIndex: function () {
@@ -609,6 +655,10 @@
           canBack: mode === "capturing" && captureDirty(),
           backReason: mode === "capturing" && !captureDirty()
             ? (anySubmittedBefore() ? "sent" : "first") : "",
+          /* PN-25 S3: the local marks are part of what Back paints
+           * (canBack/reason); their revision rides the render snapshot
+           * so a repaint can key on it and never show a stale Back. */
+          marksRevision: marksRev,
           answers: answers.map(function (record) {
             return {
               step: record.step,
@@ -649,6 +699,15 @@
     return tr(
       "dialogs.wizard_back_empty",
       "No hay nada marcado en este paso."
+    );
+  }
+
+  /* PN-25 S1: a same-step re-render brought DIFFERENT options and the
+   * local marks were reset — the operator marks the step again. */
+  function wizardOptionsChanged() {
+    return tr(
+      "dialogs.wizard_options_changed",
+      "Las opciones de este paso cambiaron; márcalas de nuevo."
     );
   }
 
@@ -974,6 +1033,7 @@
     wizardNextLabel: wizardNextLabel,
     wizardBackLabel: wizardBackLabel,
     wizardBackDisabledReason: wizardBackDisabledReason,
+    wizardOptionsChanged: wizardOptionsChanged,
     wizardReviewTitle: wizardReviewTitle,
     wizardConfirmLabel: wizardConfirmLabel,
     wizardEditLabel: wizardEditLabel,

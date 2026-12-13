@@ -37,17 +37,14 @@ What each spec pins:
   inside the viewport, every tappable control at least 44×44 CSS px
   (the ``test_pn05_touch_targets.py`` rule, reused verbatim), and no
   horizontal overflow.
-- S6 defects are reported, never hidden: four probes ride as
-  ``xfail(strict=True)`` — (a) the wizard multiselect's dead Submit
-  walk-row renders enabled and a tap paints a false current mark on
-  it, while the plain card renders the same row disabled on purpose;
-  (b) a 409 on the wizard's FIRST step never paints the abort card
-  (the stale step-1 screen silently restarts the machine); (c) a
-  local pick does not repaint the stepper, so Back stays disabled
-  with a stale «nothing is marked» title on a quiet screen; (d) a
-  same-step re-read with new options and a new fingerprint keeps the
-  stale local pick, so Next ships the old index under the new
-  fingerprint and a wrong answer lands silently.
+- S6 defects are reported, never hidden: the four probes PN-14 pinned
+  as ``xfail(strict=True)`` — (a) the wizard multiselect's dead Submit
+  walk-row, (b) a 409 on the wizard's FIRST step never painting the
+  abort card, (c) Back staying disabled with a stale «nothing is
+  marked» title after a local pick, and (d) a same-step re-read
+  shipping a stale pick under the new fingerprint — lost their marker
+  when PN-25 fixed the product; they now stand as ordinary tests
+  asserting the fixed contract.
 """
 
 from __future__ import annotations
@@ -314,15 +311,6 @@ def test_a_409_on_the_review_confirm_aborts_with_the_card_and_never_retries(kara
     expect(page.locator(".dlg-wizard-progress")).to_have_count(0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="PN-14 first-step-409-swallowed: a 409 on the wizard's FIRST "
-           "step never paints the abort card — repaintWizardCard feeds the "
-           "stale step-1 screen back and feed() resets on any step-1 "
-           "wizard (dialogs.js:410-415), silently restarting the stepper "
-           "and clearing the drift status; unit-pinned contract says a "
-           "409 aborts with the card (dialogs.test.js:392-411)",
-)
 def test_a_409_on_the_first_step_shows_the_abort_card(karaoke_app):
     harness = _load(
         karaoke_app, SELECT_STEP1,
@@ -409,22 +397,17 @@ def test_back_after_local_marks_clears_only_the_current_step(karaoke_app):
     expect(page.locator(".dlg-wizard-progress")).to_have_text("Paso 1 de 2")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="PN-14 back-stale-after-pick: a local pick does not repaint "
-           "the stepper, so on a quiet screen Back stays disabled with "
-           "the stale «nothing is marked» title while the machine "
-           "already reports canBack=true (app.js paintWizardStepper "
-           "rebuilds only on a changed paint identity; unit-pinned in "
-           "dialogs.test.js:448-471)",
-)
 def test_back_unlocks_right_after_a_local_pick(karaoke_app):
     harness = _load(karaoke_app, SELECT_STEP1)
     page = harness.page
     row = page.locator('button[data-wizard-index="1"]')
     row.click()
     expect(row).to_have_attribute("aria-current", "true")
+    # PN-25 S3: Back unlocks at once — the local pick refreshes Back in
+    # place without waiting for any re-read.
     expect(page.locator("button[data-wizard-back]")).to_be_enabled()
+    assert page.locator("button[data-wizard-back]").get_attribute(
+        "title") is None
 
 
 def test_back_disabled_after_a_sent_step_shows_the_sent_reason(karaoke_app):
@@ -548,14 +531,6 @@ def test_abort_state_measures_inside_the_phone_viewport(karaoke_app):
 # ── S6: the defect, reported as a loud xfail ─────────────────────────────
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="PN-14 wizard-walk-row: the wizard multiselect's dead Submit "
-           "walk-row renders enabled and a tap paints a false current "
-           "mark on it, while the plain dialog card renders the same "
-           "checked-null row disabled on purpose (app.js paintWizardCapture "
-           "lacks the card's checked-null branch)",
-)
 def test_wizard_walk_row_matches_the_plain_cards_disabled_contract(karaoke_app):
     harness = _load(karaoke_app, MULTI_STEP2)
     page = harness.page
@@ -568,11 +543,11 @@ def test_wizard_walk_row_matches_the_plain_cards_disabled_contract(karaoke_app):
         f"the walk-row misses the 44x44 floor: measured {box}")
 
     if not walk.is_disabled():
-        # The defect, measured while it exists: the enabled dead row
-        # takes the tap and paints a false current mark the plain card
-        # can never paint. Once the product renders the row disabled,
-        # this branch is skipped and the probe XPASSes — which strict
-        # xfail turns into a loud failure announcing the fix.
+        # The defect, measured if it ever regresses: the enabled dead
+        # row takes the tap and paints a false current mark the plain
+        # card can never paint. PN-25 S4 renders the row disabled, so
+        # this branch is skipped; a regression turns the tap evidence
+        # into a loud failure with the measured rect.
         walk.click()
         expect(walk).to_have_attribute("aria-current", "true")
         pytest.fail(
@@ -626,15 +601,6 @@ def _label_at(payloads, fingerprint, option):
     return None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="PN-14 same-step-stale-pick: the feed refresh branch keeps the "
-           "local pick when the SAME step re-reads with a new fingerprint "
-           "and new options (dialogs.js wizardSession feed, the "
-           "meta.step === current branch), so Next ships the old index "
-           "under the NEW fingerprint and the server's guard passes — a "
-           "wrong answer lands silently",
-)
 def test_a_same_step_repaint_with_new_options_never_ships_a_stale_pick(karaoke_app):
     harness = _load(karaoke_app, PROD_STEP_A, answer={"ok": True, "option": 0})
     page = harness.page
