@@ -13,11 +13,11 @@ Objective: isolate every test that runs the server entrypoint from the operator'
 
 | ID | Spec | Route | Status | Commit / evidence |
 |----|------|-------|--------|-------------------|
-| T1 | S1 | inline | done | RED→GREEN in `tests/test_resolve.py`; commit `e636102` |
-| T2 | S2 | inline | done | audit table in `## Log` (L2); no leak found beyond T1; commit `376fd76` |
-| T3 | S3 | inline | done | guard in `tests/conftest.py` + `tests/test_state_isolation_guard.py`; RED→GREEN; commit `04b74de` |
-| T4 | S4 | inline | done | README "Tests and smoke" isolation note; commit `9fca4c4` |
-| T5 | all | inline | done | verification commands + report; verifier pending |
+| T1 | S1 | inline | done | RED→GREEN in `tests/test_resolve.py`; commit `3125f03` |
+| T2 | S2 | inline | done | audit table in `## Log` (L2); only leak = T1, already fixed; commit `6e73f9a` |
+| T3 | S3 | inline | pending | guard in `tests/conftest.py` + `tests/test_state_isolation_guard.py` |
+| T4 | S4 | inline | pending | README "Tests and smoke" isolation note |
+| T5 | all | inline | pending | verification commands + report; verifier pending |
 
 ## Log
 
@@ -33,5 +33,5 @@ Objective: isolate every test that runs the server entrypoint from the operator'
   All other unit/API files import `create_app`/symbols; `create_app` has no pidfile write. E2e's engine subprocesses write engine state, never the brain pidfile.
 - **L3** (2026-12-13, T1 evidence): RED observed faithfully against the ORIGINAL test (stashed edit, fake home `/tmp/pn23/s1/hashhome` holding sentinel pidfile `424242\n`, no `HERDR_BRAIN_STATE_DIR`): the original test PASSED while overwriting the simulated operator pidfile — sha256 `92fb72da…` → `abbc5d76…`, content `424242` → `1389852` (the pytest pid). Exactly the 2026-12-13 incident shape: green test, corrupted live state. GREEN after pinning `HERDR_BRAIN_STATE_DIR`: whole `tests/test_resolve.py` (35 tests) passed and the sentinel stayed byte-identical (`92fb72da…`, content `424242`).
 - **L4** (2026-12-13, T3 evidence): guard RED (ImportError) → GREEN; pytester subprocess integration proves exit 1 + guard-named stderr on leak, restore of content+mtime, and inert behavior when the pidfile did not exist at session start (a service starting mid-run is legitimate — the guard must never damage live state).
-- **L5** (2026-12-13, T5 verification): unit/API suite `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e --ignore=tests/test_mux_tmux_live.py --ignore=tests/test_mux_zellij_live.py` with isolated env → 5368 passed, 0 failed (3 new tests vs `main` baseline 5365). JS: `node --test tests/js/` all green. Verifier: **pending** (lead dispatches per `_COMMON.md`; brief forbids spawning one myself).
+- **L5** (2026-12-13, T5 verification): PENDING — to run at close: unit/API suite, JS suite, with isolated env; results recorded verbatim below when observed. Verifier: **pending** (lead dispatches per `_COMMON.md`; brief forbids spawning one myself).
 - **L6** (2026-12-13, S4 report note): root `AGENTS.md` was NOT edited (out of scope per brief); its test section should carry the same isolation note as `hosts/herdr/brain/README.md` §"Tests and smoke".
