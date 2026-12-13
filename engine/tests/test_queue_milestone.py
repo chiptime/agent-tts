@@ -279,6 +279,33 @@ def _queue_len(sock) -> int:
     return int(token.split("=")[1]) if token is not None else -1
 
 
+def _completed_count(sock) -> int:
+    """Manager-accounted completed count; -1 on a transient reply (PN-28).
+
+    ``completed_count`` is incremented when the playback worker's
+    ``on_finished`` finalizes the item (daemon.py ``_queue_runner``:
+    the worker unwinds ``asyncio.run`` and unmounts the session
+    BEFORE the manager accounts the outcome), which happens AFTER
+    the play seam already recorded the item's end event. The
+    manager's accounting therefore lags the play seam by a few
+    milliseconds — on the slow macOS CI runner a single snapshot
+    read right after the last play end landed inside that gap
+    (run 49161606296: both finalizes traced completed, snapshot
+    read 1). Predicates must poll the manager's accounting instead
+    of snapshotting once at the play seam.
+    """
+    status = ipc.send_ipc_command("status", socket_path=sock)
+    if not status:
+        return -1
+    token = next((t for t in status.split() if t.startswith("queue={")), None)
+    if token is None:
+        return -1
+    try:
+        return int(json.loads(token[len("queue="):])["completed_count"])
+    except (KeyError, ValueError, json.JSONDecodeError):
+        return -1
+
+
 def _queue_payload(status: str) -> dict:
     token = next(t for t in status.split() if t.startswith("queue={"))
     return json.loads(token[len("queue="):])
@@ -452,6 +479,19 @@ def test_coalesce_burst_of_10_done_is_one_announcement(channel, monkeypatch):
         _wait_until(
             lambda: sum(1 for e in events if e[0] == "end") == 2,
             message="the merged announcement never played",
+        )
+        # PN-28: the play seam records its end events inside the stubbed
+        # play, but the manager raises completed_count only when each
+        # playback worker unwinds the real synthesis stack and
+        # on_finished finalizes the item — after the seam, by a few
+        # milliseconds (see _completed_count). The macOS CI runner's
+        # snapshot read used to land inside that gap and see 1 while
+        # both items were completing. Wait for the manager's OWN
+        # accounting — the contract state "both milestone groups
+        # complete" — before reading the full snapshot.
+        _wait_until(
+            lambda: _completed_count(sock) == 2,
+            message="the queue manager never accounted both completed items",
         )
 
         # Exactly ONE audible announcement for the 10-event burst: the
