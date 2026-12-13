@@ -531,10 +531,11 @@ costs a shell.
 
 Since PN-35 the guard **normalizes before classifying**, always in the
 direction of flagging more (an extra flag costs one tap; a missed evasion
-costs a terminal): tag-like markup (`<img …>rm -rf build`,
-`x <b>rm</b> -rf build`) is removed and the text is classified twice —
-once with each tag replaced by a space, once with it removed — and either
-view firing flags the send; quotes glued inside a word are dropped, so
+costs a terminal): the text is classified three times — raw, then with
+tag-like markup (`<img …>rm -rf build`, `x <b>rm</b> -rf build`) replaced
+by spaces, then with it removed — and any view firing flags the send, so
+stripping can only ever add flags; quotes glued inside a word are dropped,
+so
 `rm '-r'f /tmp/x` reads as the `rm -rf` the shell would run; and Cyrillic
 look-alike letters are mapped to their Latin equivalents after lowercasing,
 so `sudо reboot` (Cyrillic «о») reads `sudo`. Comparisons (`si a < b`,

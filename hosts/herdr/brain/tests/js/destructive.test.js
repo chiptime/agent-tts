@@ -211,6 +211,18 @@ test("redirect operands stay case-sensitive (PN-35 verifier regression pins)", (
   assert.strictEqual(isDestructiveInput("cmd > /dev/null"), null);
 });
 
+test("markup stripping never un-flags a base-visible pattern (PN-35 verifier round 2)", () => {
+  // The raw view keeps every verdict the base (pre-PN-35) gave: markup
+  // stripping rewrites operands, and a quoted path carrying a tag must
+  // still be a system-target redirect, while the mkfs rule keeps its
+  // raw half because the base read a quote as the boundary char.
+  assert.ok(isDestructiveInput("cmd > '/dev/null<tag>'").includes("redirect"));
+  assert.ok(isDestructiveInput("echo mkfs'x").includes("mkfs"));
+  // and the stripped views still catch the evasions around them
+  assert.ok(isDestructiveInput("<img src=x>rm -rf build").includes("rm -r"));
+  assert.strictEqual(isDestructiveInput("grep -r \"<div>\" src/"), null);
+});
+
 /* ---- priority and stability ---- */
 
 test("the most specific rule wins regardless of text position, and results are stable", () => {

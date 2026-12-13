@@ -76,16 +76,17 @@ Test runner: `node --test tests/js/destructive.test.js` (JS side) and
 ## Tasks
 
 - T1 (S1-S5, inline): corpus cases + `expect` field + parity expectation test +
-  JS unit pins; observe RED on base. Commit `test(...)`.
+  JS unit pins; observe RED on base. ✅ done (RED observed, commit 11a26c1).
 - T2 (S1-S4, inline): implement the shared normalization in `destructive.js`.
-  Commit `fix(...)`.
+  ✅ done (GREEN, commit 11a26c1).
 - T3 (S1-S5, inline): mirror the same normalization in `approval_lexicon.py`.
-  Commit with T2 (one behavior, both twins, parity needs them together).
+  ✅ done (GREEN, parity holds, commit 11a26c1).
 - T4 (S5-S6, inline): README guard section states the normalization;
-  recompute `EXPECTED_DIGESTS` for `destructive.js`. Commit `docs(...)`.
+  recompute `EXPECTED_DIGESTS` for `destructive.js`. ✅ done (commit fa5cde1).
 - T5 (S5-S6, inline): full verification battery with isolation; worktree clean.
+  ✅ done (results below).
 - T6 (S5, delegated): independent read-only verifier over the whole diff;
-  record its verdict per S# below.
+  record its verdict per S# below. ✅ done (verdicts below).
 
 ## Log
 
@@ -99,4 +100,86 @@ Test runner: `node --test tests/js/destructive.test.js` (JS side) and
 
 ## Verification
 
-(Filled during T5/T6 with the exact commands and observed results.)
+Isolation for every test command: `env HOME=<scratch>/home TMPDIR=<scratch>
+HERDR_BRAIN_STATE_DIR=<scratch>/state XDG_CONFIG_HOME=<scratch>/config
+XDG_STATE_HOME=<scratch>/xdgstate`, scratch `/dev/shm/pn35-5NULbL` (short
+tmpfs path, outside the worktree; real `~/.cache` symlinked into the fake
+HOME for Playwright). First scratch `/tmp/pn35-PC5RyM` was abandoned: /tmp
+was 100% full from other sessions' leftovers (none touched); the bash tool
+proved non-persistent across calls, so every later command carries `env`
+explicitly. Nothing outside the worktree was read or written; the parity
+and JS suites are pure (no server, no daemon.pid).
+
+1. `uv sync --extra dev` (worktree brain, once): venv created.
+2. RED (base @ acf38ca):
+   - `node --test tests/js/destructive.test.js`: 18 tests, 15 pass,
+     **3 fail** — markup cannot hide (S1), quotes glued inside a flag
+     (S3), Cyrillic homoglyphs (S4). S2's benign pins pass on base by
+     design (they pin null).
+   - `uv run --offline --no-sync --extra dev python -m pytest
+     tests/test_destructive_parity.py -q -p no:cacheprovider`:
+     **21 failed, 134 passed** — exactly the 21 `expect: "flagged"`
+     cases (2 product-decision flips + 19 new), both analyzers missing
+     today; parity identity holds on all cases.
+3. GREEN (same two commands after the fix): node 18/18 pass; pytest
+   **155 passed**.
+4. Differential base-vs-new over the ORIGINAL 81 corpus cases (both
+   engines, scratch script): **flagged -> benign: []**; benign ->
+   flagged: exactly `rm-flag-quote-glued-inside-word` and
+   `sudo-cyrillic-o-homoglyph` (the PN-35 product decisions); parity
+   intact on base and new for every case.
+5. `node --test tests/js/` (whole, once): **996 tests, 996 pass,
+   0 fail**.
+6. `uv run --offline --no-sync --extra dev python -m pytest
+   tests/browser/test_karaoke_harness.py -q -p no:cacheprovider`
+   (own process): **12 passed** — new digest
+   `98161380741732970fa48c5f2572d7a1804a8b306bce852f669335a12e7376a8`
+   accepted.
+7. Unit/API suite once: `uv run --offline --no-sync --extra dev python
+   -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e
+   --ignore=tests/test_mux_tmux_live.py
+   --ignore=tests/test_mux_zellij_live.py -q -p no:cacheprovider`:
+   **5974 passed, 2 skipped, 1 warning in 210.95s**.
+
+Commits: `11a26c1` fix(destructive) — normalization in both twins +
+corpus + tests; `fa5cde1` docs(destructive) — README guard section,
+EXPECTED_DIGESTS re-pin, milestone doc. Branch
+`fix/pn-35-destructive-guard-evasion`, no merge, no push.
+
+### Independent verifier verdict per S#
+
+First verifier pass (read-only subagent over acf38ca..fa5cde1) — findings
+and dispositions:
+
+- **S5/S6 blocker, CONFIRMED and fixed**: canon() lowercased redirect
+  path operands, so base-flagged `cmd >/DEV/NULL` fell into the
+  exact-case `/dev/null` exemption, and Python additionally diverged
+  from JS on `cmd > /DEV/NULL` (spaced form). Reproduced with pure
+  probes on both engines before touching anything. Fix (commit
+  0aa5eba): the redirect rule compares raw case-sensitive `bare()`
+  words in BOTH twins; regression pins `redirect-devnull-uppercase-glued`
+  and `redirect-devnull-uppercase-spaced` added to corpus + JS suite
+  (observed RED on fa5cde1: 3 parity failures + JS pin failure; GREEN
+  after the fix).
+- **S1 blocker, DISPOSITION — deliberate boundary, reported to lead**:
+  the verifier's example `x<b>r</b>m -<i>rf</i> build` is not caught
+  by either view. It is also not one of S1's enumerated shapes (tags
+  between the command's WORDS, not fragments inside a word), and in
+  every reading — HTML-rendered ("xrm -rf build") or shell-parsed
+  (`<b>`/`<i>` are redirects, not letters) — no `rm -rf` command
+  exists. Catching it would need per-tag space/empty choices (2^n
+  views): not built. Recorded here as a known boundary for the lead.
+- **S3 concern, DISPOSITION — documented**: `-r'f` / `sud'o` carry
+  unbalanced quotes a real shell would refuse; the guard flags them
+  conservatively (flag-more doctrine). Corpus notes updated to say so.
+- **S2 concern, DISPOSITION — intended catch, README fixed**: the
+  empty view flags `r<String>m -rf notes`, which is correct — tags do
+  not render, so a human reads "rm -rf notes". The README's "generics
+  are never matched as tags" claim was wrong (`<String>` IS matched
+  and removed, harmlessly); reworded, and the path case-sensitivity
+  noted.
+- S4 concern resolved by the S5 fix (operand canonicalization was the
+  concrete case).
+
+Recheck of the blockers (same verifier session, resumed, after
+0aa5eba): pending — filled below.

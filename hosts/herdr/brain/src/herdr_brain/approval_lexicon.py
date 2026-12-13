@@ -466,7 +466,13 @@ _DESTRUCTIVE_RULES: tuple[tuple[str, str, object], ...] = (
         "mkfs",
         "mkfs (formatea un sistema de ficheros)",
         lambda words: any(
-            _MKFS_RE.match(_canon(word)) is not None for word in words
+            # Union, not replacement: the base matched on the RAW word
+            # (a quote was a boundary char, `mkfs'x` fired), _canon only
+            # adds homoglyph catches (`mkfѕ.ext4`). Dropping the raw
+            # half would flip a base flag off.
+            _MKFS_RE.match(_bare(word)) is not None
+            or _MKFS_RE.match(_canon(word)) is not None
+            for word in words
         ),
     ),
     (
@@ -492,10 +498,11 @@ def destructive_text_reason(text: str):
     """The first destructive rule's reason for this text, or None.
 
     The server-side twin of the PWA's ``destructive.js``
-    (``DestructiveGuard.isDestructiveInput``): the text is normalized
-    first (PN-35 — tag-like markup removed in two views, quotes glued
-    inside words dropped, Cyrillic homoglyphs mapped to Latin, always
-    in the direction of flagging more), then segments split on shell
+    (``DestructiveGuard.isDestructiveInput``): the text is classified
+    in three views — raw first, then PN-35 markup-stripped (tags as
+    spaces, tags removed); quotes glued inside words are dropped and
+    Cyrillic homoglyphs mapped to Latin in every view, always in the
+    direction of flagging more — then segments split on shell
     separators outside quotes, words split on whitespace (quotes do NOT
     hide words), every rule sees every segment of every view, rule
     priority over segment order. Non-strings and empty text are never
@@ -503,8 +510,14 @@ def destructive_text_reason(text: str):
     """
     if not isinstance(text, str) or not text:
         return None
+    # Views: the RAW text first, then the two markup-stripped views.
+    # Raw first keeps every base-visible verdict and reason exactly
+    # (markup stripping rewrites operands — a quoted path like
+    # '/dev/null<tag>' must still flag as the base did); the stripped
+    # views only ever ADD flags for inputs the base missed. Rule
+    # priority spans all three views, mirroring destructive.js.
     segment_lists: list[list[str]] = []
-    for view in (_strip_markup(text, " "), _strip_markup(text, "")):
+    for view in (text, _strip_markup(text, " "), _strip_markup(text, "")):
         for segment in _split_segments(view):
             words = [word for word in segment.split() if word]
             if words:

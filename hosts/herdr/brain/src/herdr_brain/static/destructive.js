@@ -31,13 +31,17 @@
  *
  *   0a. MARKUP — tag-like spans (`<tag>`, `</tag>`, tags with
  *       attributes; a `>` inside a quoted attribute value stays inside
- *       the tag) are removed and the text is classified twice: once
- *       with each tag replaced by a space (markup gluing a command to
- *       neighboring words splits them apart) and once with each tag
- *       removed (markup inside one word rejoins it). Either view
- *       firing flags the input; comparisons (`a < b`, `x>y`), arrows
- *       (`<-`), an unclosed `<` and bare fragments never match the
- *       tag pattern and stay untouched.
+ *       the tag) are stripped and the text is classified in THREE
+ *       views: the raw text first (every base-visible verdict and
+ *       reason is kept exactly — stripping rewrites operands, and a
+ *       quoted path like '/dev/null<tag>' must still flag), then the
+ *       text with each tag replaced by a space (markup gluing a
+ *       command to neighboring words splits them apart), then with
+ *       each tag removed (markup inside one word rejoins it). Any
+ *       view firing flags the input; the stripped views can only ADD
+ *       flags. Comparisons (`a < b`, `x>y`), arrows (`<-`), an
+ *       unclosed `<` and bare fragments never match the tag pattern
+ *       and stay untouched.
  *   0b. QUOTES inside a word — the shell concatenates adjacent quoted
  *       fragments (`rm '-r'f /tmp/x` runs `rm -rf`), so after
  *       edge-stripping any `'`/`"` left inside a word is removed
@@ -273,7 +277,16 @@
       reason: "mkfs (formatea un sistema de ficheros)",
       test: function (words) {
         for (var i = 0; i < words.length; i++) {
-          if (/^mkfs($|[^a-z0-9_])/i.test(canon(words[i]))) return true;
+          /* Union, not replacement: the base matched on the RAW word
+           * (a quote was a boundary char, `mkfs'x` fired), canon only
+           * adds homoglyph catches (`mkfѕ.ext4`). Dropping the raw
+           * half would flip a base flag off. */
+          if (
+            /^mkfs($|[^a-z0-9_])/i.test(bare(words[i]))
+            || /^mkfs($|[^a-z0-9_])/i.test(canon(words[i]))
+          ) {
+            return true;
+          }
         }
         return false;
       },
@@ -304,13 +317,16 @@
   ];
 
   /* Returns the reason of the first rule that fires on any segment of
-   * any normalized view of the text, or null when none does
-   * (non-strings are never destructive). Rule priority spans both
-   * markup views: the first rule to fire anywhere answers, whichever
-   * view made it fire. */
+   * any view of the text, or null when none does (non-strings are
+   * never destructive). Views: the RAW text first, then the two
+   * markup-stripped views. Raw first keeps every base-visible verdict
+   * and reason exactly (markup stripping rewrites operands — a quoted
+   * path like '/dev/null<tag>' must still flag as the base did), the
+   * stripped views only ever ADD flags for inputs the base missed.
+   * Rule priority spans all three views. */
   function isDestructiveInput(text) {
     if (typeof text !== "string" || !text) return null;
-    var views = [stripMarkup(text, " "), stripMarkup(text, "")];
+    var views = [text, stripMarkup(text, " "), stripMarkup(text, "")];
     for (var r = 0; r < DESTRUCTIVE_RULES.length; r++) {
       var rule = DESTRUCTIVE_RULES[r];
       for (var v = 0; v < views.length; v++) {
