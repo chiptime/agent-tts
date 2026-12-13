@@ -160,6 +160,7 @@
     "dialogs.wizard_review_title": "Revisa tus respuestas",
     "dialogs.wizard_confirm": "Confirmar y enviar",
     "dialogs.wizard_edit": "Editar",
+    "dialogs.wizard_edit_sent": "Los pasos ya enviados no se pueden editar.",
     "dialogs.model_picker_title": "Cambiar modelo",
     "dialogs.model_search_placeholder": "Buscar modelo…",
     "dialogs.model_search_none": "Ningún modelo coincide.",
@@ -167,6 +168,7 @@
     "dialogs.model_switch_open": "Abriendo el selector de modelos…",
     "dialogs.model_switch_none": "Este agente no puede cambiar de modelo desde aquí.",
     "dialogs.wizard_changed": "El asistente cambió antes de terminar (la pantalla o los pasos difieren de lo revisado). No se envió nada más; mira la pantalla y responde al diálogo actual, o usa el teclado.",
+    "dialogs.wizard_send_failed": "La respuesta no se pudo enviar (error de red o del servidor). No se envió nada más; revisa la conexión y responde al diálogo actual, o usa el teclado.",
 
     /* ---- permission dialog ---- */
     "permission.once": "Permitir una vez",

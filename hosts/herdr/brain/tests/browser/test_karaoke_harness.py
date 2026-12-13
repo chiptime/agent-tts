@@ -245,7 +245,13 @@ EXPECTED_DIGESTS = {
     # refused screen never restarts the stepper, and the render
     # snapshot carries marksRevision; both i18n gain
     # dialogs.wizard_options_changed.
-    "/dialogs.js": "76991132146844b7ab26dab83ce558112c49188c7001db7445daef381e20db6c",
+    # PN-26: dialogs.js re-pinned for the honest edit + truthful
+    # records — an accepted POST builds its record from a snapshot
+    # taken at send time (captureSnapshot/upsertRecord) so a capture
+    # re-seeded mid-flight cannot blank it, edit(step) refuses an
+    # already-sent step, and the chrome gains wizardEditSentNote /
+    # wizardSendFailedMessage / wizardAbortMessage.
+    "/dialogs.js": "5b6e04879c7b6a9dc980d7359bfe9acc1ad97c7ed3748b81356e743e46951ac0",
     "/herd-group.js": "de284c825e3c99aef07db2dd53198484ec8b7ceba94dd97dbbae0303560df399",
     "/toast.js": "cbccb72b22530ff8f83250bebd8d498ca20977db9536aa094aa759bb9632357e",
     "/reader.js": "b99edccdba5adb1c407ebc3064f7045214c0152677a1da2cfa2c388393792989",
@@ -273,8 +279,11 @@ EXPECTED_DIGESTS = {
     # notices and the diff viewer copy).
     # PN-25: dialogs.wizard_options_changed (the same-step re-render
     # with different options reset the step's marks; mark again).
-    "/i18n/en.js": "389d219b8effcfaaa0be8f1243e58bdccde01fd4f518c606f07a528e392f51ef",
-    "/i18n/es.js": "8bc35f6bde33ee9bf486870b283c8564e79ba6e95dd1e2501f9838bd89a92ddb",
+    # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
+    # says why) and dialogs.wizard_send_failed (a failed send's own
+    # abort message; a refusal or drift keeps wizard_changed).
+    "/i18n/en.js": "0ada03d758bc28743ed5e925712baad7eeae347042c6f6ec29a024f5a99f8379",
+    "/i18n/es.js": "a223c5afee94d36a806a2763aa3485c0a9badf626eb6bf89a90521aed2450ae4",
     "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",

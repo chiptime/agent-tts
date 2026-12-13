@@ -160,6 +160,7 @@
     "dialogs.wizard_review_title": "Review your answers",
     "dialogs.wizard_confirm": "Confirm and send",
     "dialogs.wizard_edit": "Edit",
+    "dialogs.wizard_edit_sent": "Steps already sent cannot be edited.",
     "dialogs.model_picker_title": "Switch model",
     "dialogs.model_search_placeholder": "Search models…",
     "dialogs.model_search_none": "No model matches.",
@@ -167,6 +168,7 @@
     "dialogs.model_switch_open": "Opening the model picker…",
     "dialogs.model_switch_none": "This agent cannot switch models from here.",
     "dialogs.wizard_changed": "The wizard changed before finishing (the screen or steps differ from what you reviewed). Nothing further was sent; look at the screen and answer the current dialog, or use the keypad.",
+    "dialogs.wizard_send_failed": "The answer could not be sent (network or server error). Nothing more was sent; check the connection and answer the current dialog, or use the keypad.",
 
     /* ---- permission dialog ---- */
     "permission.once": "Allow once",
