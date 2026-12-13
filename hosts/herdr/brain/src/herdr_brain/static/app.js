@@ -4339,9 +4339,10 @@
           if (dialogMultiSelection && structuredOption &&
               structuredOption.unavailable_reason) {
             /* PN-19b: the short explanation, in the page language —
-             * why this row's mark cannot move from the phone. */
+             * why this row's mark cannot move from the phone. The
+             * marker class lets a same-fingerprint repaint find it. */
             var note = document.createElement("span");
-            note.className = "dlg-opt-desc";
+            note.className = "dlg-opt-desc dlg-unavailable-note";
             note.textContent = window.Dialogs.unavailableNote();
             button.appendChild(note);
           }
@@ -4386,14 +4387,40 @@
          * of the SAME dialog lands here and the marks must follow the
          * agent's rendered screen. Locally-edited boxes keep their mark
          * until the submit resolves (per-box merge, doc S2/S9). */
+        var boxes = dialogButtonsBox.querySelectorAll("button[data-index]");
+        var bi, boxIndex, boxOption;
         if (dialogMultiSelection.sync(structured.options)) {
-          var boxes = dialogButtonsBox.querySelectorAll("button[data-index]");
-          for (var bi = 0; bi < boxes.length; bi++) {
-            var boxIndex = parseInt(boxes[bi].getAttribute("data-index"), 10);
+          for (bi = 0; bi < boxes.length; bi++) {
+            boxIndex = parseInt(boxes[bi].getAttribute("data-index"), 10);
             if (!isNaN(boxIndex)) {
               boxes[bi].setAttribute(
                 "aria-pressed", String(dialogMultiSelection.isSelected(boxIndex)));
             }
+          }
+        }
+        /* PN-19b: the same re-read can also carry a NEW unavailable
+         * mark (the payload stays honest either way — the model refuses
+         * the flip), so re-apply every checkbox row's disabled state:
+         * the DOM never invites a tap the card refuses. */
+        for (bi = 0; bi < boxes.length; bi++) {
+          boxIndex = parseInt(boxes[bi].getAttribute("data-index"), 10);
+          boxOption = !isNaN(boxIndex)
+            ? (structured.options || [])[boxIndex] : null;
+          if (!boxOption || boxOption.checked == null) continue;  // walk row
+          var locked = !!boxOption.unavailable_reason;
+          boxes[bi].disabled = locked;
+          var note = boxes[bi].querySelector(".dlg-unavailable-note");
+          if (locked) {
+            boxes[bi].setAttribute("aria-disabled", "true");
+            if (!note) {
+              note = document.createElement("span");
+              note.className = "dlg-opt-desc dlg-unavailable-note";
+              note.textContent = window.Dialogs.unavailableNote();
+              boxes[bi].appendChild(note);
+            }
+          } else {
+            boxes[bi].removeAttribute("aria-disabled");
+            if (note) note.remove();
           }
         }
       }

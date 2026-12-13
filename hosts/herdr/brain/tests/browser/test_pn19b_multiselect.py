@@ -123,6 +123,21 @@ GEOMETRY_JS = """
 """
 
 
+def _view_reads(harness):
+    return [r for r in harness.requests if r.url.endswith("/view")]
+
+
+def _wait_for_view_reads(harness, minimum):
+    import time
+
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if len(_view_reads(harness)) >= minimum:
+            return
+        harness.page.wait_for_timeout(250)
+    raise AssertionError("the PWA never re-read /view")
+
+
 def test_unavailable_rows_render_disabled_explained_and_settled(karaoke_app):
     """S1+S5: the two unavailable rows are disabled, announced
     aria-disabled, show the terminal's own state and the explanation;
@@ -200,10 +215,13 @@ def test_structured_409_shows_the_dedicated_message(karaoke_app):
     line — why (cannot be changed from here) and that nothing left —
     never the «el diálogo cambió» misread."""
     harness, page = _load(karaoke_app)
+    # The REAL wire shape: FastAPI wraps HTTPException's detail, so the
+    # body is {"detail": {reason, message}} (server.py:4454-4458 raises
+    # with no custom handler; probe-verified with fastapi.testclient).
     harness.respond(
         "/pane/dialog/answer",
-        {"reason": UNAVAILABLE,
-         "message": "This checkbox cannot be answered safely."},
+        {"detail": {"reason": UNAVAILABLE,
+                    "message": "This checkbox cannot be answered safely."}},
         method="POST",
         status=409,
     )
@@ -222,9 +240,10 @@ def test_string_detail_409_keeps_the_changed_message(karaoke_app):
     """S3: the drift refusal (a string detail, the real FastAPI shape)
     keeps today's «el diálogo cambió» message."""
     harness, page = _load(karaoke_app)
+    # The real drift refusal rides wrapped too: {"detail": "..."}.
     harness.respond(
         "/pane/dialog/answer",
-        "El diálogo cambió antes de responder; nada se envió.",
+        {"detail": "El diálogo cambió antes de responder; nada se envió."},
         method="POST",
         status=409,
     )
@@ -235,3 +254,37 @@ def test_string_detail_409_keeps_the_changed_message(karaoke_app):
     status = page.locator("#dialog-status")
     expect(status).to_contain_text("cambió")
     assert "casilla" not in (status.text_content() or "")
+
+
+def test_same_fingerprint_repaint_reapplies_the_unavailable_state(karaoke_app):
+    """POST-06B proved the agent can redraw the SAME dialog without
+    moving the fingerprint — so a re-read can carry a NEW unavailable
+    mark on a row that used to be supported. The card must re-apply the
+    row's disabled state (and drop it when the mark goes away): the DOM
+    never invites a tap the model refuses."""
+    harness, page = _load(karaoke_app)
+    reads = len(_view_reads(harness))
+    row0 = _row(page, 0)
+    expect(row0).to_be_enabled()
+
+    marked = {
+        **ELEVEN_ROWS,
+        "options": [
+            {**ELEVEN_ROWS["options"][0], "unavailable_reason": UNAVAILABLE},
+            *ELEVEN_ROWS["options"][1:],
+        ],
+    }
+    harness.respond(
+        "/view", {**VIEW_ELEVEN, "structured": marked}, query=("pane_id",))
+    _wait_for_view_reads(harness, reads + 1)
+
+    expect(row0).to_be_disabled()
+    expect(row0).to_have_attribute("aria-disabled", "true")
+    expect(row0).to_have_attribute("aria-pressed", "false")
+    expect(row0).to_contain_text(EXPLANATION)
+
+    harness.respond("/view", VIEW_ELEVEN, query=("pane_id",))
+    _wait_for_view_reads(harness, reads + 2)
+
+    expect(row0).to_be_enabled()
+    assert row0.get_attribute("aria-disabled") is None

@@ -882,10 +882,14 @@ test("selectionModel: a supported-only selection sends exactly today's payload",
 });
 
 test("statusFor: the structured unsupported_checkbox refusal gets its own honest line", () => {
+  /* The REAL wire shape: FastAPI wraps HTTPException's detail, so the
+   * parsed body is {"detail": {reason, message}} (probe with
+   * fastapi.testclient; server.py raises at the answer endpoint with
+   * no custom handler). */
   const status = Dialogs.statusFor(
     { status: 409,
-      body: { reason: "unsupported_checkbox",
-              message: "This checkbox cannot be answered safely." } },
+      body: { detail: { reason: "unsupported_checkbox",
+                        message: "This checkbox cannot be answered safely." } } },
     ["A"]);
   /* It says why (this checkbox cannot be changed from here) and that
    * nothing was sent — never the "dialog changed" misread. */
@@ -898,14 +902,15 @@ test("statusFor: the structured unsupported_checkbox refusal gets its own honest
       : key;
   });
   assert.ok(/nothing was sent/.test(Dialogs.statusFor(
-    { status: 409, body: { reason: "unsupported_checkbox" } }, ["A"])));
+    { status: 409, body: { detail: { reason: "unsupported_checkbox" } } }, ["A"])));
   Dialogs.useTranslator(null);
 });
 
 test("statusFor: a string-detail 409 keeps the changed line; 422 and 502 paths unchanged", () => {
   assert.ok(/cambió/i.test(Dialogs.statusFor({ status: 409 }, ["A"])));
+  /* The real drift refusal rides wrapped too: {"detail": "..."}. */
   assert.ok(/cambió/i.test(Dialogs.statusFor(
-    { status: 409, body: "El diálogo cambió antes de responder." }, ["A"])));
+    { status: 409, body: { detail: "El diálogo cambió antes de responder." } }, ["A"])));
   assert.ok(/teclado/.test(Dialogs.statusFor({ status: 422 }, ["A"])));
   assert.ok(/teclado/.test(Dialogs.statusFor({ status: 502 }, ["A"])));
 });

@@ -154,7 +154,11 @@ EXPECTED_DIGESTS = {
     # fetch paths now pass (body) — a refusal naming
     # unsupported_checkbox gets its own honest line
     # (dialogs.unsupported_checkbox), a string-detail 409 keeps
-    # dialogs.changed; both i18n gain the key.
+    # dialogs.changed; both i18n gain the key. Correction 1: FastAPI
+    # wraps HTTPException's detail, so statusFor reads
+    # body.detail.reason (probe-verified wire shape) and app.js
+    # re-applies the unavailable row state on same-fingerprint
+    # repaints; app.js + dialogs.js re-pinned.
     "/": "270e85bcc7c693e8388622a923dc7d4f30d7f7d30ab25e4f764a9291166f4da2",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
@@ -209,7 +213,7 @@ EXPECTED_DIGESTS = {
     # after a real /herd answer and re-asserts the header state
     # otherwise (headerState.repaint) — a locale change on a locked or
     # offline device keeps its verdict instead of «sin agente».
-    "/app.js": "735a12892e2dd5905d7108bb1242b94be1e7b2f15ed8023535050d99fe9390d4",
+    "/app.js": "28a4af314830fb4f6d3f3ba340c49a55144427f72649c2ef70643ff1ef0f8f5c",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -226,7 +230,7 @@ EXPECTED_DIGESTS = {
     # multiselect card — same-fingerprint mark re-sync (selectionModel
     # sync/settle + the same-identity repaint branch) and the disabled
     # walk-row rendering.
-    "/dialogs.js": "7815dac1a89c0842343897147b1c248814de73c2a6edc198de7745355c6998e9",
+    "/dialogs.js": "b4af05108531370e91c4dbdd4842077bb41cfe49c5e720db9aa0496bffb308e0",
     "/herd-group.js": "de284c825e3c99aef07db2dd53198484ec8b7ceba94dd97dbbae0303560df399",
     "/toast.js": "cbccb72b22530ff8f83250bebd8d498ca20977db9536aa094aa759bb9632357e",
     "/reader.js": "b99edccdba5adb1c407ebc3064f7045214c0152677a1da2cfa2c388393792989",
