@@ -200,6 +200,17 @@ test("Cyrillic homoglyphs do not hide a command word (PN-35 S4)", () => {
   assert.strictEqual(isDestructiveInput("привет — luego sigo"), null);
 });
 
+test("redirect operands stay case-sensitive (PN-35 verifier regression pins)", () => {
+  // /dev/null's exemption is exact-case: an uppercase /DEV/NULL is not
+  // the routine silencer, and canonicalization must never lowercase a
+  // path operand — lowercasing would turn a flagged write into an
+  // exempt one (a flagged -> benign regression on the base).
+  assert.ok(isDestructiveInput("cmd >/DEV/NULL").includes("redirect"));
+  assert.ok(isDestructiveInput("cmd > /DEV/NULL").includes("redirect"));
+  assert.strictEqual(isDestructiveInput("cmd >/dev/null"), null);
+  assert.strictEqual(isDestructiveInput("cmd > /dev/null"), null);
+});
+
 /* ---- priority and stability ---- */
 
 test("the most specific rule wins regardless of text position, and results are stable", () => {

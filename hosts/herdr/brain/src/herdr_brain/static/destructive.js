@@ -48,7 +48,10 @@
  *       look-alike letters of the pinned destructive vocabulary (rm,
  *       sudo, git push, mkfs, dd, --force, -r, -f, if=). Word matching
  *       stays exact, so `ѕudoku`→`sudoku` and other look-alikes stay
- *       clean.
+ *       clean. The redirect rule is the one exception: it compares RAW
+ *       words, because a path operand is case-sensitive (`/DEV/NULL`
+ *       is not the /dev/null silencer) and canonicalizing it could
+ *       only ever turn a flagged write into an exempt one.
  */
 (function (global) {
   "use strict";
@@ -280,7 +283,11 @@
       reason: "redirect a una ruta del sistema",
       test: function (words) {
         for (var i = 0; i < words.length; i++) {
-          var word = canon(words[i]);
+          /* Paths are case-sensitive (`/DEV/NULL` is not the /dev/null
+           * silencer), so this rule compares RAW bare words — canon's
+           * lowercasing and homoglyph mapping must never touch a path
+           * operand, or a flagged write turns into an exempt one. */
+          var word = bare(words[i]);
           if (REDIRECT_OP.test(word)) {
             // Operator on its own: the target is the next word.
             if (i + 1 < words.length && isSystemTarget(bare(words[i + 1]))) {

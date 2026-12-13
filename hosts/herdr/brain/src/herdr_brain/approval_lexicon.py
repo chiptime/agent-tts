@@ -352,7 +352,11 @@ def _canon(word: str) -> str:
     edges (:func:`_bare`), quotes the shell would concatenate removed
     from the middle, lowercased, homoglyphs mapped to Latin.
 
-    Idempotent, and the exact twin of ``canon`` in destructive.js.
+    Idempotent, and the exact twin of ``canon`` in destructive.js. The
+    redirect rule deliberately does NOT use this: a path operand is
+    case-sensitive (``/DEV/NULL`` is not the ``/dev/null`` silencer),
+    so it compares raw :func:`_bare` words — canonicalizing a path
+    could only ever turn a flagged write into an exempt one.
     """
     stripped = _BARE_TRAILING_RE.sub("", _BARE_LEADING_RE.sub("", word))
     return (
@@ -470,12 +474,12 @@ _DESTRUCTIVE_RULES: tuple[tuple[str, str, object], ...] = (
         "redirect a una ruta del sistema",
         lambda words: any(
             (
-                _REDIRECT_OP_RE.match(_canon(word)) is not None
+                _REDIRECT_OP_RE.match(_bare(word)) is not None
                 and pos + 1 < len(words)
-                and _is_system_target(_canon(words[pos + 1]))
+                and _is_system_target(_bare(words[pos + 1]))
             )
             or (
-                (glued := _GLUED_REDIRECT_RE.search(_canon(word))) is not None
+                (glued := _GLUED_REDIRECT_RE.search(_bare(word))) is not None
                 and _is_system_target(glued.group(2))
             )
             for pos, word in enumerate(words)

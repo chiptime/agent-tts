@@ -537,10 +537,13 @@ once with each tag replaced by a space, once with it removed — and either
 view firing flags the send; quotes glued inside a word are dropped, so
 `rm '-r'f /tmp/x` reads as the `rm -rf` the shell would run; and Cyrillic
 look-alike letters are mapped to their Latin equivalents after lowercasing,
-so `sudо reboot` (Cyrillic «о») reads `sudo`. Legitimate angle brackets are
-never matched as tags — comparisons (`si a < b`, `x>y`), generics
-(`List<String>`), arrows (`<-`) and an unclosed `<` — and exact word
-matching keeps look-alikes like `sudoku` and `ѕudoku` clean. The server-side
+so `sudо reboot` (Cyrillic «о») reads `sudo`. Comparisons (`si a < b`,
+`x>y`), arrows (`<-`) and an unclosed `<` never match the tag pattern at
+all, and a matched generic like `List<String>` leaves no command behind
+once removed, so none of these get flagged; exact word matching keeps
+look-alikes like `sudoku` and `ѕudoku` clean, and path operands in a
+redirect keep their case (`/DEV/NULL` is not the `/dev/null` silencer).
+The server-side
 twin (`approval_lexicon.destructive_text_reason`, which refuses — never
 censors — a matching voice answer) runs the same normalization and stays in
 lockstep through the shared parity corpus
