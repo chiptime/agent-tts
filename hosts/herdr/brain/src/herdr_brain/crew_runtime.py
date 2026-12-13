@@ -27,6 +27,7 @@ import json
 import logging
 import os
 import ssl
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -34,8 +35,14 @@ from typing import Callable, Optional
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .crew.aggregate import PeerHerd, merge_herds, split_pane_id
-from .crew.client import CrewClient, CrewRemoteRefused, CrewUnreachable
+from .crew.aggregate import (
+    PeerHerd,
+    STATE_FRESH,
+    STATE_UNREACHABLE,
+    merge_herds,
+    split_pane_id,
+)
+from .crew.client import CrewClient, CrewProtocolMismatch, CrewRemoteRefused, CrewUnreachable
 from .crew.gates import GateIndex, GateRouter
 from .crew.roster import (
     CREW_FILENAME,
@@ -44,7 +51,11 @@ from .crew.roster import (
     CrewRoster,
     CrewRosterCorrupt,
 )
-from .crew.service import CrewService
+from .crew.service import (
+    CREW_PROTOCOL_VERSION,
+    PROTOCOL_VERSION_HEADER,
+    CrewService,
+)
 from .crew.tls import ensure_host_certificate
 
 logger = logging.getLogger("herdr_brain.crew_runtime")
@@ -63,6 +74,15 @@ DEFAULT_CREW_HOST = "127.0.0.1"
 
 CREW_SECRET_FILENAME = "crew-secret"
 CREW_TLS_DIRNAME = "crew-tls"
+
+#: Per-peer ceiling of the WATCHER's herd sweep (PN-11a S2): short on
+#: purpose — a hanging peer costs the sweep cycle once, never a phone
+#: request; the client's own PeerHealth backoff then skips it.
+CREW_SWEEP_TIMEOUT_S = 2.0
+
+#: Verdict for a peer the sweep has not reached yet (PN-11a S2):
+#: reported instead of blocking, never mistaken for unreachable.
+STATE_PENDING = "pending"
 
 
 # ── roster + secret plumbing ────────────────────────────────────────────────
@@ -123,6 +143,11 @@ class CrewGateway:
         self._now = now or time.time
         self._clients: dict[str, CrewClient] = {}
         self._gate_index = GateIndex()
+        # The watcher cycle's latest sweep (PN-11a S2): contributions
+        # swapped under a lock, readers copy the reference out and merge
+        # outside it — no lock is ever held across network calls.
+        self._sweep_lock = threading.Lock()
+        self._sweep: Optional[dict] = None
 
     # -- roster ------------------------------------------------------------
 
@@ -194,11 +219,12 @@ class CrewGateway:
     # -- the merged herd ----------------------------------------------------
 
     def merged_herd(self, local_herd: Optional[list]) -> dict:
-        """Local truth plus the peers' herds (doc 10): remote panes
-        gain ``host``, local panes keep the single-host shape, and a
-        peer that cannot be reached appears as ``unreachable`` instead
-        of vanishing its agents silently. Peers in backoff are not
-        re-probed this sweep and stay listed unreachable."""
+        """Local truth plus the peers' herds, probed INLINE (doc 10).
+
+        The interactive variant: every peer is probed on this call with
+        the client's own ceiling. The /herd ROUTE no longer rides this
+        path (PN-11a S2 — it serves :meth:`cached_herd`); this stays for
+        callers that explicitly need fresh-on-the-spot peer herds."""
         roster = self.roster()
         contributions: list = []
         for name in (roster.peers if roster is not None else {}):
@@ -211,6 +237,78 @@ class CrewGateway:
                     logger.warning("crew herd sweep: peer %s unreachable: %s", name, exc)
             contributions.append(PeerHerd(name, herd))
         return merge_herds(local_herd, contributions)
+
+    # -- the watcher-cycle sweep (PN-11a S2) -------------------------------
+
+    def sweep_herd(self) -> None:
+        """One herd sweep across the peers — the watcher cycle's job,
+        never a request's. Each peer is probed with the SHORT sweep
+        ceiling through its own pinned client, whose PeerHealth backoff
+        skips peers that just failed. The verdict lands in the cache
+        this gateway serves :meth:`cached_herd` from."""
+        roster = self.roster()
+        if roster is None:
+            return
+        now = self._now()
+        contributions: list = []
+        for name in roster.peers:
+            herd = None
+            client = self.client_for(name)
+            if client is not None and client.health.should_try(now):
+                try:
+                    herd = client.herd(timeout_s=CREW_SWEEP_TIMEOUT_S)
+                except CrewProtocolMismatch as exc:
+                    # An incompatible peer is an HONEST unreachable for
+                    # the herd: reachable, but it cannot contribute.
+                    logger.warning(
+                        "crew herd sweep: peer %s protocol mismatch: %s",
+                        name, exc,
+                    )
+                except (CrewUnreachable, CrewRemoteRefused) as exc:
+                    logger.warning(
+                        "crew herd sweep: peer %s unreachable: %s", name, exc
+                    )
+            contributions.append(PeerHerd(name, herd))
+        with self._sweep_lock:
+            self._sweep = {"contributions": contributions, "ts": now}
+
+    def cached_herd(self, local_herd: Optional[list]) -> dict:
+        """The merged herd from the LATEST cached sweep — never probes.
+
+        ``panes`` keep the merge contract (local first, single-host
+        shape, remote tagged, local truth wins duplicates); every peer
+        entry states its reachability and the age of the sweep that
+        produced it. A peer not yet swept is reported ``pending``
+        instead of blocking, and with no sweep at all the local herd
+        returns untouched."""
+        with self._sweep_lock:
+            sweep = self._sweep
+        roster = self.roster()
+        names = list(roster.peers) if roster is not None else []
+        if sweep is None:
+            return {
+                "panes": list(local_herd or []),
+                "peers": [
+                    {"name": name, "state": STATE_PENDING, "sweep_age_s": None}
+                    for name in names
+                ],
+            }
+        merged = merge_herds(local_herd, sweep["contributions"])
+        verdicts = {c.name: c.herd for c in sweep["contributions"]}
+        age = max(0.0, self._now() - sweep["ts"])
+        peers = []
+        for name in names:
+            if name not in verdicts:
+                peers.append({"name": name, "state": STATE_PENDING, "sweep_age_s": None})
+                continue
+            peers.append({
+                "name": name,
+                "state": (
+                    STATE_FRESH if verdicts[name] is not None else STATE_UNREACHABLE
+                ),
+                "sweep_age_s": age,
+            })
+        return {"panes": merged["panes"], "peers": peers}
 
     # -- remote gates -------------------------------------------------------
 
@@ -339,7 +437,14 @@ def create_crew_app(
             request.headers.get,
             peer_cert_der(request.scope),
         )
-        return JSONResponse(payload, status_code=status)
+        # PN-11a S3: every /crew/v1/* answer declares the protocol
+        # version this host speaks — same-version traffic is unchanged
+        # apart from the added header.
+        return JSONResponse(
+            payload,
+            status_code=status,
+            headers={PROTOCOL_VERSION_HEADER: str(CREW_PROTOCOL_VERSION)},
+        )
 
     return app
 

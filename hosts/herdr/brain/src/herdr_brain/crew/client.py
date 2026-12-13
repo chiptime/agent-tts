@@ -21,6 +21,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Protocol
 
+from .service import CREW_PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER
 from .tls import pinned_client_context
 
 #: Per-request ceiling for a crew call. Crew traffic is interactive
@@ -48,13 +49,33 @@ class CrewRemoteRefused(Exception):
         self.body = body
 
 
+class CrewProtocolMismatch(Exception):
+    """The peer ANSWERED with a crew protocol version this client does
+    not speak (PN-11a S3). The call is refused — no payload from an
+    incompatible peer is ever processed — and the error names both
+    versions. Reachability is honest: the peer did answer, so the
+    client's PeerHealth records the success; incompatibility is not an
+    outage."""
+
+    def __init__(self, peer: str, ours: int, theirs: str):
+        super().__init__(
+            f"crew peer {peer} speaks protocol {theirs}, this side "
+            f"speaks protocol {ours}"
+        )
+        self.peer = peer
+        self.ours = ours
+        self.theirs = theirs
+
+
 @dataclass
 class CrewHttpResponse:
-    """The transport-neutral reply: a status and the parsed body (None
-    when the body was not JSON)."""
+    """The transport-neutral reply: a status, the parsed body (None
+    when the body was not JSON) and the response's own headers (empty
+    from test doubles that predate the protocol version)."""
 
     status: int
     body: object = None
+    headers: dict = field(default_factory=dict)
 
 
 class CrewTransport(Protocol):
@@ -103,10 +124,12 @@ class UrllibTransport:
             ) as response:
                 raw = response.read()
                 status = response.status
+                response_headers = dict(response.headers.items())
         except urllib.error.HTTPError as exc:  # an answer, not a failure
             raw = exc.read()
             status = exc.code
-        return CrewHttpResponse(status, _parse_json(raw))
+            response_headers = dict(exc.headers.items())
+        return CrewHttpResponse(status, _parse_json(raw), response_headers)
 
 
 def _parse_json(raw: bytes) -> object:
@@ -217,16 +240,23 @@ class CrewClient:
         *,
         query: Optional[dict] = None,
         json_body: Optional[object] = None,
+        timeout_s: Optional[float] = None,
     ) -> CrewHttpResponse:
         url = f"{self.url}{path}{_encode_query(query)}"
-        headers = {"authorization": f"Bearer {self._secret()}"}
+        # The bearer stays the credential; the protocol version is a
+        # compatibility declaration, not a secret (PN-11a S3).
+        headers = {
+            "authorization": f"Bearer {self._secret()}",
+            PROTOCOL_VERSION_HEADER: str(CREW_PROTOCOL_VERSION),
+        }
+        ceiling = self._timeout_s if timeout_s is None else timeout_s
         try:
             response = self._transport.request(
                 method,
                 url,
                 headers=headers,
                 json_body=json_body,
-                timeout_s=self._timeout_s,
+                timeout_s=ceiling,
             )
         except CrewUnreachable:
             raise
@@ -234,12 +264,32 @@ class CrewClient:
             self.health.record_failure(self._now())
             raise CrewUnreachable(self.name, str(exc)) from exc
         self.health.record_success(self._now())
+        self._check_protocol(response)
         return response
 
-    def _call(self, method: str, path: str, **kwargs) -> object:
+    def _check_protocol(self, response: CrewHttpResponse) -> None:
+        """Refuses an answer that PRESENTS a different protocol version,
+        before any caller sees the payload. An absent header means the
+        protocol as it is today (version 1) and proceeds."""
+        raw = response.headers.get(PROTOCOL_VERSION_HEADER)
+        if raw is None or not str(raw).strip():
+            return
+        text = str(raw).strip()
+        try:
+            theirs: object = int(text)
+        except ValueError:
+            theirs = text[:64]
+        if theirs != CREW_PROTOCOL_VERSION:
+            raise CrewProtocolMismatch(
+                self.name, CREW_PROTOCOL_VERSION, str(theirs)
+            )
+
+    def _call(self, method: str, path: str, *, timeout_s: Optional[float] = None, **kwargs) -> object:
         """A convenience call: 2xx returns the parsed body, anything
-        else raises ``CrewRemoteRefused``."""
-        response = self._request(method, path, **kwargs)
+        else raises ``CrewRemoteRefused``. ``timeout_s`` narrows this
+        one call's ceiling (the watcher sweep's short per-peer bound);
+        the default stays the client's own."""
+        response = self._request(method, path, timeout_s=timeout_s, **kwargs)
         if response.status >= 400:
             raise CrewRemoteRefused(self.name, response.status, response.body)
         return response.body
@@ -256,8 +306,8 @@ class CrewClient:
             raise ValueError("unknown brain-message operation")
         return self._call("POST", f"/crew/v1/msg/{operation}", json_body=payload)
 
-    def herd(self) -> object:
-        return self._call("GET", "/crew/v1/herd")
+    def herd(self, timeout_s: Optional[float] = None) -> object:
+        return self._call("GET", "/crew/v1/herd", timeout_s=timeout_s)
 
     def view(self, pane_id: str) -> object:
         return self._call("GET", "/crew/v1/view", query={"pane_id": pane_id})

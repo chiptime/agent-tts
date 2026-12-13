@@ -241,7 +241,7 @@ class TestSoloMode:
         assert settings.crew_port == DEFAULT_CREW_PORT == 8747
 
 
-# ── lead: the merged herd ───────────────────────────────────────────────────
+# ── lead: the merged herd (PN-11a S2: served from the watcher sweep) ────────
 
 
 class TestLeadHerd:
@@ -256,21 +256,28 @@ class TestLeadHerd:
             ]),
         })
         dead = StubTransport(fail_all=True)
-        client = make_client(
-            tmp_path, monkeypatch, crew=make_gateway(state, {
-                "host-b": transport, "host-dead": dead,
-            })
-        )
+        gateway = make_gateway(state, {"host-b": transport, "host-dead": dead})
+        client = make_client(tmp_path, monkeypatch, crew=gateway)
+        # PN-11a S2: the sweep rides the watcher cycle — drive one here;
+        # the ROUTE itself never probes (see tests/test_crew_sweep.py).
+        gateway.sweep_herd()
+        warm = len(transport.requests) + len(dead.requests)
         body = client.get("/herd").json()
+        # The route answered from the cache: nobody was probed on it.
+        assert len(transport.requests) + len(dead.requests) == warm
         # Local first, single-host shape preserved; remote tagged.
         assert body["panes"][0] == {
             "pane_id": "w1:p9", "agent": "opencode", "status": "working"
         }
         assert body["panes"][1]["host"] == "host-b"
         assert body["panes"][1]["pane_id"] == "w1:p1"
-        # The dead peer is NAMED, never silently gone.
-        assert {"name": "host-b", "state": "fresh"} in body["peers"]
-        assert {"name": "host-dead", "state": "unreachable"} in body["peers"]
+        # The dead peer is NAMED, never silently gone; each entry states
+        # its reachability and the age of the sweep that produced it.
+        peers = {(p["name"], p["state"]) for p in body["peers"]}
+        assert ("host-b", "fresh") in peers
+        assert ("host-dead", "unreachable") in peers
+        for peer in body["peers"]:
+            assert isinstance(peer["sweep_age_s"], float)
 
     def test_peer_failure_never_500s_the_herd(self, tmp_path, monkeypatch):
         state = tmp_path / "state"
@@ -713,6 +720,7 @@ class TestRemoteSteerAndReceipts:
 
         class _Response:
             status = 200
+            headers = {}  # PN-11a S3: the transport now reads answer headers
 
             def __enter__(self):
                 return self
