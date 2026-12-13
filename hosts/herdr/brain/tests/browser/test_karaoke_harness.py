@@ -159,7 +159,7 @@ EXPECTED_DIGESTS = {
     # body.detail.reason (probe-verified wire shape) and app.js
     # re-applies the unavailable row state on same-fingerprint
     # repaints; app.js + dialogs.js re-pinned.
-    "/": "e1969c0ec60e4fdb7ec41dbeef2e8ff8aef35a6f8aaa9775b0f96c065f6d0af1",
+    "/": "610f1a31ebe08c80aa95db3ba66134a31a78ac7f798524c320799405499c6628",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a

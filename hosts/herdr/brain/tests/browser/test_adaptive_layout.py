@@ -157,7 +157,13 @@ def test_mobile_360_stays_exactly_as_today(karaoke_app):
     assert abs(m["composer"]["bottom"] - m["tabs"]["top"]) <= 2, m
     assert abs(m["tabs"]["bottom"] - m["turns"]["top"]) <= 2, m
     zone = m["composer"]["height"] + m["tabs"]["height"]
-    assert zone <= 100, m
+    # PN-05 S1 (operator-approved): the composer carries the visible
+    # steer hint line — the compact zone grows by exactly that line
+    # (~24px: hint ~14px + its 8px flex gap) plus the PN-05 S4 tab-tool
+    # floor (44px tabs, was 40px). The anti-bloat intent survives: the
+    # cap tracks the new accepted budget, the adjacency asserts above
+    # are untouched.
+    assert zone <= 130, m
     assert m["turns"]["height"] > 100, m
 
 

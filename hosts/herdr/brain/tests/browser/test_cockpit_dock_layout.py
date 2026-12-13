@@ -101,7 +101,11 @@ def test_mobile_composer_and_tabs_stack_compact_under_the_header(karaoke_app):
 
     # The zone's whole vertical cost stays <=100px (was ~113px).
     zone = m["composer"]["height"] + m["tabs"]["height"]
-    assert zone <= 100, m
+    # PN-05 S1/S4 (operator-approved): the compact zone grows by the
+    # visible steer hint line (~24px) and the 44px tab-tool floor (was
+    # 40px) — the cap tracks the new accepted budget; adjacency asserts
+    # stay untouched.
+    assert zone <= 130, m
 
     # The transcript still owns real height below the zone.
     assert m["turns"]["height"] > 100, m
