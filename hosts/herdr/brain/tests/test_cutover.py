@@ -21,6 +21,7 @@ operator's; this unit pins the code halves:
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import subprocess
@@ -30,6 +31,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from herdr_brain import front_door
 from herdr_brain import ops_cli
 from herdr_brain.config import Settings
 from herdr_brain.server import create_app
@@ -96,13 +98,19 @@ class TestPaneDeepLink:
 
 class TestServeVerbs:
     def test_serve_prints_the_coexistence_command(self, tmp_path, capsys):
-        exit_code = ops_cli.main(["serve"], env={"HERDR_BRAIN_PORT": "8741"})
+        exit_code = ops_cli.main(
+            ["serve"],
+            env={"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
         out = capsys.readouterr().out
         assert exit_code == 0
         assert "tailscale serve --bg --https=8443 http://127.0.0.1:8741" in out
 
     def test_serve_root_prints_the_root_command(self, tmp_path, capsys):
-        exit_code = ops_cli.main(["serve", "--root"], env={"HERDR_BRAIN_PORT": "8741"})
+        exit_code = ops_cli.main(
+            ["serve", "--root"],
+            env={"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
         out = capsys.readouterr().out
         assert exit_code == 0
         assert "tailscale serve --bg http://127.0.0.1:8741" in out
@@ -115,7 +123,10 @@ class TestServeVerbs:
         )
         exit_code = ops_cli.main(
             ["serve", "--root", "--serve-status", str(status)],
-            env={"HERDR_BRAIN_PORT": "8741"},
+            env={
+                "HERDR_BRAIN_PORT": "8741",
+                "HERDR_BRAIN_STATE_DIR": str(tmp_path),
+            },
         )
         captured = capsys.readouterr()
         assert exit_code == 0
@@ -129,17 +140,21 @@ class TestServeVerbs:
         )
         exit_code = ops_cli.main(
             ["serve", "--root", "--serve-status", str(status)],
-            env={"HERDR_BRAIN_PORT": "8741"},
+            env={
+                "HERDR_BRAIN_PORT": "8741",
+                "HERDR_BRAIN_STATE_DIR": str(tmp_path),
+            },
         )
         out = capsys.readouterr().out
         assert exit_code == 0
         assert "already points at this brain" in out
 
     def test_unserve_prints_the_exact_unset_commands(self, tmp_path, capsys):
-        assert ops_cli.main(["unserve"], env={}) == 0
+        env = {"HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        assert ops_cli.main(["unserve"], env=env) == 0
         out = capsys.readouterr().out
         assert "tailscale serve --https=8443 off" in out
-        assert ops_cli.main(["unserve", "--root"], env={}) == 0
+        assert ops_cli.main(["unserve", "--root"], env=env) == 0
         out = capsys.readouterr().out
         assert "tailscale serve --https=443 off" in out
         assert "(this unsets only the root HTTPS 443 mapping for the brain)" in out
@@ -147,9 +162,87 @@ class TestServeVerbs:
     def test_serve_never_executes_anything(self, tmp_path, monkeypatch):
         calls = []
         monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
-        ops_cli.main(["serve"], env={})
-        ops_cli.main(["unserve", "--root"], env={})
+        env = {"HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        ops_cli.main(["serve"], env=env)
+        ops_cli.main(["unserve", "--root"], env=env)
         assert calls == []
+
+
+# ── serve records what it published (PN-16 S2) ──────────────────────────────
+
+
+class TestServeRecord:
+    def test_serve_writes_the_front_door_record_after_printing(
+        self, tmp_path, capsys
+    ):
+        env = {"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        exit_code = ops_cli.main(["serve"], env=env)
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "tailscale serve --bg --https=8443 http://127.0.0.1:8741" in out
+        record_path = tmp_path / "front-door.json"
+        assert record_path.is_file()
+        assert record_path.stat().st_mode & 0o777 == 0o600
+        entry = json.loads(record_path.read_text(encoding="utf-8"))
+        assert entry["command"] == (
+            "tailscale serve --bg --https=8443 http://127.0.0.1:8741"
+        )
+        assert entry["target"] == "http://127.0.0.1:8741"
+        assert entry["target_port"] == 8741
+        assert entry["port"] == 8443
+        assert entry["root"] is False
+        assert entry["url"] == ""  # nothing configured, nothing probed
+        assert entry["ts"]  # a timestamp is present
+        assert set(entry) == set(front_door.RECORD_FIELDS)  # non-secret facts only
+
+    def test_serve_root_record_carries_the_root_port(self, tmp_path, capsys):
+        env = {"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        assert ops_cli.main(["serve", "--root"], env=env) == 0
+        entry = json.loads(
+            (tmp_path / "front-door.json").read_text(encoding="utf-8")
+        )
+        assert entry["root"] is True
+        assert entry["port"] == 443
+        assert entry["command"] == "tailscale serve --bg http://127.0.0.1:8741"
+
+    def test_a_later_serve_replaces_the_record(self, tmp_path):
+        env = {"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        assert ops_cli.main(["serve"], env=env) == 0
+        assert ops_cli.main(["serve", "--https=9999"], env=env) == 0
+        entry = json.loads(
+            (tmp_path / "front-door.json").read_text(encoding="utf-8")
+        )
+        assert entry["port"] == 9999
+        assert len(list(tmp_path.glob("*"))) == 1  # no temp litter
+
+    def test_serve_records_the_url_resolved_from_a_serve_status(
+        self, tmp_path, capsys
+    ):
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"Web": {"node.tail.ts.net:443": {"Handlers": '
+            '{"/": {"Proxy": "http://127.0.0.1:8741"}}}}}'
+        )
+        env = {"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        assert ops_cli.main(["serve", "--serve-status", str(status)], env=env) == 0
+        entry = json.loads(
+            (tmp_path / "front-door.json").read_text(encoding="utf-8")
+        )
+        assert entry["url"] == "https://node.tail.ts.net"
+
+    def test_serve_still_exits_0_when_the_record_cannot_be_written(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        def boom(_state_dir, _entry):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(front_door, "save", boom)
+        env = {"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        exit_code = ops_cli.main(["serve"], env=env)
+        captured = capsys.readouterr()
+        assert exit_code == 0
+        assert "could not record" in captured.err
+        assert "tailscale serve --bg --https=8443" in captured.out
 
 
 # ── qr ──────────────────────────────────────────────────────────────────────

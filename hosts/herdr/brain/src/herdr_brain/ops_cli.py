@@ -164,7 +164,11 @@ def _tailscale_serve_url(environ: dict, status_text: Optional[str] = None) -> st
     return ""
 
 
-def _remote_url(environ: dict, serve_status: Optional[str] = None) -> str:
+def _remote_url(
+    environ: dict,
+    serve_status: Optional[str] = None,
+    probe_tailscale: bool = True,
+) -> str:
     direct = str(environ.get("HERDR_BRAIN_REMOTE_URL", "") or "").strip()
     if direct:
         return direct
@@ -188,6 +192,12 @@ def _remote_url(environ: dict, serve_status: Optional[str] = None) -> str:
                         return raw
         except OSError:
             pass
+    if serve_status is None and not probe_tailscale:
+        # Callers that must never reach for the tailscale binary (the
+        # front-door record, PN-16 S2) stop here: env and config.env
+        # only. A RECORDED status text is fine — parsing it runs
+        # nothing.
+        return ""
     return _tailscale_serve_url(environ, serve_status)
 
 
@@ -223,13 +233,14 @@ def cmd_serve(args, environ: dict) -> int:
     _print("[herdr-brain] The brain never runs tailscale — run this yourself:")
     _print(f"  {command}")
     status_value = getattr(args, "serve_status", None)
+    status_text = None
     if status_value:
-        text = _read_serve_status(status_value)
-        if text is None:
+        status_text = _read_serve_status(status_value)
+        if status_text is None:
             return EXIT_FAIL
         from .doctor import check_root_443
 
-        row = check_root_443(text, int(port) if port.isdigit() else 8741)
+        row = check_root_443(status_text, int(port) if port.isdigit() else 8741)
         _print(f"  root 443: {row.detail}")
         if row.hint:
             _print(f"  fix: {row.hint}")
@@ -242,6 +253,29 @@ def cmd_serve(args, environ: dict) -> int:
         "  then point the phone at the URL it prints (and `herdr-brain qr` "
         "shows it)."
     )
+    # PN-16 S2: record what was published — non-secret facts only, so
+    # `unserve` can prove ownership later. Never a tailscale lookup
+    # here; the URL resolves from env/config or the recorded status.
+    from . import front_door
+
+    url = _remote_url(environ, status_text, probe_tailscale=False)
+    entry = {
+        "version": front_door.RECORD_VERSION,
+        "target": f"http://127.0.0.1:{port}",
+        "target_port": int(port) if port.isdigit() else None,
+        "port": 443 if root else (https_port or 8443),
+        "root": bool(root),
+        "url": url,
+        "ts": front_door.timestamp(),
+        "command": command,
+    }
+    try:
+        record = front_door.save(_state_dir(environ), entry)
+        _print(f"  recorded in {record} (0600) — `unserve` compares it "
+               "against the live mapping")
+    except OSError as exc:
+        _print(f"  warning: could not record the front-door state: {exc}",
+               sys.stderr)
     return EXIT_OK
 
 
