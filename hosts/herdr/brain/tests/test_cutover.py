@@ -21,6 +21,7 @@ operator's; this unit pins the code halves:
 
 from __future__ import annotations
 
+import os
 import plistlib
 import subprocess
 import sys
@@ -339,24 +340,158 @@ class TestLogsVerb:
 # ── deploy: the launchd template (never executed) ───────────────────────────
 
 
+# Documented launchd top-level keys (Apple launchd.plist(5)). Anything
+# outside this set is silently ignored by launchd — the bug PN-16 S1
+# fixes (`EnvironmentVariablesFile` is not a launchd key).
+LAUNCHD_DOCUMENTED_KEYS = {
+    "Label",
+    "ProgramArguments",
+    "WorkingDirectory",
+    "EnvironmentVariables",
+    "RunAtLoad",
+    "KeepAlive",
+    "ThrottleInterval",
+    "StandardOutPath",
+    "StandardErrorPath",
+}
+
+
 class TestLaunchdDeploy:
-    def test_plist_template_parses_and_mirrors_the_systemd_unit(self):
-        template = Path(__file__).resolve().parents[1] / "deploy" / "herdr-brain.plist.template"
-        text = template.read_text(encoding="utf-8")
-        rendered = text.replace("@INSTALL_DIR@", "/opt/brain").replace(
-            "@PYTHON@", "/opt/brain/.venv/bin/python"
-        ).replace("@PORT@", "8741").replace("@HERDR_BIN@", "/usr/bin/herdr").replace(
-            "@TTS_HOME@", "/opt/tts"
+    TEMPLATE = Path(__file__).resolve().parents[1] / "deploy" / "herdr-brain.plist.template"
+
+    @staticmethod
+    def _render(
+        text: str,
+        env_file: str = "/Users/op/.config/herdr-brain/env",
+        python: str = "/opt/brain/.venv/bin/python",
+        state_dir: str = "/Users/op/.local/state/herdr-brain",
+    ) -> str:
+        return (
+            text.replace("@INSTALL_DIR@", "/opt/brain")
+            .replace("@PYTHON@", python)
+            .replace("@PORT@", "8741")
+            .replace("@HERDR_BIN@", "/usr/bin/herdr")
+            .replace("@TTS_HOME@", "/opt/tts")
+            .replace("@ENV_FILE@", env_file)
+            .replace("@STATE_DIR@", state_dir)
         )
+
+    def test_plist_template_parses_and_mirrors_the_systemd_unit(self):
+        rendered = self._render(self.TEMPLATE.read_text(encoding="utf-8"))
         plist = plistlib.loads(rendered.encode("utf-8"))
         assert plist["KeepAlive"] is True
         assert plist["RunAtLoad"] is True
-        assert plist["ProgramArguments"][:2] == [
-            "/opt/brain/.venv/bin/python", "-m", "herdr_brain.server",
-        ][:2]
+        # The env-file sourcing wrapper (PN-16 S1): sh -c '...; exec
+        # <python> -m herdr_brain.server'.
+        argv = plist["ProgramArguments"]
+        assert argv[0].endswith("sh") and "-c" in argv
+        command = argv[argv.index("-c") + 1]
+        assert "exec /opt/brain/.venv/bin/python -m herdr_brain.server" in command
         env = plist["EnvironmentVariables"]
         assert env["HERDR_BRAIN_PORT"] == "8741"
         assert env["HERDR_BIN"] == "/usr/bin/herdr"
+
+    def test_plist_uses_only_documented_launchd_keys(self):
+        rendered = self._render(self.TEMPLATE.read_text(encoding="utf-8"))
+        plist = plistlib.loads(rendered.encode("utf-8"))
+        assert "EnvironmentVariablesFile" not in plist  # the launchd-unknown key
+        assert set(plist) <= LAUNCHD_DOCUMENTED_KEYS
+
+    def test_the_env_file_path_travels_inside_environment_variables(self):
+        rendered = self._render(self.TEMPLATE.read_text(encoding="utf-8"))
+        plist = plistlib.loads(rendered.encode("utf-8"))
+        assert (
+            plist["EnvironmentVariables"]["HERDR_BRAIN_ENV_FILE"]
+            == "/Users/op/.config/herdr-brain/env"
+        )
+
+    def test_wrapper_passes_env_file_variables_to_the_started_process(
+        self, tmp_path
+    ):
+        env_file = tmp_path / "env"
+        env_file.write_text("PN16_MARKER=visible\n", encoding="utf-8")
+        fake_python = tmp_path / "fake-python"
+        fake_python.write_text(
+            '#!/bin/sh\nprintf \'%s\' "$PN16_MARKER"\n', encoding="utf-8"
+        )
+        fake_python.chmod(0o755)
+        rendered = self._render(
+            self.TEMPLATE.read_text(encoding="utf-8"),
+            env_file=str(env_file),
+            python=str(fake_python),
+        )
+        plist = plistlib.loads(rendered.encode("utf-8"))
+        argv = plist["ProgramArguments"]
+        assert argv[0].endswith("sh") and "-c" in argv  # the sourcing wrapper
+        proc = subprocess.run(
+            argv,
+            env=dict(plist["EnvironmentVariables"]),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        assert proc.stdout == "visible"
+
+    def test_plist_carries_no_secret_value(self, tmp_path):
+        secret = "sk-super-secret-model-key-value"
+        env_file = tmp_path / "env"
+        env_file.write_text(
+            f"HERDR_BRAIN_MODEL_KEY={secret}\n", encoding="utf-8"
+        )
+        rendered = self._render(
+            self.TEMPLATE.read_text(encoding="utf-8"), env_file=str(env_file)
+        )
+        assert secret not in rendered  # only the env file PATH is rendered
+        plist = plistlib.loads(rendered.encode("utf-8"))
+        assert secret not in str(plist)
+
+    def test_install_script_enforces_env_file_and_plist_permissions(
+        self, tmp_path
+    ):
+        script = Path(__file__).resolve().parents[1] / "deploy" / "install-launchd.sh"
+        home = tmp_path / "home"
+        state = tmp_path / "state"
+        env_file = tmp_path / "operator-env"
+        env_file.write_text("HERDR_BRAIN_PORT=8741\n", encoding="utf-8")
+        env_file.chmod(0o644)  # wrong on purpose: the installer must fix it
+        proc = subprocess.run(
+            ["bash", str(script)],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "HOME": str(home),
+                "XDG_STATE_HOME": str(state),
+                "HERDR_BRAIN_ENV_FILE": str(env_file),
+            },
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr
+        plist = home / "Library" / "LaunchAgents" / "dev.herdr.brain.plist"
+        assert plist.is_file()
+        assert (plist.stat().st_mode & 0o777) == 0o644  # set explicitly
+        assert (env_file.stat().st_mode & 0o777) == 0o600  # kept private
+
+    def test_install_script_warns_when_the_env_file_is_missing(self, tmp_path):
+        script = Path(__file__).resolve().parents[1] / "deploy" / "install-launchd.sh"
+        home = tmp_path / "home"
+        state = tmp_path / "state"
+        missing = tmp_path / "no-such-env"
+        proc = subprocess.run(
+            ["bash", str(script)],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "HOME": str(home),
+                "XDG_STATE_HOME": str(state),
+                "HERDR_BRAIN_ENV_FILE": str(missing),
+            },
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert "does not exist" in proc.stderr + proc.stdout
 
     def test_install_script_is_bash_clean_and_never_runs_here(self):
         script = Path(__file__).resolve().parents[1] / "deploy" / "install-launchd.sh"
