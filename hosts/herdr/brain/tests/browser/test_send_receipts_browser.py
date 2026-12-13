@@ -198,12 +198,22 @@ def test_stop_dialog_open_refusal_toasts_the_localized_message(karaoke_app):
     )
 
 
-def test_steer_is_hidden_and_only_a_long_press_sends_it(karaoke_app):
+def test_steer_has_no_dedicated_control_and_only_a_long_press_sends_it(karaoke_app):
     body = {"ok": True, "pane_id": "w1:p2", "receipt": EFFECTIVE_RECEIPT}
     harness, page = _page(karaoke_app, body)
-    # No visible steer control exists anywhere on the page.
-    assert page.locator("[id*='steer'], [class*='steer']").count() == 0
-    assert "steer" not in page.locator("#agent-view").inner_text().lower()
+    # Steer has no dedicated control (PN-05/PN-24 contract): no button,
+    # input, select or textarea, and no role="button"/"submit" element,
+    # whose id or class mentions steer. Only a long press sends it.
+    # #steer-hint is an allowed informational hint, hidden or visible.
+    steer_controls = page.locator(
+        "button[id*='steer'], button[class*='steer'],"
+        " input[id*='steer'], input[class*='steer'],"
+        " select[id*='steer'], select[class*='steer'],"
+        " textarea[id*='steer'], textarea[class*='steer'],"
+        " [id*='steer'][role='button'], [id*='steer'][role='submit'],"
+        " [class*='steer'][role='button'], [class*='steer'][role='submit']"
+    )
+    assert steer_controls.count() == 0
 
     # A normal tap never steers.
     page.locator("#pane-reply-input").fill("keep going")
