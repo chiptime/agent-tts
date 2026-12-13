@@ -31,3 +31,15 @@ Risks: fewer ONNX threads slows long radio or digest renders; a misclassified de
 ## Two facts the lead checked afterwards
 - **The supervisor is a bash script running from the main checkout**: `bash /home/bruno/Code/personal/agent-tts/hosts/herdr/tts-plugin/bin/herdr-tts _daemon-supervised`, PID 6536, up since 09:30:52. Bash reads a script incrementally, so changing that file on disk while the supervisor runs can corrupt its execution. Any change to `bin/herdr-tts` must be rolled out as: stop the supervisor, merge, start it again, with the operator's authorization.
 - **The spoken history of the day** (`~/.local/state/herdr-tts/history.log`, a tab-separated log of time, pane, agent, status and text): 266 entries on 2026-12-13, 7 to 35 per hour, 263 of them for opencode panes; the busiest pane was `w11:p3D` (49 entries), which is this roadmap's own lead session. That volume with renders that each take minutes of CPU explains the burn.
+
+## Correction (2026-12-13 23:45, from the independent verification of PN-31)
+
+Point 4 above is **wrong**, and so was the premise of the fix's fourth part. The verifier `pn-ttsfix-v` proved the process graph with real processes on a scratch socket:
+
+- `_daemon-supervised` does **not** supervise the Python engine daemon. Its child (`$SCRIPT _daemon` → `run_daemon`) is the plugin's **pane-watcher loop** (agent list sweep, announcements, reminders, title sync).
+- The engine daemon is only ever started by the engine client's `ensure_daemon`, and after an idle exit the next request restarts it on demand (observed end to end: idle exit with rc 0 and the marker, channel unreachable, `ensure_daemon` alone brought it back).
+- So the engine's intent and the plugin's intent do not contradict each other. The daemon simply never went idle: `_touch()` reset its clock on every command, and the renders kept arriving (the watcher's own announcements among them).
+
+What the research observed at 23:19 was therefore this: the old daemon exited, and the next request started a new one through `ensure_daemon`; no supervisor respawn was involved.
+
+Consequence for the fix: a supervisor rule «do not relaunch after a clean exit» would have applied to the watcher, which always exits rc 0 through its cleanup trap; an unplanned watcher death would have ended supervision permanently, where on the base every death self-healed. That part was withdrawn (PN-31, correction 1). The engine parts stand: the thread cap, the vectorized conversion, the cache sweep from the main loop, and the deliberate idle exit.
