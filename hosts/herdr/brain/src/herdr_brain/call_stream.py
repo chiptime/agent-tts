@@ -222,16 +222,24 @@ def transcript_is_hint_capture(
     técnica en español: commit, …") is a capture too.
 
     With ``anchor`` (the bare vocabulary terms, as the production call
-    site passes) a capture must repeat the prompt's OWN words IN ORDER —
-    a contiguous run of prompt tokens — AND carry at least one of those
-    terms (the echo's distinctive core). Real speech always survives:
-    template-only utterances ("en español", "in English"), glued commands
-    the sentence never says ("push and commit"), and anything with a
-    non-hint word ("Haz un commit y un push", "¿qué es un PR?", "push
-    it"). Without ``anchor`` the legacy bare-membership rule stands, so
-    two-argument callers keep their exact historical behavior. A capture
-    degrades to the empty-transcript path ("no te entendí") instead of
-    dispatching garbage to the model.
+    site passes) a capture is either echo shape:
+
+    - every spoken token is a bare vocabulary term — the base device
+      rule, so altered echoes (a dropped or repeated word, e.g. "commit
+      push rama herdr opencode", "commit commit") stay caught; or
+    - the prompt's OWN words IN ORDER — a contiguous run of prompt
+      tokens carrying at least one of those terms (the sentence echo).
+
+    Real speech carrying ANY non-hint word always survives ("Haz un
+    commit y un push", "¿qué es un PR?", "push it", "the commit is
+    fine"), and so do template-only utterances ("en español", "in
+    English") and glued commands the sentence never says ("push and
+    commit"). Residual trade-off (as on the base): a whole turn made
+    only of vocabulary terms degrades even when genuinely spoken. From
+    the transcript that degrades to the empty-transcript path ("no te
+    entendí") instead of dispatching garbage to the model; without
+    ``anchor`` the legacy bare-membership rule stands, so two-argument
+    callers keep their exact historical behavior.
     """
     if not text or not initial_prompt:
         return False
@@ -244,8 +252,10 @@ def transcript_is_hint_capture(
         return False
     if anchor is None:
         return True  # legacy two-argument shape: bare membership
-    # PN-32 S2 anchored rule: contiguous prompt words + a vocabulary core.
+    # PN-32 S2 anchored rule: pure vocabulary turns OR the sentence in order.
     anchor_tokens = set(_norm_tokens(anchor))
+    if set(spoken) <= anchor_tokens:
+        return True
     if not (anchor_tokens & set(spoken)):
         return False
     n = len(spoken)

@@ -636,6 +636,29 @@ def test_transcript_is_hint_capture_natural_prompt_unit():
     assert not transcript_is_hint_capture(
         "technical conversation in english", en_hint, en_anchor
     )
+    # Altered vocabulary echoes stay filtered: a dropped word and a
+    # repeated word are still pure hint-term turns (base device rule).
+    assert transcript_is_hint_capture(
+        "commit push rama herdr opencode", es_hint, es_anchor
+    )
+    assert transcript_is_hint_capture("commit commit", es_hint, es_anchor)
+    # A turn of nothing but template words still passes.
+    assert not transcript_is_hint_capture("conversación en español", es_hint, es_anchor)
+
+
+@pytest.mark.parametrize("text", [
+    "commit push rama herdr opencode",
+    "commit commit",
+])
+def test_altered_vocabulary_echo_is_filtered(text):
+    """PN-32 S2 (verifier regression): an echo that omits or repeats a
+    vocabulary word is still a pure hint-term turn and degrades to the
+    empty transcript, exactly like the base membership rule."""
+    from herdr_brain.call_stream import resolve_turn_transcript
+
+    prompt = "Conversación técnica en español: commit, push, PR, rama, herdr, opencode."
+    anchor = "commit push PR rama herdr opencode"
+    assert resolve_turn_transcript(text, "", prompt, anchor) == ""
 
 
 @pytest.mark.parametrize("locale,style,text", [
