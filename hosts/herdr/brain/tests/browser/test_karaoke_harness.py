@@ -213,7 +213,16 @@ EXPECTED_DIGESTS = {
     # after a real /herd answer and re-asserts the header state
     # otherwise (headerState.repaint) — a locale change on a locked or
     # offline device keeps its verdict instead of «sin agente».
-    "/app.js": "fd89d75f7884864c296dce43178ffd969d693112b5ecdf887ba6651c53b940ce",
+    # PN-17 + PN-25 merged (integration rehearsal): app.js carries both
+    # the launch retry hold and the wizard paint fixes, so its pin is
+    # recomputed on the MERGED bytes; dialogs.js and both i18n come
+    # from PN-25 alone.
+    # PN-25: app.js re-pinned for the wizard stepper paint — the paint
+    # identity carries marksRevision, Back refreshes in place on a
+    # local mutation, paintWizardCapture renders the multiselect
+    # walk-row disabled and paints aria-current from pickedIndex, and
+    # paintStructuredDialog announces an options-changed step.
+    "/app.js": "073ac274b8bdccd52b03e344cc4e24996c2dd2dab0ae7149a12df28887310ed4",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -230,7 +239,13 @@ EXPECTED_DIGESTS = {
     # multiselect card — same-fingerprint mark re-sync (selectionModel
     # sync/settle + the same-identity repaint branch) and the disabled
     # walk-row rendering.
-    "/dialogs.js": "b4af05108531370e91c4dbdd4842077bb41cfe49c5e720db9aa0496bffb308e0",
+    # PN-25: dialogs.js re-pinned for the wizard machine fixes — the
+    # same-step refresh resets a changed capture and reports it
+    # (optionsChanged), abort records the cause fingerprint so a
+    # refused screen never restarts the stepper, and the render
+    # snapshot carries marksRevision; both i18n gain
+    # dialogs.wizard_options_changed.
+    "/dialogs.js": "76991132146844b7ab26dab83ce558112c49188c7001db7445daef381e20db6c",
     "/herd-group.js": "de284c825e3c99aef07db2dd53198484ec8b7ceba94dd97dbbae0303560df399",
     "/toast.js": "cbccb72b22530ff8f83250bebd8d498ca20977db9536aa094aa759bb9632357e",
     "/reader.js": "b99edccdba5adb1c407ebc3064f7045214c0152677a1da2cfa2c388393792989",
@@ -256,8 +271,10 @@ EXPECTED_DIGESTS = {
     # Re-pinned for W3-P2: the tabs.files and files.* keys (the
     # «Ficheros» workspace tab label, toolbar, empty/binary/truncated
     # notices and the diff viewer copy).
-    "/i18n/en.js": "3a04b5227c9ba7e7b1d6867f84e17d96826de987427db75f0a93738803ad0ee0",
-    "/i18n/es.js": "0845397f83c5ab567537659384458cf42a7190a265847f38f2d601d8f5cf4be3",
+    # PN-25: dialogs.wizard_options_changed (the same-step re-render
+    # with different options reset the step's marks; mark again).
+    "/i18n/en.js": "389d219b8effcfaaa0be8f1243e58bdccde01fd4f518c606f07a528e392f51ef",
+    "/i18n/es.js": "8bc35f6bde33ee9bf486870b283c8564e79ba6e95dd1e2501f9838bd89a92ddb",
     "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",

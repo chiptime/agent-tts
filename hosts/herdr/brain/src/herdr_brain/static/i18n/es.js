@@ -156,6 +156,7 @@
     "dialogs.wizard_back": "Atrás",
     "dialogs.wizard_back_sent": "Los pasos ya enviados no se pueden deshacer; Atrás solo limpia lo marcado en el paso actual.",
     "dialogs.wizard_back_empty": "No hay nada marcado en este paso.",
+    "dialogs.wizard_options_changed": "Las opciones de este paso cambiaron; márcalas de nuevo.",
     "dialogs.wizard_review_title": "Revisa tus respuestas",
     "dialogs.wizard_confirm": "Confirmar y enviar",
     "dialogs.wizard_edit": "Editar",
