@@ -334,7 +334,12 @@ def classify(method: str, path: str) -> str:
 # it has to LOAD before it can offer the pairing flow. StaticFiles
 # serves any file in static/, so assets are exempted by shape (name +
 # asset suffix at the root), not by an exact list that would silently
-# gate the next file someone drops in.
+# gate the next file someone drops in. The tts-plugin's notification
+# «Abrir Web» deep link (PN-34) is another: a notification tap is a
+# top-level navigation that cannot carry the device bearer, and the
+# route it hits is a pure redirect to this shell — the same 302
+# whether or not the pane exists — so exempting it reveals nothing the
+# shell itself would not answer.
 _DEVICE_EXEMPT_RULES = (
     ("GET", re.compile(r"^/health$")),
     ("GET", re.compile(r"^/(index\.html)?$")),
@@ -346,6 +351,20 @@ _DEVICE_EXEMPT_RULES = (
     # and are loaded by <script> tags, which cannot send a bearer. Exactly
     # that one shape: no nesting, no other directory, no other suffix.
     ("GET", re.compile(r"^/i18n/[A-Za-z0-9][A-Za-z0-9_-]*\.js\Z")),
+    # PN-34: the deep link GET /pane/<pane_id> (a 302 to /?pane_id=<id>),
+    # with the id's own validation from the route (server.py
+    # pane_deep_link): one path segment (a path parameter cannot hold
+    # '/'), 1..MAX_SESSION_ID_CHARS characters, no CR/LF (what the
+    # handler refuses), GET only. The lookahead carves out the three
+    # fixed single-segment reads the router registers BEFORE the deep
+    # link (/pane/receipts, /pane/models, /pane/permission): its
+    # wildcard only ever sees what those routes leave behind, so they
+    # stay gated reads — a pane id matching one of their names never
+    # reaches the redirect handler either. \Z, not $: no trailing
+    # newline slips through.
+    ("GET", re.compile(
+        r"^/pane/(?!receipts\Z|models\Z|permission\Z)[^/\r\n]{1,128}\Z"
+    )),
     ("POST", re.compile(r"^/approval/[^/]+/action$")),  # ntfy: its own token
     (None, re.compile(r"^/speech/[^/]+/(next|cancel)$")),  # job-token bound
     ("POST", re.compile(r"^/pair$")),  # the bootstrap itself (defence in depth)
