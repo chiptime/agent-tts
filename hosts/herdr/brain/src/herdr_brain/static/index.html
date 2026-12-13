@@ -3417,6 +3417,17 @@
       border-color: var(--line);
       opacity: 0.62;           /* gray/disabled state (PRD §6) */
     }
+    /* PN-06 S4: a gate carrying destructive_reason is highlighted
+     * (danger palette instead of warn) and shows the reason line. */
+    .ap-card.destructive { border-color: var(--danger); }
+    .ap-card.destructive .ap-title { color: var(--danger); }
+    .ap-reason {
+      font-size: var(--fs-xs);
+      font-weight: 800;
+      color: var(--danger);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
     .ap-head { display: flex; align-items: center; gap: 10px; }
     .ap-title {
       flex: 1;
@@ -3524,6 +3535,79 @@
      * the primary action in BOTH light and dark mode. */
     .ap-send { background: #12855c; color: #fff; border: 0; }
     .ap-cancel { color: var(--danger); }
+
+    /* Destructive-send confirmation card (PN-06). The overlay dims the
+     * page and catches backdrop taps (dismiss = cancel, fail-closed);
+     * the card reuses the approval card's vocabulary and geometry, and
+     * the dock's arm-then-tap idiom: the send tap ARMED the action, so
+     * the confirm button renders in the dock-armed palette and its tap
+     * is the deliberate second one. */
+    .confirm-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 27;            /* above approval-float (26), below diag (30) */
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: #0007;
+    }
+    .confirm-card {
+      width: calc(100% - 24px);
+      max-width: 22rem;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px 12px;
+      background: var(--panel);
+      border: 2px solid var(--warn);
+      border-radius: 14px;
+      box-shadow: 0 10px 34px #0007;
+    }
+    .cf-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--warn);
+    }
+    .cf-reason {
+      font-size: var(--fs-xs);
+      font-weight: 700;
+      color: var(--danger);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .cf-text {
+      max-height: 26vh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: var(--fs-sm);
+      line-height: 1.5;
+      background: var(--chip-bg);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .cf-actions { display: flex; gap: 8px; }
+    .cf-btn {
+      flex: 1 1 40%;
+      min-height: 48px;        /* touch target >= 44px (PN-05 rule) */
+      min-width: 44px;
+      padding: 8px 10px;
+      font-weight: 700;
+      font-size: var(--fs-sm);
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--chip-bg);
+      color: var(--text);
+    }
+    .cf-btn:active { transform: scale(0.96); }
+    /* The ARMED confirm action (dock vocabulary, dock.js header): the
+     * destructive send was armed by the first tap; this tap fires it. */
+    .cf-send {
+      background: #7a2828; border-color: #b91c1c; color: #fecaca; font-weight: 800;
+    }
+    .cf-cancel { color: var(--danger); }
     /* Ghost bubble: the empty first-call state (FR9). */
     #ghost-bubble {
       margin: auto;
@@ -4198,6 +4282,11 @@
        a DIRECT child of body OUTSIDE the drawer — visible whether the
        drawer is open or closed. -->
   <div id="approval-float" class="hidden"></div>
+
+  <!-- Destructive-send confirmation card (PN-06): the own guard card
+       mounts here (always present, empty; the overlay is appended and
+       removed per request by confirm.js). Outside the drawer too. -->
+  <div id="confirm-float"></div>
 
   <footer>
     <div id="mic-note" class="hidden"></div>

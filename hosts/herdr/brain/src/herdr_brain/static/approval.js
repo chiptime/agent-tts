@@ -511,8 +511,14 @@
   /* Pure view model for the gate card (payload -> what to render).
    * Send gates keep their .ap-text body (app.js renders it directly);
    * create gates render labelled rows instead. Kept here — pure logic,
-   * no DOM — so node --test can pin the variant surface. */
+   * no DOM — so node --test can pin the variant surface.
+   * PN-06 S4 (additive): a gate whose payload carries the optional
+   * destructive_reason renders HIGHLIGHTED with the reason line; a
+   * gate without it returns the exact previous shape plus the two
+   * null/false fields. */
   function approvalCardModel(gate) {
+    var reason = (gate && typeof gate.destructive_reason === "string"
+      && gate.destructive_reason) || "";
     if (gate && gate.tool === "create_session") {
       return {
         variant: "create",
@@ -522,10 +528,17 @@
           { label: "Título", value: gate.title || "" },
           { label: "Tarea", value: gate.task || "" }
         ],
-        editable: gate.task || ""
+        editable: gate.task || "",
+        destructive: !!reason,
+        reason: reason
       };
     }
-    return { variant: "send", heading: null, rows: [], editable: (gate && gate.text) || "" };
+    return {
+      variant: "send", heading: null, rows: [],
+      editable: (gate && gate.text) || "",
+      destructive: !!reason,
+      reason: reason
+    };
   }
 
   var api = {

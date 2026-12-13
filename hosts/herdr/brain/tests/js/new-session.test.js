@@ -374,9 +374,16 @@ test("a harness that vanished from the offer retires the stale selection (PN-17 
     "the gate must re-evaluate after the retirement");
 });
 
-test("the destructive guard reuses the composer's confirm copy", () => {
-  assert.ok(appSrc.includes('t("reply.destructive_confirm"'),
-    "the sheet must reuse the composer's destructive confirm key");
+test("the destructive guard rides the PN-06 confirmation card", () => {
+  // PN-06 moved the guard from window.confirm to the own card: the
+  // launch passes the SAME matched rule and task text the composer's
+  // guard captured, and the raw dialog copy key is gone from the file.
+  assert.ok(appSrc.includes('id: "newtask:" + taskText'),
+    "the sheet must open the confirmation card for the task text");
+  assert.ok(appSrc.includes("match: guard.match") && appSrc.includes("text: taskText"),
+    "the card must name the matched rule and the task text");
+  assert.ok(!appSrc.includes('t("reply.destructive_confirm"'),
+    "no native dialog copy may remain in app.js");
 });
 
 test("the Launch button is gated by the pure form state", () => {
