@@ -711,10 +711,20 @@
      * header; the cockpit's own border-top is the header separator. */
     #pane-reply {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       padding: 2px var(--sp-3);
       align-items: center;
       background: var(--panel);
+    }
+    #steer-hint {
+      /* PN-05 S1: a full-width line under the input/send row — visible
+       * whenever the composer is, hidden with it. */
+      flex: 1 1 100%;
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+      user-select: none;
     }
     #pane-reply.hidden { display: none; }
     #pane-reply input {
@@ -3963,6 +3973,9 @@
            the first tap arms for ~3 s, the second sends POST /pane/stop. -->
       <button id="pane-stop" class="hidden" type="button" data-i18n="call.stop">■ Detener</button>
       <button id="pane-reply-send" type="submit" data-i18n="common.send">Enviar</button>
+      <!-- PN-05 S1: the Steer gesture is no longer an invisible secret —
+           the composer names it, in the page language, under the send row. -->
+      <span id="steer-hint" data-i18n="reply.steer_hint">Mantén pulsado Enviar para dirigir el turno en curso</span>
     </form>
     <!-- Verified send receipt (S12): what the terminal actually did with
          the reply. Submit/Discard only while a draft sits typed and

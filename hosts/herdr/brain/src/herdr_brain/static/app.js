@@ -3133,12 +3133,18 @@
              * composer text would duplicate it. */
             replyInput.value = "";
             var receipt = body && body.receipt;
-            if (receipt && window.Receipts) {
-              paintReceipt(receipt);
+            if (receipt && window.Receipts) paintReceipt(receipt);
+            else hideReceipt();
+            if (steer) {
+              /* PN-05 S1: a successful Steer confirms ITSELF — the brief
+               * steer-specific line, AFTER the send landed (the injected
+               * text is not a fresh reply to speak over). The receipt
+               * card above still carries the terminal's outcome. */
+              showToast(t("reply.steered"), 3000);
+            } else if (receipt && window.Receipts) {
               showToast(window.Receipts.outcomeLabel(receipt.outcome), 4000);
               window.Receipts.speakOutcome(receipt.outcome);
             } else {
-              hideReceipt();
               showToast(t("reply.sent"), 3000);
             }
             /* parity-f7g S5: a tracked outcome (sent/effective/unknown)
@@ -3180,13 +3186,19 @@
       .then(function () { replySend.disabled = false; });
   }
 
-  /* Steer (S12): a deliberate secondary action, NEVER the default. The
-   * regular tap submits through the form; only pressing and HOLDING the
-   * Enviar button (~600 ms) injects into the running turn. There is no
-   * visible steer control — the long-press is the whole surface. */
+  /* Steer (S12, PN-05 S1): a deliberate secondary action, NEVER the
+   * default. The regular tap submits through the form; only pressing and
+   * HOLDING the Enviar button (~600 ms) injects into the running turn.
+   * The composer names the gesture (the #steer-hint line), and the hold
+   * fires only while the pointer STAYS PUT on the button: sliding beyond
+   * a small radius, leaving the button, a pointercancel or a release
+   * before the delay ends never steers — the release submits normally. */
   var steerHoldTimer = null;
   var steerJustSent = false;
   var STEER_HOLD_MS = 600;
+  var STEER_MOVE_RADIUS_PX = 12;  /* a small radius: a precise hold, not a drift */
+  var steerHoldX = 0;
+  var steerHoldY = 0;
 
   function cancelSteerHold() {
     if (steerHoldTimer !== null) {
@@ -3195,13 +3207,26 @@
     }
   }
 
-  replySend.addEventListener("pointerdown", function () {
+  replySend.addEventListener("pointerdown", function (event) {
     cancelSteerHold();
+    steerHoldX = event.clientX;
+    steerHoldY = event.clientY;
     steerHoldTimer = setTimeout(function () {
       steerHoldTimer = null;
       steerJustSent = true;
       sendComposerReply(true);
     }, STEER_HOLD_MS);
+  });
+  /* The radius guard: a pointer that drifts beyond the small radius
+   * mid-hold is a lost gesture (touch pointers keep firing pointermove
+   * under their implicit capture, mice drift before pointerleave). */
+  replySend.addEventListener("pointermove", function (event) {
+    if (steerHoldTimer === null) return;
+    var dx = event.clientX - steerHoldX;
+    var dy = event.clientY - steerHoldY;
+    if (dx * dx + dy * dy > STEER_MOVE_RADIUS_PX * STEER_MOVE_RADIUS_PX) {
+      cancelSteerHold();
+    }
   });
   ["pointerup", "pointercancel", "pointerleave"].forEach(function (type) {
     replySend.addEventListener(type, cancelSteerHold);

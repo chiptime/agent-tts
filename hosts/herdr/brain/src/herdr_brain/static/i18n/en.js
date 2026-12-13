@@ -78,6 +78,8 @@
     "reply.sent": "Reply sent to the agent",
     "reply.sending": "Sending the reply…",
     "reply.steering": "Injecting into the running turn…",
+    "reply.steered": "Steered: injected into the running turn",
+    "reply.steer_hint": "Hold Send to steer the running turn",
     "reply.destructive_confirm": "This send looks destructive: {match}.\n\n{text}\n\nSend anyway?",
     "reply.fail": "Could not send: {detail}",
     "reply.fail_locked": "Could not send: pair this device",

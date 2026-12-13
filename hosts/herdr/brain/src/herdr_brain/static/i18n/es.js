@@ -78,6 +78,8 @@
     "reply.sent": "Respuesta enviada al agente",
     "reply.sending": "Enviando la respuesta…",
     "reply.steering": "Inyectando en el turno en curso…",
+    "reply.steered": "Dirigido: inyectado en el turno en curso",
+    "reply.steer_hint": "Mantén pulsado Enviar para dirigir el turno en curso",
     "reply.destructive_confirm": "Este envío parece destructivo: {match}.\n\n{text}\n\n¿Enviar igualmente?",
     "reply.fail": "No se pudo enviar: {detail}",
     "reply.fail_locked": "No se pudo enviar: empareja este dispositivo",

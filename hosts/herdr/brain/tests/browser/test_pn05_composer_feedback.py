@@ -1,0 +1,281 @@
+"""PN-05: the composer's Steer gesture is visible and never accidental.
+
+The long-press used to be the WHOLE steer surface (nothing in the UI
+hinted at it) and the hold fired blindly at 600 ms: an imprecise tap
+that slid a finger silently injected into a running turn. Now:
+
+- the composer shows, in the page language, that HOLDING Enviar steers
+  the running turn;
+- a hold steers only after the full deliberate delay AND while the
+  pointer stays put on the button — moving beyond a small radius,
+  leaving the button, a pointercancel or a release before the delay
+  never steers;
+- a release before the delay submits normally (steer absent from the
+  payload — the wire body is byte-identical to today's);
+- the steer send shows its brief confirmation toast.
+
+Measured at 390×844 (the phone the milestone names) on a settled
+layout, booting under ``prefers-reduced-motion`` like
+tests/browser/test_pn01_identity_first.py so no in-flight transition
+can split the read across two layouts.
+"""
+
+from __future__ import annotations
+
+import json
+
+from playwright.sync_api import expect
+
+VIEWPORT = {"width": 390, "height": 844}
+
+HOLD_MS = 600          # the app's STEER_HOLD_MS
+WAIT_AFTER_CANCEL = 900  # > HOLD_MS: a hold that survived must have fired
+
+PANE = "w1:p5"
+
+IDLE_OPENCODE_HERD = [
+    {
+        "pane_id": PANE,
+        "agent": "opencode",
+        "agent_status": "idle",
+        "title": "OC | agent-tts",
+        "cwd": "/home/user/repo",
+        "session_id": "00000000-1111-2222-3333-444444444444",
+        "focused": True,
+        "last_turn": None,
+        "model": "glm-4.7",
+    }
+]
+
+IDLE_VIEW = {
+    "status": {"active": False, "pane_id": PANE, "agent": "opencode",
+               "agent_status": "idle"},
+    "screen": None,
+    "screen_runs": None,
+    "transcript": None,
+    "pending": {"detected": False},
+}
+
+TEXT = "prueba amable"  # never trips the destructive guard
+HINT = "Mantén pulsado Enviar para dirigir el turno en curso"
+STEERED = "Dirigido: inyectado en el turno en curso"
+
+
+def _load(karaoke_app):
+    """Boot under reduced motion (one settled layout, no in-flight
+    transition) at the phone viewport, like the PN-01 harness."""
+    harness = karaoke_app()
+    harness.respond("/herd", IDLE_OPENCODE_HERD)
+    harness.respond("/view", IDLE_VIEW, query=("pane_id",))
+    harness.respond("/pane/permission", {"pending": None}, query=("pane_id",))
+    harness.respond("/pane/reply", {"ok": True}, method="POST")
+    harness.page.emulate_media(reduced_motion="reduce")
+    page = harness.load().page
+    page.set_viewport_size(VIEWPORT)
+    return harness, page
+
+
+def _reply_posts(harness):
+    return [r for r in harness.requests
+            if r.method == "POST" and r.url.endswith("/pane/reply")]
+
+
+def _await_posts(harness, minimum, timeout_s=5.0):
+    """Bounded wait until harness.requests records the reply POSTs: the
+    route handler appends after Playwright's request event fires, so the
+    list lags behind expect_request by a beat."""
+    import time
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if len(_reply_posts(harness)) >= minimum:
+            return _reply_posts(harness)
+        harness.page.wait_for_timeout(100)
+    return _reply_posts(harness)
+
+
+def _press(page, *, hold_ms=None, move_dx=0, cancel=False, leave=False):
+    """One real pointer gesture on the send button, centered."""
+    box = page.locator("#pane-reply-send").bounding_box()
+    assert box, "the send button never laid out"
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    if move_dx:
+        # A deliberate slide that stays ON the button (the button is
+        # far wider than the cancel radius — pointerleave never fires).
+        page.mouse.move(cx + move_dx, cy, steps=2)
+    if hold_ms:
+        page.wait_for_timeout(hold_ms)
+    if cancel:
+        page.locator("#pane-reply-send").dispatch_event("pointercancel")
+        page.wait_for_timeout(WAIT_AFTER_CANCEL)
+    if leave:
+        page.mouse.move(cx, cy - (box["height"]), steps=2)  # off the button
+        page.wait_for_timeout(WAIT_AFTER_CANCEL)
+    page.mouse.up()
+
+
+def test_the_composer_shows_the_steer_hint(karaoke_app):
+    """S1: the composer carries, in the page language, the visible hint
+    that holding Enviar steers the running turn — one settled frame at
+    390×844, inside the composer's own row stack."""
+    harness, page = _load(karaoke_app)
+    hint = page.locator("#steer-hint")
+    expect(hint).to_be_visible()
+    expect(hint).to_have_text(HINT)
+
+    geometry = page.evaluate(
+        """() => {
+          const hint = document.getElementById('steer-hint');
+          const form = document.getElementById('pane-reply');
+          const send = document.getElementById('pane-reply-send');
+          const hb = hint.getBoundingClientRect();
+          const fb = form.getBoundingClientRect();
+          const sb = send.getBoundingClientRect();
+          return {
+            width: window.innerWidth,
+            anims: hint.getAnimations().length,
+            hint: {top: hb.top, height: hb.height, left: hb.left, right: hb.right},
+            form: {top: fb.top, bottom: fb.bottom},
+            send: {top: sb.top, bottom: sb.bottom, left: sb.left},
+          };
+        }"""
+    )
+    assert (geometry["width"]) == 390, geometry
+    assert geometry["anims"] == 0, "no transition may run while geometry is read"
+    assert geometry["hint"]["left"] >= 0 and geometry["hint"]["right"] <= 390
+    assert geometry["hint"]["height"] > 0
+    # The hint lives UNDER the input/send row, inside the composer.
+    assert geometry["hint"]["top"] >= geometry["send"]["bottom"] - 2, geometry
+    assert geometry["hint"]["top"] >= geometry["form"]["top"], geometry
+
+
+def test_a_fast_tap_submits_normally_and_never_steers(karaoke_app):
+    """S1: Steer is never the default action — a plain tap sends exactly
+    today's body (no ``steer`` key anywhere on the wire)."""
+    harness, page = _load(karaoke_app)
+    page.fill("#pane-reply-input", TEXT)
+
+    with page.expect_request(
+        lambda r: r.url.endswith("/pane/reply") and r.method == "POST"
+    ) as captured:
+        page.locator("#pane-reply-send").click()
+
+    assert json.loads(captured.value.post_data) == {"pane_id": PANE, "text": TEXT}
+    assert len(_await_posts(harness, 1)) == 1  # the release never re-sends
+
+
+def test_release_before_the_delay_submits_normally(karaoke_app):
+    """S1: a hold released before the full deliberate delay is a plain
+    submit — today's body, one POST."""
+    harness, page = _load(karaoke_app)
+    page.fill("#pane-reply-input", TEXT)
+
+    box = page.locator("#pane-reply-send").bounding_box()
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.wait_for_timeout(HOLD_MS // 2)
+    with page.expect_request(
+        lambda r: r.url.endswith("/pane/reply") and r.method == "POST"
+    ):
+        page.mouse.up()
+
+    posts = _await_posts(harness, 1)
+    assert len(posts) == 1, posts
+    assert json.loads(posts[0].post_data) == {"pane_id": PANE, "text": TEXT}
+
+
+def test_a_full_hold_steers_with_its_confirmation(karaoke_app):
+    """S1: holding past the full delay injects into the running turn —
+    the payload carries steer exactly as today — and the brief
+    confirmation is visible."""
+    harness, page = _load(karaoke_app)
+    page.fill("#pane-reply-input", TEXT)
+
+    box = page.locator("#pane-reply-send").bounding_box()
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    with page.expect_request(
+        lambda r: r.url.endswith("/pane/reply") and r.method == "POST"
+    ) as captured:
+        pass
+    page.mouse.up()
+
+    assert json.loads(captured.value.post_data) == {
+        "pane_id": PANE, "text": TEXT, "steer": True,
+    }
+    # The successful steer confirms ITSELF, briefly and steer-specific.
+    expect(page.locator("#toast")).to_contain_text(STEERED, timeout=3000)
+    assert len(_await_posts(harness, 1)) == 1  # the release never re-sends
+
+
+def test_moving_beyond_a_small_radius_never_steers(karaoke_app):
+    """S1: a finger that slides beyond the small radius mid-hold cancels
+    the steer — the release then submits normally (one plain POST)."""
+    harness, page = _load(karaoke_app)
+    page.fill("#pane-reply-input", TEXT)
+
+    box = page.locator("#pane-reply-send").bounding_box()
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    # A deliberate slide that stays ON the button (the button is far
+    # wider than the cancel radius — pointerleave never fires).
+    page.mouse.move(cx + 20, cy, steps=2)
+    page.wait_for_timeout(WAIT_AFTER_CANCEL)  # the hold deadline, cancelled
+    with page.expect_request(
+        lambda r: r.url.endswith("/pane/reply") and r.method == "POST"
+    ):
+        page.mouse.up()
+
+    posts = _await_posts(harness, 1)
+    assert len(posts) == 1, posts
+    assert json.loads(posts[0].post_data) == {"pane_id": PANE, "text": TEXT}
+    assert STEERED not in (page.locator("#toast").text_content() or "")
+
+
+def test_leaving_the_button_never_steers(karaoke_app):
+    """S1: the hold dies when the pointer leaves the button — no POST
+    from the hold; the later plain tap submits normally."""
+    harness, page = _load(karaoke_app)
+    page.fill("#pane-reply-input", TEXT)
+
+    _press(page, hold_ms=HOLD_MS // 2, leave=True)
+
+    assert _reply_posts(harness) == [], "the abandoned hold must never POST"
+    page.wait_for_timeout(300)
+    with page.expect_request(
+        lambda r: r.url.endswith("/pane/reply") and r.method == "POST"
+    ):
+        page.locator("#pane-reply-send").click()
+    posts = _await_posts(harness, 1)
+    assert len(posts) == 1, posts
+    assert json.loads(posts[0].post_data) == {"pane_id": PANE, "text": TEXT}
+
+
+def test_a_pointercancel_never_steers(karaoke_app):
+    """S1: a pointercancel mid-hold (the browser reclaiming the gesture,
+    e.g. a scroll winning) kills the hold — the hold deadline passes
+    silently and the release afterwards is a plain submit, never a
+    steer."""
+    harness, page = _load(karaoke_app)
+    page.fill("#pane-reply-input", TEXT)
+
+    box = page.locator("#pane-reply-send").bounding_box()
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.wait_for_timeout(HOLD_MS // 2)
+    page.locator("#pane-reply-send").dispatch_event("pointercancel")
+    page.wait_for_timeout(WAIT_AFTER_CANCEL)  # the hold deadline, cancelled
+    with page.expect_request(
+        lambda r: r.url.endswith("/pane/reply") and r.method == "POST"
+    ):
+        page.mouse.up()
+
+    posts = _await_posts(harness, 1)
+    assert len(posts) == 1, posts  # only the plain submit of the release
+    assert json.loads(posts[0].post_data) == {"pane_id": PANE, "text": TEXT}
