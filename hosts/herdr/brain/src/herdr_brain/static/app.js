@@ -4309,6 +4309,14 @@
                * is local and posts nothing. */
               button.setAttribute(
                 "aria-pressed", String(option.checked === true));
+              if (structuredOption.unavailable_reason) {
+                /* PN-19b: the server marked this checkbox unanswerable —
+                 * the row shows the terminal's own state, announces
+                 * itself disabled and never enters the local toggling
+                 * (dialogs.js's selectionModel refuses the flip). */
+                button.disabled = true;
+                button.setAttribute("aria-disabled", "true");
+              }
             }
           }
           /* A free-text row opens the card's editor on tap (S3): it
@@ -4327,6 +4335,16 @@
             description.className = "dlg-opt-desc";
             description.textContent = secondary;
             button.appendChild(description);
+          }
+          if (dialogMultiSelection && structuredOption &&
+              structuredOption.unavailable_reason) {
+            /* PN-19b: the short explanation, in the page language —
+             * why this row's mark cannot move from the phone. The
+             * marker class lets a same-fingerprint repaint find it. */
+            var note = document.createElement("span");
+            note.className = "dlg-opt-desc dlg-unavailable-note";
+            note.textContent = window.Dialogs.unavailableNote();
+            button.appendChild(note);
           }
           if (pickerRow && pickerRow.current) {
             /* The model the agent runs now: highlighted, announced. */
@@ -4369,14 +4387,40 @@
          * of the SAME dialog lands here and the marks must follow the
          * agent's rendered screen. Locally-edited boxes keep their mark
          * until the submit resolves (per-box merge, doc S2/S9). */
+        var boxes = dialogButtonsBox.querySelectorAll("button[data-index]");
+        var bi, boxIndex, boxOption;
         if (dialogMultiSelection.sync(structured.options)) {
-          var boxes = dialogButtonsBox.querySelectorAll("button[data-index]");
-          for (var bi = 0; bi < boxes.length; bi++) {
-            var boxIndex = parseInt(boxes[bi].getAttribute("data-index"), 10);
+          for (bi = 0; bi < boxes.length; bi++) {
+            boxIndex = parseInt(boxes[bi].getAttribute("data-index"), 10);
             if (!isNaN(boxIndex)) {
               boxes[bi].setAttribute(
                 "aria-pressed", String(dialogMultiSelection.isSelected(boxIndex)));
             }
+          }
+        }
+        /* PN-19b: the same re-read can also carry a NEW unavailable
+         * mark (the payload stays honest either way — the model refuses
+         * the flip), so re-apply every checkbox row's disabled state:
+         * the DOM never invites a tap the card refuses. */
+        for (bi = 0; bi < boxes.length; bi++) {
+          boxIndex = parseInt(boxes[bi].getAttribute("data-index"), 10);
+          boxOption = !isNaN(boxIndex)
+            ? (structured.options || [])[boxIndex] : null;
+          if (!boxOption || boxOption.checked == null) continue;  // walk row
+          var locked = !!boxOption.unavailable_reason;
+          boxes[bi].disabled = locked;
+          var note = boxes[bi].querySelector(".dlg-unavailable-note");
+          if (locked) {
+            boxes[bi].setAttribute("aria-disabled", "true");
+            if (!note) {
+              note = document.createElement("span");
+              note.className = "dlg-opt-desc dlg-unavailable-note";
+              note.textContent = window.Dialogs.unavailableNote();
+              boxes[bi].appendChild(note);
+            }
+          } else {
+            boxes[bi].removeAttribute("aria-disabled");
+            if (note) note.remove();
           }
         }
       }
@@ -4457,6 +4501,18 @@
       if (option.checked != null) {
         button.setAttribute(
           "aria-pressed", String(dialogWizard.isSelected(index)));
+        if (option.unavailable_reason) {
+          /* PN-19b: a row the server marked unavailable renders the
+           * terminal's own state, announces itself disabled and never
+           * enters the step's local toggling — same signal, same
+           * honesty as the plain multiselect card. */
+          button.disabled = true;
+          button.setAttribute("aria-disabled", "true");
+          var note = document.createElement("span");
+          note.className = "dlg-opt-desc";
+          note.textContent = window.Dialogs.unavailableNote();
+          button.appendChild(note);
+        }
       }
       if (option.free_text === true) {
         button.setAttribute("data-free-text", "1");
@@ -4688,7 +4744,8 @@
           setDialogStatus(result.body.detail);
           return null;
         }
-        setDialogStatus(window.Dialogs.statusFor({ status: result.status }, labels));
+        setDialogStatus(window.Dialogs.statusFor(
+          { status: result.status, body: result.body }, labels));
         return null;
       })
       .catch(function () {
@@ -4759,7 +4816,8 @@
           refreshState();
           return null;
         }
-        setDialogStatus(window.Dialogs.statusFor({ status: result.status }, labels));
+        setDialogStatus(window.Dialogs.statusFor(
+          { status: result.status, body: result.body }, labels));
         return null;
       })
       .catch(function () {
@@ -4941,7 +4999,8 @@
           refreshState();
           return null;
         }
-        setDialogStatus(window.Dialogs.statusFor({ status: result.status }, labelsOfCurrentDialog()));
+        setDialogStatus(window.Dialogs.statusFor(
+          { status: result.status, body: result.body }, labelsOfCurrentDialog()));
         return null;
       })
       .catch(function () {

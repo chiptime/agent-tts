@@ -145,6 +145,20 @@ EXPECTED_DIGESTS = {
     # pairing.js reveals the pairing form on an offer; settings.js
     # classifies the pairing 403 (locked copy); both i18n gain the
     # header/settings-section/locked-copy keys.
+    # PN-19b (S1): app.js renders checkbox rows the server marked
+    # unavailable_reason as disabled + aria-disabled with the
+    # explanation note (plain card + wizard capture); dialogs.js's
+    # selectionModel refuses to toggle them; both i18n gain
+    # dialogs.unavailable_checkbox.
+    # PN-19b (S3): statusFor reads the parsed 409 detail the card's
+    # fetch paths now pass (body) — a refusal naming
+    # unsupported_checkbox gets its own honest line
+    # (dialogs.unsupported_checkbox), a string-detail 409 keeps
+    # dialogs.changed; both i18n gain the key. Correction 1: FastAPI
+    # wraps HTTPException's detail, so statusFor reads
+    # body.detail.reason (probe-verified wire shape) and app.js
+    # re-applies the unavailable row state on same-fingerprint
+    # repaints; app.js + dialogs.js re-pinned.
     "/": "270e85bcc7c693e8388622a923dc7d4f30d7f7d30ab25e4f764a9291166f4da2",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
@@ -199,7 +213,7 @@ EXPECTED_DIGESTS = {
     # after a real /herd answer and re-asserts the header state
     # otherwise (headerState.repaint) — a locale change on a locked or
     # offline device keeps its verdict instead of «sin agente».
-    "/app.js": "44bc21500e9452e8a85f378d84f3d38d29b8516683a5cf89e5b023631a362be7",
+    "/app.js": "28a4af314830fb4f6d3f3ba340c49a55144427f72649c2ef70643ff1ef0f8f5c",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -216,7 +230,7 @@ EXPECTED_DIGESTS = {
     # multiselect card — same-fingerprint mark re-sync (selectionModel
     # sync/settle + the same-identity repaint branch) and the disabled
     # walk-row rendering.
-    "/dialogs.js": "cce8801dd912343a90bde4a7fcb9bfdcd60f1e4ebf03c30ed9077ae801725c27",
+    "/dialogs.js": "b4af05108531370e91c4dbdd4842077bb41cfe49c5e720db9aa0496bffb308e0",
     "/herd-group.js": "de284c825e3c99aef07db2dd53198484ec8b7ceba94dd97dbbae0303560df399",
     "/toast.js": "cbccb72b22530ff8f83250bebd8d498ca20977db9536aa094aa759bb9632357e",
     "/reader.js": "b99edccdba5adb1c407ebc3064f7045214c0152677a1da2cfa2c388393792989",
@@ -242,8 +256,8 @@ EXPECTED_DIGESTS = {
     # Re-pinned for W3-P2: the tabs.files and files.* keys (the
     # «Ficheros» workspace tab label, toolbar, empty/binary/truncated
     # notices and the diff viewer copy).
-    "/i18n/en.js": "158535e7228a471637cd28c6bd1e12e73983248b454d383fc25c399e199ae414",
-    "/i18n/es.js": "fd21279c750d3999329cd06ff8d0f5234e5464962ba3c35612da7c3c7931d742",
+    "/i18n/en.js": "df5588638ced159eb0ed3d806ffb152a21860e30a17ed0808370dc3cf298b613",
+    "/i18n/es.js": "b35ac2489b54fcb287e038f4000c44c910ce4fae9a7d026735212b353a03b51b",
     "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",

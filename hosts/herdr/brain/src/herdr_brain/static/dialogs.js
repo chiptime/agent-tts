@@ -103,7 +103,11 @@
     return {
       toggle: function (index) {
         if (index >= 0 && index < state.length &&
-            options[index] && options[index].checked != null) {
+            options[index] && options[index].checked != null &&
+            /* PN-19b: a row the server marked unavailable_reason never
+             * enters the local toggling — it renders the terminal's
+             * own state and the mark cannot be moved from here. */
+            !options[index].unavailable_reason) {
           state[index] = !state[index];
           edited[index] = true;
         }
@@ -157,6 +161,16 @@
     return tr("dialogs.submit_selection", "Enviar selección");
   }
 
+  /* PN-19b: the short explanation a checkbox row the server marked
+   * `unavailable_reason` shows under its label — it cannot be changed
+   * from here; the terminal is where the mark moves. */
+  function unavailableNote() {
+    return tr(
+      "dialogs.unavailable_checkbox",
+      "Esta casilla no se puede cambiar desde aquí; márcala en el terminal."
+    );
+  }
+
   /* Free-text options (S3): the row the server marked free_text does
    * not post on tap — the tap OPENS the editor in the card. These are
    * the editor's own chrome and payload; app.js owns the DOM, the
@@ -198,7 +212,15 @@
   }
 
   /* The Spanish status line for a tap's outcome. `labels` are the
-   * rendered button labels, so the answered line can name the choice. */
+   * rendered button labels, so the answered line can name the choice.
+   * `result.body` is the parsed refusal body when the caller has it:
+   * FastAPI wraps HTTPException's detail, so the wire body is
+   * {"detail": ...} (probe-verified; server.py raises the answer
+   * endpoint's refusals with no custom handler). A 409 whose detail
+   * names unsupported_checkbox (PN-19b) gets its own honest line —
+   * the checkbox cannot be changed from here and nothing was sent —
+   * instead of the "dialog changed" misread; any other detail (a
+   * string drift refusal included) keeps it. */
   function statusFor(result, labels) {
     labels = labels || [];
     if (result && result.ok) {
@@ -211,6 +233,17 @@
       return "Respondido: " + label;
     }
     if (result && result.status === 409) {
+      var body = result.body && typeof result.body === "object"
+        ? result.body : null;
+      var detail = body ? body.detail : null;
+      if (detail && typeof detail === "object" &&
+          detail.reason === "unsupported_checkbox") {
+        return tr(
+          "dialogs.unsupported_checkbox",
+          "Una casilla de este diálogo no se puede cambiar desde aquí; " +
+          "no se envió nada. Cámbiala en el terminal."
+        );
+      }
       return tr(
         "dialogs.changed",
         "El diálogo cambió antes de responder; nada se envió. " +
@@ -929,6 +962,7 @@
     selectionModel: selectionModel,
     choicesPayload: choicesPayload,
     submitLabel: submitLabel,
+    unavailableNote: unavailableNote,
     isFreeTextOption: isFreeTextOption,
     freeTextPayload: freeTextPayload,
     editorPlaceholder: editorPlaceholder,

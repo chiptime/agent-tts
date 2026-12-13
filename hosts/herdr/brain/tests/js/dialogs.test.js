@@ -790,3 +790,127 @@ test("catalogAnswerPayload: the guarded endpoint's model_name form, no option", 
 test("modelCatalogUrl: the read route for one exact pane", () => {
   assert.equal(Dialogs.modelCatalogUrl("w1:p4"), "/pane/models?pane_id=w1%3Ap4");
 });
+
+/* ── PN-19b: the server's `unavailable_reason` signal ─────────────────
+ * Only an unsupported Claude multiselect checkbox row carries
+ * `options[i].unavailable_reason` (display-only; no key recipes ride
+ * the payload). The page NEVER decides a row is unsupported on its
+ * own: it only renders what the server marks. The row shows the
+ * terminal's checked state, can never enter the local toggling, and
+ * a submit that reaches it refused (409 unsupported_checkbox) gets
+ * its own honest line — not the "dialog changed" one. */
+
+const UNAVAILABLE_MULTI = {
+  agent: "claude",
+  kind: "multiselect",
+  question: "¿Qué tipos de pruebas quieres ejecutar en este repo?",
+  options: [
+    { label: "Cheese", description: "", checked: false },
+    {
+      label: "Locked off", description: "", checked: false,
+      unavailable_reason: "unsupported_checkbox",
+    },
+    {
+      label: "Locked on", description: "", checked: true,
+      unavailable_reason: "unsupported_checkbox",
+    },
+    { label: "Submit", description: "", checked: null },
+  ],
+  fingerprint: "m19b",
+  recipe: "keys",
+};
+
+test("selectionModel: a row the server marked unavailable never enters the local toggling", () => {
+  const model = Dialogs.selectionModel(UNAVAILABLE_MULTI.options);
+  model.toggle(1);  // unavailable, unchecked: refused — the state cannot move
+  assert.equal(model.isSelected(1), false);
+  assert.deepEqual(model.choices(), [2]);  // only the terminal's own precheck
+  model.toggle(0);  // a supported row still toggles as today
+  model.toggle(2);  // unavailable AND prechecked: still refused
+  assert.deepEqual(model.choices(), [0, 2]);
+});
+
+test("selectionModel sync: an unavailable row follows the agent's fresh state", () => {
+  const model = Dialogs.selectionModel(UNAVAILABLE_MULTI.options);
+  /* The terminal unchecked its own prechecked row: the mark follows
+   * the screen (the row was never locally edited, so nothing holds it). */
+  const fresh = UNAVAILABLE_MULTI.options.map((option, index) =>
+    index === 2 ? { ...option, checked: false } : { ...option });
+  assert.equal(model.sync(fresh), true);
+  assert.deepEqual(model.choices(), []);
+});
+
+test("wizard: an unavailable checkbox row never enters the step's toggling and the precheck rides the payload", async () => {
+  const send = recordingSend();
+  const wizard = Dialogs.wizardSession(send);
+  const step = Object.assign({}, WIZARD_STEP2, {
+    options: [
+      { label: "Cheese", description: "", checked: false },
+      {
+        label: "Locked on", description: "", checked: true,
+        unavailable_reason: "unsupported_checkbox",
+      },
+      { label: "Submit", description: "", checked: null },
+    ],
+  });
+  wizard.feed(step, "w1:p3");
+  wizard.toggle(1);  // routed to the capture, but the model refuses the flip
+  assert.equal(wizard.isSelected(1), true);  // the terminal's precheck stands
+  wizard.toggle(0);
+  assert.equal(wizard.isSelected(0), true);
+  await wizard.next();  // last step: stops at the review
+  const result = await wizard.confirm();
+  assert.ok(result.ok);
+  assert.deepEqual(send.calls[0],
+    { pane_id: "w1:p3", fingerprint: "fp2", choices: [0, 1] });
+});
+
+test("selectionModel: the submitted choices stay honest with unavailable rows", () => {
+  const model = Dialogs.selectionModel(UNAVAILABLE_MULTI.options);
+  /* The prechecked unavailable row rides the payload (the terminal
+   * shows it checked); an unchecked one can never enter. */
+  assert.deepEqual(Dialogs.choicesPayload("w1:p3", "m19b", model.choices()),
+    { pane_id: "w1:p3", fingerprint: "m19b", choices: [2] });
+});
+
+test("selectionModel: a supported-only selection sends exactly today's payload", () => {
+  const model = Dialogs.selectionModel(MULTI.options);
+  model.toggle(0);
+  model.toggle(2);  // MULTI's Pepperoni precheck rides along, as today
+  assert.deepEqual(Dialogs.choicesPayload("w1:p3", "m1234", model.choices()),
+    { pane_id: "w1:p3", fingerprint: "m1234", choices: [0, 1, 2] });
+});
+
+test("statusFor: the structured unsupported_checkbox refusal gets its own honest line", () => {
+  /* The REAL wire shape: FastAPI wraps HTTPException's detail, so the
+   * parsed body is {"detail": {reason, message}} (probe with
+   * fastapi.testclient; server.py raises at the answer endpoint with
+   * no custom handler). */
+  const status = Dialogs.statusFor(
+    { status: 409,
+      body: { detail: { reason: "unsupported_checkbox",
+                        message: "This checkbox cannot be answered safely." } } },
+    ["A"]);
+  /* It says why (this checkbox cannot be changed from here) and that
+   * nothing was sent — never the "dialog changed" misread. */
+  assert.ok(/no se envió nada/.test(status));
+  assert.ok(/casilla/i.test(status));
+  assert.ok(!/cambió/i.test(status));
+  Dialogs.useTranslator(function (key) {
+    return key === "dialogs.unsupported_checkbox"
+      ? "A checkbox here cannot be changed from here; nothing was sent."
+      : key;
+  });
+  assert.ok(/nothing was sent/.test(Dialogs.statusFor(
+    { status: 409, body: { detail: { reason: "unsupported_checkbox" } } }, ["A"])));
+  Dialogs.useTranslator(null);
+});
+
+test("statusFor: a string-detail 409 keeps the changed line; 422 and 502 paths unchanged", () => {
+  assert.ok(/cambió/i.test(Dialogs.statusFor({ status: 409 }, ["A"])));
+  /* The real drift refusal rides wrapped too: {"detail": "..."}. */
+  assert.ok(/cambió/i.test(Dialogs.statusFor(
+    { status: 409, body: { detail: "El diálogo cambió antes de responder." } }, ["A"])));
+  assert.ok(/teclado/.test(Dialogs.statusFor({ status: 422 }, ["A"])));
+  assert.ok(/teclado/.test(Dialogs.statusFor({ status: 502 }, ["A"])));
+});
