@@ -16,21 +16,23 @@ Invariants: the page only renders what the server marks (`unavailable_reason`); 
 
 ## Tasks
 
-- T1 (S1) [inline] RED tests for unavailable rows (buttonsFor signal read, toggle refusal plain + wizard, rendering flags) → implement in `dialogs.js` (`selectionModel.toggle` guard) + `app.js` (plain card + wizard capture: disabled, `aria-disabled`, terminal's `aria-pressed`, explanation span) + `dialogs.unavailable_checkbox` in es/en → commit `feat(pn19b)`; re-pin digests. Risk: item 3 (dialog answer contract consumed by the installed PWA; rendering only, payload unchanged).
-- T2 (S2) [inline] payload-honesty pins (prechecked unavailable included, unchecked never, supported-only identical, sync follows the agent on unavailable rows, wizard choices include the precheck) → commit `test(pn19b)`; re-pin if bytes changed.
-- T3 (S3) [inline] RED test for the dedicated 409 line → implement `statusFor` body-aware branch + `dialogs.unsupported_checkbox` es/en + pass `body` at the three app.js 409 call sites → commit `feat(pn19b)`; re-pin digests.
-- T4 (S5) [inline] browser harness `tests/browser/test_pn19b_multiselect.py` (390×844, eleven checkbox rows + walk row, two unavailable with one prechecked, one-frame geometry under reduced motion) → commit `test(pn19b)`.
-- T5 (S4) verification: focused JS, JS suite, unit/API suite, touched browser harnesses; digests final; log results.
+- T1 (S1) [inline] DONE — commit `2ce4253`. RED observed (toggle flip on unavailable rows, plain + wizard) → `dialogs.js` `selectionModel.toggle` guard + `unavailableNote()` chrome, `app.js` plain card + wizard capture rendering (disabled, `aria-disabled="true"`, terminal's `aria-pressed`, explanation span reusing `.dlg-opt-desc`), `dialogs.unavailable_checkbox` es/en. Digests re-pinned.
+- T2 (S2) [inline] DONE — commit `40cf243`. Pins only (mechanism rides T1's guard): prechecked unavailable rides the payload, unchecked never enters, supported-only payload identical, wizard confirm carries the precheck.
+- T3 (S3) [inline] DONE — commit `57823cc`. RED observed (structured 409 returned the changed line) → `statusFor` body-aware branch + `dialogs.unsupported_checkbox` es/en + `body` passed at the three app.js 409 call sites (option tap, choices submit, free-text send). String-detail 409, 422 and 502 pinned unchanged. Digests re-pinned.
+- T4 (S5) [inline] DONE — commit `9c1caee`. `tests/browser/test_pn19b_multiselect.py`: eleven checkbox rows + walk row + submit, rows 2 (unchecked) and 7 (prechecked) unavailable; one-frame geometry under reduced motion at 390×844 (13 buttons, heights ≥44, stacked tops, inside 390 width); disabled row swallow-tap proves no toggle/POST; submit posts `{pane_id, fingerprint, choices: [0, 7, 10]}`; structured 409 → dedicated line; string 409 → changed line.
+- T5 (S4) [inline] DONE — see Verification below; no new boot-time fetch (harness `blocked_requests` empty), walk-row shape unchanged (`aria-disabled` absent), `EXPECTED_DIGESTS` final.
 
 ## Verification
 
 From `hosts/herdr/brain/` (never bare `pytest`; browser in its own process):
-1. Focused: `node --test tests/js/dialogs.test.js tests/js/i18n.test.js`
-2. JS suite: `node --test tests/js/`
-3. Unit/API: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e`
-4. Browser touched: `uv run --extra dev python -m pytest tests/browser/test_pn19b_multiselect.py tests/browser/test_dialog_buttons.py tests/browser/test_karaoke_harness.py`
+1. Focused: `node --test tests/js/dialogs.test.js tests/js/i18n.test.js` → 73/77 pass after each step; final 77 pass, 0 fail.
+2. JS suite: `node --test tests/js/` → **966 passed, 0 failed**.
+3. Unit/API: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e` → **5698 passed, 1 warning in 193.87s**.
+4. Browser touched: `uv run --extra dev python -m pytest tests/browser/test_pn19b_multiselect.py` → **4 passed**; `tests/browser/test_dialog_buttons.py tests/browser/test_karaoke_harness.py` → **23 passed** (digests match).
 
 ## Log
 
 - L1 (2026-12-13, operator approval via fleet dispatch): «El operador aprobo el roadmap; los briefs SON el plan aprobado. Empieza ahora; no hace falta aprobar ningun plan en esta pestana.» Dossier: herdr-fleet parity-next → pn-mselui; contracts C1 (sole static/ worker, re-pin digests), C2 (no Python), C5 (payload `{pane_id, fingerprint, choices}`), C6 (one commit per spec + independent verifier), C7 (ODD), C8 (no push/merge/restart).
 - L2: Environment `uv sync --extra dev` done. Baseline read: `dialogs.js` buttonsFor/selectionModel/statusFor (29-41, 98-146, 202-224), app.js paint/handlers (4258-4403, 4703-4772, 4820+), i18n 130-156, tests/js/dialogs.test.js, tests/browser/test_dialog_buttons.py, test_pn01_identity_first.py (reduced-motion pattern), conftest karaoke_app, index.html dialog CSS (921-1009: `button:disabled`, `.dlg-opt-desc` reusable — no index.html change needed).
+- L3: Implementation decisions. The signal is read raw (`option.unavailable_reason` truthy) — never inferred from row number or label; `buttonsFor` untouched so its pinned deepEqual shape stays intact. Unavailable rows keep following the agent's screen via `sync` (never `edited`), so the card always shows the terminal's state. The wizard's own 409 abort message is unchanged (S3 scopes the plain card; the stepper's drift abort keeps its card). `index.html` was NOT needed: the explanation rides the existing `.dlg-opt-desc` span and the existing `button:disabled` style.
+- L4: Verification results recorded above (2026-12-13). Verifier pending — per contract C6 and the dossier, the lead dispatches the independent verifier; no self-verdict claimed per S#. No gaps known; scratch dirs: none (tests used in-process fixtures only).
