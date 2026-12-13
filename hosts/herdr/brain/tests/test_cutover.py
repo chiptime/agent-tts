@@ -361,6 +361,124 @@ class TestUnserveOwnership:
         assert exit_code == 1
         assert "cannot read the serve status file" in captured.err
 
+    # ── fail-closed shapes (lead correction, S3): an entry the tool
+    #    cannot read must never earn the off command. ──
+
+    def test_an_unreadable_target_shape_refuses_root(self, tmp_path, capsys):
+        self._record(tmp_path, port=443, root=True)
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"Web":{"other.ts.net:443":{"Proxy":"http://127.0.0.1:9999"}}}'
+        )
+        exit_code = ops_cli.main(
+            ["unserve", "--root", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "cannot be read" in captured.err
+        assert "ownership cannot be proven" in captured.err
+        assert "tailscale serve --https=443 off" not in captured.out
+
+    def test_an_unreadable_target_shape_refuses_https(self, tmp_path, capsys):
+        self._record(tmp_path)
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"Web":{"other.ts.net:8443":{"Proxy":"http://127.0.0.1:9999"}}}'
+        )
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "cannot be read" in captured.err
+        assert "tailscale serve --https=8443 off" not in captured.out
+
+    def test_an_entry_without_a_readable_target_refuses_root(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path, port=443, root=True)
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"TCP":{"443":{"HTTPS":true}},'
+            '"Web":{"other.ts.net:443":{"HTTPS":true}}}'
+        )
+        exit_code = ops_cli.main(
+            ["unserve", "--root", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "a mapping exists on port 443" in captured.err
+        assert "ownership cannot be proven" in captured.err
+        assert "tailscale serve --https=443 off" not in captured.out
+
+    def test_an_entry_without_a_readable_target_refuses_https(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path)
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"TCP":{"8443":{"HTTPS":true}},'
+            '"Web":{"other.ts.net:8443":{"HTTPS":true}}}'
+        )
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "a mapping exists on port 8443" in captured.err
+        assert "tailscale serve --https=8443 off" not in captured.out
+
+    def test_an_unparseable_status_refuses_root(self, tmp_path, capsys):
+        self._record(tmp_path, port=443, root=True)
+        status = tmp_path / "status.json"
+        status.write_text("not json")
+        exit_code = ops_cli.main(
+            ["unserve", "--root", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "could not read the recorded" in captured.err
+        assert "ownership cannot be proven" in captured.err
+        assert "tailscale serve status --json" in captured.err  # the re-run hint
+        assert "tailscale serve --https=443 off" not in captured.out
+
+    def test_an_unparseable_status_refuses_https(self, tmp_path, capsys):
+        self._record(tmp_path)
+        status = tmp_path / "status.json"
+        status.write_text("not json")
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "could not read the recorded" in captured.err
+        assert "tailscale serve --https=8443 off" not in captured.out
+
+    def test_the_real_wire_shape_with_a_readable_target_still_verifies_root(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path, port=443, root=True)
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"TCP":{"443":{"HTTPS":true}},'
+            '"Web":{"node.ts.net:443":{"Handlers":'
+            '{"/":{"Proxy":"http://127.0.0.1:8741"}}}}}'
+        )
+        exit_code = ops_cli.main(
+            ["unserve", "--root", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "ownership verified" in out
+        assert "tailscale serve --https=443 off" in out
+
 
 # ── qr ──────────────────────────────────────────────────────────────────────
 

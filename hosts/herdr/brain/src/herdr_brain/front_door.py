@@ -91,6 +91,63 @@ def load(state_dir) -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
+def status_parses(status_text: str) -> bool:
+    """Whether the recorded status is readable JSON at all. An
+    unreadable status can never prove ownership — the caller must fail
+    closed (the discipline ``doctor.check_root_443`` uses for the same
+    case)."""
+    try:
+        json.loads(status_text)
+    except (ValueError, TypeError):
+        return False
+    return True
+
+
+def _names_port(key, port: int) -> bool:
+    """A key naming ``port``: the bare port (``443``/``"443"``) or the
+    ``"<host>:port"`` form — the same generic match doctor's 443 walk
+    uses, for every port."""
+    if isinstance(key, bool):  # bool is an int subclass; not a port key
+        return False
+    if isinstance(key, int):
+        return key == port
+    if isinstance(key, str):
+        return key == str(port) or key.endswith(f":{port}")
+    return False
+
+
+def port_entry_exists(status_text: str, port: int) -> bool:
+    """Whether the recorded status names ANY entry for ``port``, in
+    every key form that names it (the bare port or ``"<host>:port"``),
+    collected generically the way ``doctor`` walks 443 keys: the
+    tailscale shape moved across versions, so only the TARGET
+    extraction (``live_mapping_targets``) may assume a shape. A JSON
+    that does not parse has no entry — ``status_parses`` decides that
+    case first."""
+    try:
+        data = json.loads(status_text)
+    except (ValueError, TypeError):
+        return False
+    found = False
+
+    def _walk(node) -> None:
+        nonlocal found
+        if found or not isinstance(node, (dict, list)):
+            return
+        if isinstance(node, list):
+            for item in node:
+                _walk(item)
+            return
+        for key, value in node.items():
+            if _names_port(key, port):
+                found = True
+                return
+            _walk(value)
+
+    _walk(data)
+    return found
+
+
 def live_mapping_targets(status_text: str, port: int) -> set[str]:
     """The proxy targets tailscale currently serves on ``port``, read
     from a RECORDED ``tailscale serve status --json`` (the same shape

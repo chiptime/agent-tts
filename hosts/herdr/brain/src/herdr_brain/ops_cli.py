@@ -325,6 +325,19 @@ def cmd_unserve(args, environ: dict) -> int:
             "— run `herdr-brain serve` first)"
         )
         return EXIT_OK
+    if not front_door.status_parses(text):
+        # Fail closed (PN-16 correction): an unreadable status proves
+        # nothing — the off command is never printed on a maybe.
+        _print(
+            "error: could not read the recorded `tailscale serve status "
+            "--json` — ownership cannot be proven",
+            sys.stderr,
+        )
+        _print(
+            "  re-run it yourself and pass the file via --serve-status FILE|-",
+            sys.stderr,
+        )
+        return EXIT_FAIL
     live = front_door.live_mapping_targets(text, port)
     foreign = sorted(live - {record_target})
     if foreign:
@@ -338,13 +351,31 @@ def cmd_unserve(args, environ: dict) -> int:
             sys.stderr,
         )
         return EXIT_FAIL
-    today_output()
-    if not live:
-        _print(f"  note: no live mapping on port {port} in the recorded "
-               "status (already off?)")
-    else:
+    if live:
+        today_output()
         _print(f"  ownership verified: the live mapping matches the "
                f"front-door.json record ({record_target})")
+        return EXIT_OK
+    if front_door.port_entry_exists(text, port):
+        # Fail closed: an entry names this port but its target cannot
+        # be read in this status shape — a mapping may exist, so the
+        # off command must not look verified or safe.
+        _print(
+            f"error: a mapping exists on port {port} but its target cannot "
+            f"be read in this recorded status shape — ownership cannot be "
+            f"proven (front-door.json records {record_target})",
+            sys.stderr,
+        )
+        _print(
+            "  re-run `tailscale serve status --json` yourself and pass "
+            "the file via --serve-status FILE|-; run the off command "
+            "yourself only if you really mean it",
+            sys.stderr,
+        )
+        return EXIT_FAIL
+    today_output()
+    _print(f"  note: no live mapping on port {port} in the recorded "
+           "status (already off?)")
     return EXIT_OK
 
 
