@@ -954,6 +954,203 @@ def test_provider_cache_last_use_resets_the_model_idle_clock():
     assert cache.get(provider_name="kokoro") is not first  # quiet past the window: evicted
 
 
+# --- PN-31 S3: request-less daemon lets go ---------------------------------------------
+
+
+def test_provider_cache_sweep_evicts_without_requests():
+    """The idle sweep runs with zero requests: the loop calls it directly.
+
+    The eviction used to happen only inside get(), so a daemon that no
+    one spoke to kept the model resident forever. An injected clock lets
+    this test lapse the idle window without a single get() in between.
+    """
+    built = []
+
+    def factory(**kwargs):
+        engine = _ModelSessionEngine()
+        built.append(engine)
+        return engine
+
+    clock = [1000.0]
+    cache = ProviderCache(factory=factory, model_idle_evict_sec=600.0, clock=lambda: clock[0])
+    first = cache.get(provider_name="kokoro")
+    assert built == [first]
+    clock[0] += 601.0  # idle window lapses with NO requests
+    cache.sweep()
+    second = cache.get(provider_name="kokoro")
+    assert second is not first  # evicted: the reload is the explicit cost
+    assert built == [first, second]
+
+
+def test_provider_cache_sweep_keeps_warm_instances_and_honors_explicit_now():
+    """Inside the window the sweep keeps the instance; the clock is injectable."""
+
+    def factory(provider_name, **kwargs):
+        if provider_name == "kokoro":
+            return _ModelSessionEngine()
+        return StubEngine()  # subprocess/HTTP-like: no resident model
+
+    clock = [1000.0]
+    cache = ProviderCache(factory=factory, model_idle_evict_sec=600.0, clock=lambda: clock[0])
+    model = cache.get(provider_name="kokoro")
+    edge = cache.get(provider_name="edge")  # no resident model: never swept
+    cache.sweep(now=clock[0] + 100.0)  # inside the window
+    assert cache.get(provider_name="kokoro") is model
+    assert cache.get(provider_name="edge") is edge
+    cache.sweep(now=clock[0] + 700.0)  # past the window
+    assert cache.get(provider_name="kokoro") is not model
+    assert cache.get(provider_name="edge") is edge  # subprocess-like: kept
+
+
+def test_daemon_main_loop_sweeps_cache_and_exits_on_idle_without_requests(monkeypatch):
+    """The run() loop sweeps the cache and idles out with a cached provider.
+
+    Full loop over a faked channel: no request ever arrives, the injected
+    clock lapses the idle window, the daemon exits orderly (rc 0) and the
+    loop's sweep released the resident model.
+    """
+    # cli registers SIGINT/SIGINT handlers at import time, which only the
+    # main thread may do: import it HERE (main thread) so run()'s lazy
+    # import in the daemon thread finds the cached module (the lifecycle
+    # suite gets this for free from earlier imports in the same process).
+    import agent_tts.cli as _cli_registered  # noqa: F401
+
+    started_servers = []
+    stopped_servers = []
+
+    class FakeServer:
+        def __init__(self, command_handler, socket_path):
+            self.command_handler = command_handler
+            self.server_sock = object()
+            started_servers.append(self)
+
+        def start(self):
+            pass
+
+        def stop(self):
+            stopped_servers.append(self)
+
+    built = []
+
+    def factory(**kwargs):
+        engine = _ModelSessionEngine()
+        built.append(engine)
+        return engine
+
+    clock_now = [10_000.0]
+    cache = ProviderCache(factory=factory, model_idle_evict_sec=600.0, clock=lambda: clock_now[0])
+    cached = cache.get(provider_name="kokoro")
+
+    d = Daemon(
+        socket_path="/nonexistent/pn31.sock",
+        # Production shape: the provider window (600 s) is much shorter
+        # than the daemon's idle timeout, so the loop sweep releases the
+        # model WHILE the daemon lives, well before the daemon itself
+        # idles out.
+        idle_timeout_sec=5_000.0,
+        provider_cache=cache,
+        clock=lambda: clock_now[0],
+    )
+    monkeypatch.setattr(daemon_mod, "IPCServer", FakeServer)
+    monkeypatch.setattr(daemon_mod, "_write_player_locks", lambda: None)
+    monkeypatch.setattr(daemon_mod, "owns_channel", lambda: True)
+    monkeypatch.setattr(daemon_mod, "cleanup_locks", lambda: None)
+
+    done = []
+    thread = threading.Thread(target=lambda: done.append(d.run()), daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline and thread.is_alive():
+        clock_now[0] += 100.0  # advance the injected idle clock: no requests
+        time.sleep(0.01)
+    thread.join(timeout=1.0)
+    assert not thread.is_alive(), "daemon did not idle out on the injected clock"
+    assert done == [0]  # orderly idle exit
+    assert cached not in cache._instances.values()  # the loop sweep let it go
+    assert built == [cached]  # and no reload ever happened (no requests)
+    assert stopped_servers == started_servers  # channel freed exactly once
+
+
+def test_idle_exit_logs_an_explicit_marker(monkeypatch, capsys):
+    """PN-31 S4: the daemon says WHY it exited (explicit marker, rc stays 0).
+
+    The idle exit must be recognizable in the daemon log as deliberate:
+    a supervisor (or systemd Restart=on-failure) reads a clean exit as
+    "do not relaunch". The marker names the timeout and lands on stderr
+    after the channel is freed, so the log reads in causal order.
+    """
+    import agent_tts.cli as _cli_registered  # noqa: F401
+
+    class FakeServer:
+        def __init__(self, command_handler, socket_path):
+            self.server_sock = object()
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    clock_now = [100.0]
+    d = Daemon(
+        socket_path="/nonexistent/pn31.sock",
+        idle_timeout_sec=500.0,
+        provider_cache=ProviderCache(factory=lambda **kwargs: StubEngine()),
+        clock=lambda: clock_now[0],
+    )
+    monkeypatch.setattr(daemon_mod, "IPCServer", FakeServer)
+    monkeypatch.setattr(daemon_mod, "_write_player_locks", lambda: None)
+    monkeypatch.setattr(daemon_mod, "owns_channel", lambda: True)
+    monkeypatch.setattr(daemon_mod, "cleanup_locks", lambda: None)
+
+    done = []
+    thread = threading.Thread(target=lambda: done.append(d.run()), daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline and thread.is_alive():
+        clock_now[0] += 100.0
+        time.sleep(0.01)
+    thread.join(timeout=1.0)
+    assert not thread.is_alive()
+    assert done == [0]  # orderly: a clean exit code, never an error
+    err = capsys.readouterr().err
+    assert "idle exit after 500s without requests" in err
+
+
+def test_shutdown_exit_does_not_claim_idle(monkeypatch, capsys):
+    """A shutdown-command exit stays silent about idleness (PN-31 S4 contrast)."""
+    import agent_tts.cli as _cli_registered  # noqa: F401
+
+    class FakeServer:
+        def __init__(self, command_handler, socket_path):
+            self.server_sock = object()
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    clock_now = [100.0]
+    d = Daemon(
+        socket_path="/nonexistent/pn31.sock",
+        idle_timeout_sec=5000.0,
+        provider_cache=ProviderCache(factory=lambda **kwargs: StubEngine()),
+        clock=lambda: clock_now[0],
+    )
+    monkeypatch.setattr(daemon_mod, "IPCServer", FakeServer)
+    monkeypatch.setattr(daemon_mod, "_write_player_locks", lambda: None)
+    monkeypatch.setattr(daemon_mod, "owns_channel", lambda: True)
+    monkeypatch.setattr(daemon_mod, "cleanup_locks", lambda: None)
+
+    thread = threading.Thread(target=d.run, daemon=True)
+    thread.start()
+    d.request_shutdown()
+    thread.join(timeout=5.0)
+    assert not thread.is_alive()
+    assert "idle exit" not in capsys.readouterr().err
+
+
 def test_play_file_releases_decoded_pcm_after_buffer_load(channel, monkeypatch, tmp_path):
     """Issue #1: file replay sustains only the session buffer.
 

@@ -201,14 +201,15 @@ class ProviderCache:
     kokoro ONNX session, no per-call construction); a different
     configuration gets its own instance without evicting the previous one.
 
-    Eviction (issue #1): a provider that loads a MODEL into this process
-    (``retains_model_session=True`` — kokoro's ONNX session and its
+    Eviction (issue #1, PN-31 S3): a provider that loads a MODEL into this
+    process (``retains_model_session=True`` — kokoro's ONNX session and its
     allocator arena) is evicted after ``model_idle_evict_sec`` of
-    inactivity, swept on each ``get()``. Dropping the instance releases
-    the model + arena back to the OS, so a daemon whose hosts play Edge
-    voices does not hold a one-off fallback kokoro's ~500 MiB–1 GiB
-    forever. The cost is explicit: a request arriving after the idle
-    window reloads the model (a few seconds). Subprocess and HTTP
+    inactivity, swept by the daemon's main loop on every poll interval
+    (so a request-less daemon lets go) and on each ``get()``. Dropping
+    the instance releases the model + arena back to the OS, so a daemon
+    whose hosts play Edge voices does not hold a one-off fallback kokoro's
+    ~500 MiB–1 GiB forever. The cost is explicit: a request arriving after
+    the idle window reloads the model (a few seconds). Subprocess and HTTP
     providers hold no model memory and are never evicted.
     """
 
@@ -216,11 +217,13 @@ class ProviderCache:
         self,
         factory: Callable[..., TTSProvider] = get_provider,
         model_idle_evict_sec: Optional[float] = None,
+        clock: Optional[Callable[[], float]] = None,
     ):
         self._factory = factory
         self._model_idle_evict_sec = (
             PROVIDER_MODEL_IDLE_EVICT_SEC if model_idle_evict_sec is None else model_idle_evict_sec
         )
+        self._clock = clock or time.monotonic
         self._lock = threading.Lock()
         self._instances: dict = {}
         self._last_used: dict = {}
@@ -239,6 +242,16 @@ class ProviderCache:
             if getattr(instance, "retains_model_session", False) and idle > self._model_idle_evict_sec:
                 del self._instances[key]
                 self._last_used.pop(key, None)
+
+    def sweep(self, now: Optional[float] = None) -> None:
+        """Evicts idle model-session providers without waiting for a request.
+
+        PN-31 S3: the daemon's main loop calls this every poll interval,
+        so a request-less daemon releases the resident model (~800 MB)
+        even when nothing arrives; get() keeps sweeping too.
+        """
+        with self._lock:
+            self._evict_idle_model_sessions(self._clock() if now is None else now)
 
     def get(
         self,
@@ -260,7 +273,7 @@ class ProviderCache:
             eleven_model or "",
             piper_model or "",
         )
-        now = time.monotonic()
+        now = self._clock()
         with self._lock:
             self._evict_idle_model_sessions(now)
             instance = self._instances.get(key)
@@ -434,12 +447,16 @@ class Daemon:
         provider_cache: Optional[ProviderCache] = None,
         coalesce_window_sec: Optional[float] = None,
         wedged_timeout_sec: Optional[float] = None,
+        clock: Optional[Callable[[], float]] = None,
     ):
         self.socket_path = socket_path
         self.idle_timeout_sec = idle_timeout_sec if idle_timeout_sec else None
         self.implicit = implicit
         self.providers = provider_cache or ProviderCache()
-        self.started_at = time.time()
+        # Injected wall clock (PN-31 S3 tests): the idle clock and uptime
+        # read through this seam; production uses time.time().
+        self._clock = clock or time.time
+        self.started_at = self._clock()
         # Startup playback target (RF-AT-04-6): resolved once from the
         # daemon's environment; a play payload can force a target per event.
         self.startup_target = _resolve_or_local(None)
@@ -450,7 +467,7 @@ class Daemon:
         # a queued dispatch race can briefly widen the set). Shutdown stops
         # them ALL, not just the active one, so no audio outlives the daemon.
         self._sessions = set()
-        self._last_request = time.time()
+        self._last_request = self._clock()
         self._inflight = 0
         self._stop = threading.Event()
         # Queue mount point (BLOQUE 1.3 / AT-08): the manager sits above the
@@ -506,17 +523,17 @@ class Daemon:
     # --- Request clock (RF-AT-04-7) -------------------------------------------
 
     def _touch(self) -> None:
-        self._last_request = time.time()
+        self._last_request = self._clock()
 
     def uptime_sec(self) -> float:
-        return time.time() - self.started_at
+        return self._clock() - self.started_at
 
     def _idle_expired(self) -> bool:
         if self.idle_timeout_sec is None:
             return False
         with self._lock:
             busy = self.active_session is not None or self._inflight > 0
-        return (not busy) and (time.time() - self._last_request) >= self.idle_timeout_sec
+        return (not busy) and (self._clock() - self._last_request) >= self.idle_timeout_sec
 
     # --- Lifecycle ------------------------------------------------------------
 
@@ -630,13 +647,29 @@ class Daemon:
 
         self._install_signal_handlers()
         self._start_heartbeat_if_enabled()
+        idle_exit = False
         try:
             while not self._stop.is_set():
                 if self._idle_expired():
+                    idle_exit = True
                     break  # orderly idle exit (RF-AT-04-7)
+                # PN-31 S3: sweep the provider cache even with no requests,
+                # so a quiet daemon releases its resident model (~800 MB).
+                self.providers.sweep()
                 self._stop.wait(self.POLL_INTERVAL_SEC)
         finally:
             self._shutdown()
+        if idle_exit:
+            # PN-31 S4: say why the daemon exited. The exit stays rc=0 —
+            # deliberate — so a supervisor (and systemd Restart=on-failure)
+            # reads it as "do not relaunch"; the next request restarts the
+            # daemon through ensure_daemon's transparent auto-start.
+            print(
+                f"agent-tts: idle exit after {self.idle_timeout_sec:.0f}s without "
+                "requests (orderly; a supervisor must not relaunch an idle exit)",
+                file=sys.stderr,
+                flush=True,
+            )
         return 0
 
     def _shutdown(self) -> None:

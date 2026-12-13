@@ -264,6 +264,28 @@ def test_ensure_daemon_auto_starts_and_passes_default_idle_timeout(channel, monk
         _stop_all(spawned)
 
 
+def test_ensure_daemon_brings_the_backend_back_after_an_idle_exit(channel, monkeypatch):
+    """PN-31 S4: after an idle exit the next request restarts the daemon.
+
+    An idle exit frees the channel entirely, so the speech backend must
+    come back by itself: ensure_daemon's transparent auto-start (probe
+    unreachable -> spawn -> wait for pong) is that path — no supervisor
+    required. The in-process starter keeps this hermetic: no real daemon
+    process is spawned.
+    """
+    spawn_calls, spawned = _fake_spawn(channel, monkeypatch)
+    try:
+        # Idle-exit aftermath: nobody owns the channel anymore.
+        status, reply = probe_daemon(PING_TIMEOUT_SEC, channel["sock"])
+        assert status == "unreachable"
+        assert reply is None
+        # The next request brings the backend back on its own.
+        assert ensure_daemon(socket_path=channel["sock"]).startswith("pong")
+        assert spawn_calls == [1800.0]  # restarted with the default idle policy
+    finally:
+        _stop_all(spawned)
+
+
 def test_ensure_daemon_env_override_reaches_autostart(channel, monkeypatch):
     monkeypatch.setenv("AGENT_TTS_IDLE_TIMEOUT", "7")
     spawn_calls, spawned = _fake_spawn(channel, monkeypatch)

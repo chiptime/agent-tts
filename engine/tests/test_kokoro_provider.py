@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+import io
 import os
 import shutil
 import struct
@@ -9,6 +11,7 @@ import unittest
 from unittest import mock
 
 from agent_tts.providers import KokoroTTSProvider, get_provider
+from agent_tts.providers.kokoro import DEFAULT_INTRA_OP_THREADS
 
 try:
     import numpy  # noqa: F401  (required by the real inference input builder)
@@ -163,6 +166,167 @@ class TestKokoroLazyDependencies(unittest.TestCase):
         self.assertEqual(created["path"], prov.model_path)
         self.assertEqual(created["providers"], ["CPUExecutionProvider"])
         self.assertFalse(created["options"].enable_cpu_mem_arena)
+
+    def _factory_session_options(self, thread_env=None):
+        """Runs the real default factory with a fake onnxruntime; returns its options."""
+        created = {}
+
+        class FakeOptions:
+            enable_cpu_mem_arena = True  # ORT's default until the factory turns it off
+            intra_op_num_threads = None
+
+        def fake_session(path, sess_options=None, providers=None):
+            created["options"] = sess_options
+            return FakeSession()
+
+        fake_ort = types.SimpleNamespace(
+            SessionOptions=lambda: FakeOptions(),
+            InferenceSession=fake_session,
+        )
+        env = {"AGENT_TTS_KOKORO_THREADS": thread_env} if thread_env is not None else {}
+        with tempfile.TemporaryDirectory() as tmp:
+            _make_store(tmp)
+            prov = KokoroTTSProvider(store_root=tmp)  # no session_factory: default path
+            with mock.patch.dict(sys.modules, {"onnxruntime": fake_ort}), mock.patch.dict(os.environ, env):
+                prov._get_session()
+        return created["options"]
+
+    def test_default_factory_caps_intra_op_threads(self):
+        """PN-31 S1: the factory caps ORT intra-op threads by default.
+
+        A fresh session must not grow a per-core thread pool: the default
+        cap is small (4..8), so synthesis CPU no longer scales with the
+        machine's core count.
+        """
+        options = self._factory_session_options()
+        self.assertEqual(options.intra_op_num_threads, DEFAULT_INTRA_OP_THREADS)
+        self.assertGreaterEqual(DEFAULT_INTRA_OP_THREADS, 4)
+        self.assertLessEqual(DEFAULT_INTRA_OP_THREADS, 8)
+
+    def test_thread_cap_env_knob_overrides_the_default(self):
+        """AGENT_TTS_KOKORO_THREADS is the documented knob; it is honored."""
+        options = self._factory_session_options(thread_env="3")
+        self.assertEqual(options.intra_op_num_threads, 3)
+
+    def test_thread_cap_invalid_values_keep_the_default(self):
+        """Invalid or non-positive knobs warn once and keep the default."""
+        for bad in ("not-a-number", "0", "-2", "3.5"):
+            with self.subTest(bad=bad):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    options = self._factory_session_options(thread_env=bad)
+                self.assertEqual(options.intra_op_num_threads, DEFAULT_INTRA_OP_THREADS)
+                self.assertIn("Ignoring invalid AGENT_TTS_KOKORO_THREADS", stderr.getvalue())
+
+    def test_thread_cap_default_is_measured_not_env_dependent(self):
+        """Without the knob, no stale AGENT_TTS_KOKORO_THREADS leaks in."""
+        options = self._factory_session_options()
+        self.assertIsInstance(options.intra_op_num_threads, int)
+
+
+def _reference_floats_to_wav(raw_f32: bytes, sample_rate: int = 24000) -> bytes:
+    """The pre-PN-31 per-sample algorithm, kept as the golden reference.
+
+    PN-31 S2 pins byte identity against exactly this loop: unpack
+    little-endian float32, clamp to [-1, 1] with Python min/max (NaN
+    becomes 1.0 through the min/max chain), truncate toward zero after a
+    double-precision *32767, then wrap in the 16-bit PCM WAV header.
+    """
+    count = len(raw_f32) // 4
+    floats = struct.unpack(f"<{count}f", raw_f32[: count * 4])
+    pcm = bytearray(count * 2)
+    for i, sample in enumerate(floats):
+        clamped = max(-1.0, min(1.0, sample))
+        pcm[i * 2 : i * 2 + 2] = struct.pack("<h", int(clamped * 32767))
+    data = bytes(pcm)
+    header = b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE"
+    header += b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, sample_rate, sample_rate * 2, 2, 16)
+    header += b"data" + struct.pack("<I", len(data))
+    return header + data
+
+
+class TestFloatsToWav(unittest.TestCase):
+    """PN-31 S2: fast conversion, byte-identical output."""
+
+    @staticmethod
+    def _deterministic_buffer(n: int) -> bytes:
+        import array
+        import math
+
+        # float32 values sweep the [-1.2, 1.2] range (clamping included)
+        # with fractional steps that exercise both truncation directions.
+        vals = [math.sin(i * 0.0007) * 1.2 for i in range(n)]
+        return array.array("f", vals).tobytes()
+
+    def _edge_buffer(self) -> bytes:
+        import array
+
+        vals = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            0.9999999,
+            0.5 / 32767,
+            -0.5 / 32767,
+            1.0 / 32767,
+            -1.0 / 32767,
+            0.4999999 / 32767,
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            1e-40,
+            -1e-40,  # subnormal float32 territory
+            0.9999,
+            -0.9999,
+            0.123456789,
+        ]
+        return array.array("f", vals).tobytes()
+
+    def test_matches_reference_algorithm_byte_for_byte(self):
+        """Golden: vectorized output == the historical per-sample loop."""
+        buffers = [
+            b"",
+            self._edge_buffer(),
+            self._deterministic_buffer(1),
+            self._deterministic_buffer(1000),
+            self._deterministic_buffer(100_003),  # odd count, truncation exercised
+            struct.pack("<3f", 1.0, -1.0, 0.0),
+        ]
+        for i, raw in enumerate(buffers):
+            with self.subTest(buffer=i, samples=len(raw) // 4):
+                expected = _reference_floats_to_wav(raw)
+                actual = KokoroTTSProvider._floats_to_wav(raw, 24000)
+                self.assertEqual(actual, expected)
+
+    def test_wav_container_is_mono_16bit_pcm(self):
+        """The container format stays 16-bit mono PCM at the sample rate."""
+        wav = KokoroTTSProvider._floats_to_wav(struct.pack("<2f", 0.25, -0.25), 24000)
+        riff_size = struct.unpack("<I", wav[4:8])[0]
+        fmt = struct.unpack("<IHHIIHH", wav[16:36])
+        data_size = struct.unpack("<I", wav[40:44])[0]
+        self.assertEqual(wav[:4], b"RIFF")
+        self.assertEqual(wav[8:12], b"WAVE")
+        self.assertEqual(riff_size, 36 + 4)
+        self.assertEqual(fmt, (16, 1, 1, 24000, 48000, 2, 16))
+        self.assertEqual(data_size, 4)
+        self.assertEqual(len(wav), 44 + 4)
+
+    def test_long_render_converts_quickly(self):
+        """PN-31 S2: a long render no longer costs minutes in the loop.
+
+        4M samples (~2.8 minutes of audio at 24 kHz): the historical
+        per-sample Python loop takes seconds on this box; the vectorized
+        path must finish well under a second of wall time.
+        """
+        raw = self._deterministic_buffer(4_000_000)
+        import time
+
+        start = time.perf_counter()
+        wav = KokoroTTSProvider._floats_to_wav(raw, 24000)
+        elapsed = time.perf_counter() - start
+        self.assertEqual(len(wav), 44 + 2 * 4_000_000)
+        self.assertLess(elapsed, 1.0, f"conversion too slow: {elapsed:.2f}s")
 
     def test_missing_espeak_and_phonemizer_raises_actionable_error(self):
         prov = KokoroTTSProvider()

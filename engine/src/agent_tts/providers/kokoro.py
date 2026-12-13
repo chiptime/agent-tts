@@ -77,6 +77,45 @@ MAX_PHONEME_IDS = 510
 # Preferred split points, strongest pause first: sentence end, clause, word.
 _SPLIT_PRIORITY = (".!?…", ";:,—", " ")
 
+# Intra-op thread cap for the ONNX Runtime session (PN-31 S1). By default
+# ORT grows one intra-op thread per core (a ~23-thread pool on this dev
+# box; 46 CPU-seconds for a 2-second render), and the daemon's idle
+# eviction reloads the session often, so synthesis CPU scaled with the
+# machine instead of the audio. The cap decouples the render pool from
+# the core count. Measured on the 32-thread dev box (same render):
+# uncapped wall 2.0 s / 46.4 CPU-s / peak 57 threads; 8 threads 1.6 s /
+# 14.7 CPU-s / peak 41; 6 threads 1.8 s / 12.8 CPU-s; 4 threads 2.0 s /
+# 10.4 CPU-s. Default 8: renders stay as fast as uncapped while the pool
+# and CPU stop scaling with the cores (onnxruntime's once-per-process
+# import pool still parks ~1 thread per core; it is idle and has no
+# documented cap). Override with AGENT_TTS_KOKORO_THREADS (a positive
+# integer; anything else warns once and keeps the default).
+DEFAULT_INTRA_OP_THREADS = 8
+ENV_INTRA_OP_THREADS = "AGENT_TTS_KOKORO_THREADS"
+
+
+def _intra_op_threads_from_env(env=None) -> int:
+    """Reads the intra-op thread cap from the environment (PN-31 S1).
+
+    A positive integer wins (the operator's explicit choice); a missing,
+    invalid or non-positive value warns once and keeps the small default —
+    the same fail-open policy as the daemon's idle timeout.
+    """
+    raw = (env if env is not None else os.environ).get(ENV_INTRA_OP_THREADS, "")
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        if value > 0:
+            return value
+        print(
+            f"Ignoring invalid {ENV_INTRA_OP_THREADS}={raw!r}; using the "
+            f"{DEFAULT_INTRA_OP_THREADS}-thread default",
+            file=sys.stderr,
+        )
+    return DEFAULT_INTRA_OP_THREADS
+
 
 def _kokoro_error(message: str) -> RuntimeError:
     return RuntimeError(message)
@@ -182,6 +221,7 @@ class KokoroTTSProvider(TTSProvider):
         def default_factory(path: str):
             options = ort.SessionOptions()
             options.enable_cpu_mem_arena = False
+            options.intra_op_num_threads = _intra_op_threads_from_env()
             return ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"])
 
         factory = self.session_factory or default_factory
@@ -370,14 +410,23 @@ class KokoroTTSProvider(TTSProvider):
 
     @staticmethod
     def _floats_to_wav(raw_f32: bytes, sample_rate: int = 24000) -> bytes:
-        """Converts little-endian float32 PCM samples into a 16-bit WAV file."""
+        """Converts little-endian float32 PCM samples into a 16-bit WAV file.
+
+        Vectorized with numpy (PN-31 S2): the historical per-sample Python
+        loop cost seconds per long render on this box. The output is
+        byte-identical to that loop (pinned by the golden test): clip to
+        [-1, 1], NaN -> 1.0 (Python's min/max chain mapped NaN to 1.0),
+        scale by 32767 in float64 (Python-float math), then truncate
+        toward zero into int16 (C cast, like ``int()``).
+        """
+        import numpy as np  # arrives with onnxruntime (the 'kokoro' extra)
+
         count = len(raw_f32) // 4
-        floats = struct.unpack(f"<{count}f", raw_f32[: count * 4])
-        pcm = bytearray(count * 2)
-        for i, sample in enumerate(floats):
-            clamped = max(-1.0, min(1.0, sample))
-            pcm[i * 2 : i * 2 + 2] = struct.pack("<h", int(clamped * 32767))
-        data = bytes(pcm)
+        floats = np.frombuffer(raw_f32[: count * 4], dtype="<f4")
+        clipped = np.clip(floats, -1.0, 1.0)
+        clipped = np.where(np.isnan(clipped), 1.0, clipped)
+        pcm = (clipped.astype(np.float64) * 32767.0).astype("<i2")
+        data = pcm.tobytes()
         header = b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE"
         header += b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, sample_rate, sample_rate * 2, 2, 16)
         header += b"data" + struct.pack("<I", len(data))
