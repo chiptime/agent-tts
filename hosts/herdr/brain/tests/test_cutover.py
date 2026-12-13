@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -686,6 +687,33 @@ LAUNCHD_DOCUMENTED_KEYS = {
 
 class TestLaunchdDeploy:
     TEMPLATE = Path(__file__).resolve().parents[1] / "deploy" / "herdr-brain.plist.template"
+    BRAIN_ROOT = Path(__file__).resolve().parents[1]
+
+    @staticmethod
+    def _scratch_install_root(tmp_path: Path) -> Path:
+        """A scratch brain root the installer can serve without a real `.venv`.
+
+        The installer derives everything from its own location: `INSTALL_DIR`
+        is the parent of the deploy directory and its interpreter is
+        `<INSTALL_DIR>/.venv/bin/python`. Copying the deploy pair into a
+        scratch root and standing up an executable interpreter there makes
+        the two install-script tests hermetic (PN-27 S1): they pass on a
+        runner that never created a `.venv` (CI installs the brain's deps
+        into the runner Python with pip) and in a developer checkout that
+        has one. The stand-in execs the real interpreter, so the script
+        may even run `$PYTHON` without breaking hermeticity.
+        """
+        root = tmp_path / "brain-root"
+        deploy = root / "deploy"
+        deploy.mkdir(parents=True)
+        for name in ("install-launchd.sh", "herdr-brain.plist.template"):
+            shutil.copy(TestLaunchdDeploy.BRAIN_ROOT / "deploy" / name, deploy / name)
+        venv_bin = root / ".venv" / "bin"
+        venv_bin.mkdir(parents=True)
+        python = venv_bin / "python"
+        python.write_text(f"#!/bin/sh\nexec {sys.executable} \"$@\"\n")
+        python.chmod(0o755)
+        return root
 
     @staticmethod
     def _render(
@@ -777,7 +805,8 @@ class TestLaunchdDeploy:
     def test_install_script_enforces_env_file_and_plist_permissions(
         self, tmp_path
     ):
-        script = Path(__file__).resolve().parents[1] / "deploy" / "install-launchd.sh"
+        root = self._scratch_install_root(tmp_path)
+        script = root / "deploy" / "install-launchd.sh"
         home = tmp_path / "home"
         state = tmp_path / "state"
         env_file = tmp_path / "operator-env"
@@ -802,7 +831,8 @@ class TestLaunchdDeploy:
         assert (env_file.stat().st_mode & 0o777) == 0o600  # kept private
 
     def test_install_script_warns_when_the_env_file_is_missing(self, tmp_path):
-        script = Path(__file__).resolve().parents[1] / "deploy" / "install-launchd.sh"
+        root = self._scratch_install_root(tmp_path)
+        script = root / "deploy" / "install-launchd.sh"
         home = tmp_path / "home"
         state = tmp_path / "state"
         missing = tmp_path / "no-such-env"
