@@ -20,6 +20,7 @@ Risk: none (tests and documentation only, per the brief). An independent verifie
 | T3 | S3 | inline | done | guard in `tests/conftest.py` + `tests/test_state_isolation_guard.py`; RED (ImportError)→GREEN 7/7; commit `32413c6` |
 | T4 | S4 | inline | done | README "Tests and smoke" isolation note; commit `8046d47` |
 | T5 | all | inline | done | unit/API suite 5806 passed / 2 skipped / 0 failed; JS 966 pass / 0 fail; focused 61 passed; S1 hash byte-identical; verifier pending |
+| T6 | S4 | inline | done | one isolation line in root `AGENTS.md` (lead-authorized surface extension); commit `ac5c7f5` |
 
 ## Log
 
@@ -42,4 +43,5 @@ Risk: none (tests and documentation only, per the brief). An independent verifie
   - S1 hash proof at delivered state: sentinel pidfile `424242\n` in fake home, whole `tests/test_resolve.py` alone → sha256 `92fb72da…` **byte-identical** before/after, 35 passed.
   - No browser suite run: `tests/browser/conftest.py` was audited (no leak) but NOT edited.
   - Verifier: **pending** (lead dispatches per `_COMMON.md`; the brief forbids spawning one myself).
-- **L6** (2026-12-13, S4 report note): root `AGENTS.md` was NOT edited (out of scope per brief); its test section should carry the same isolation note as `hosts/herdr/brain/README.md` §"Tests and smoke".
+- **L6** (2026-12-13, S4 report note): root `AGENTS.md` was initially NOT edited (out of scope per the original brief); its test section should carry the same isolation note as `hosts/herdr/brain/README.md` §"Tests and smoke".
+- **L7** (2026-12-13, lead surface extension, verbatim): "your surface now also includes the root AGENTS.md of the repository, only for one concise line. Under the \"Herdr Brain\" test commands of /home/bruno/Code/personal/agent-tts/AGENTS.md add a line stating that every brain test command must run with HOME, TMPDIR, HERDR_BRAIN_STATE_DIR, XDG_CONFIG_HOME and XDG_STATE_HOME pointing at a short temporary directory outside the workspace (for example a mktemp -d under /tmp), because some tests start the server entrypoint and otherwise overwrite the live daemon.pid. Keep the style of the surrounding bullets; change nothing else in that file. Commit it on its own and report the final SHA." Applied in the worktree copy (the main checkout is never touched): one sub-bullet after the Herdr Brain group, commit `ac5c7f5` (+1 line, `AGENTS.md` only).
