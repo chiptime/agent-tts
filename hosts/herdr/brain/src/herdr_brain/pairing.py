@@ -35,7 +35,7 @@ import secrets
 import stat
 import threading
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Mapping, Optional
 
 # File under the state dir holding the pending (unclaimed) pairing code.
 PENDING_FILENAME = "pairing-pending.json"
@@ -1072,3 +1072,35 @@ class ClaimRateLimiter:
             coldest = min(self._attempts, key=lambda c: self._attempts[c][-1])
             del self._attempts[coldest]
         return None
+
+
+# ── the /pair limiter key (PN-12 S1) ──────────────────────────────────────────
+
+
+def pair_limit_key(
+    headers: Mapping[str, str],
+    trusted_user: str,
+    client_host: str,
+) -> str:
+    """The ``POST /pair`` limiter bucket (PN-12 S1).
+
+    The access gate already answers ``Tailscale-User-Login`` under its
+    own rules (``access.check_access``): with a trusted user configured,
+    an exact, case-sensitive match of the header is the only accepted
+    identity, and anything else is refused by the gate before the
+    ``/pair`` handler runs. This helper mirrors THAT acceptance — it
+    never parses or trusts the header by itself. An accepted identity
+    keys its budget on the identity, so two machines of the tailnet
+    never share one bucket behind ``tailscale serve``; every identity
+    problem (no trusted user configured, header absent, untrusted or
+    empty) degrades to today's direct-peer key. Fail closed on
+    integrity, never on availability: no identity state narrows today's
+    budget, and an untrusted one never buys a wider bucket (the peer
+    key IS today's key).
+
+    The key lives in in-process limiter bookkeeping only — never logged,
+    audited or persisted, so no identity value leaves memory.
+    """
+    if trusted_user and headers.get("tailscale-user-login") == trusted_user:
+        return f"tailscale:{trusted_user}"
+    return client_host

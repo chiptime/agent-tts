@@ -78,6 +78,7 @@ from .pairing import (
     ClaimRateLimiter,
     PairingStore,
     normalize_label as normalize_device_label,
+    pair_limit_key,
     to_device_wire,
 )
 from .reader import ReaderCache, turn_id
@@ -1606,9 +1607,10 @@ def create_app(
     # every route behaves exactly as before (S7).
     pairing_store = PairingStore(cfg.state_dir)
 
-    # S11: the /pair claim budget — in-process, bounded, per client
-    # address (see pairing.ClaimRateLimiter). Lives with the app, never
-    # in the pairing files.
+    # S11: the /pair claim budget — in-process, bounded, per bucket
+    # (see pairing.ClaimRateLimiter): the Tailscale identity the gate
+    # accepts (PN-12 S1), else the direct peer address. Lives with the
+    # app, never in the pairing files.
     pair_limiter = ClaimRateLimiter()
 
     # Idempotent launches (parity-f7c S2, doc 03 §4): on-disk receipts
@@ -4790,12 +4792,18 @@ def create_app(
         are the operator's business, on the operator's terminal). The
         token is returned exactly once and never stored in the clear.
 
-        Rate limited (S11): at most 10 claim attempts per client address
-        per minute, then a 429 with a Retry-After — checked BEFORE the
+        Rate limited (S11): at most 10 claim attempts per bucket per
+        minute, then a 429 with a Retry-After — checked BEFORE the
         claim so a refused attempt consumes nothing and touches no
-        pairing file.
+        pairing file. The bucket (PN-12 S1) is the request's Tailscale
+        identity when the access gate's own trust rule accepts it, and
+        the direct peer address otherwise — exactly as before.
         """
-        client = request.client.host if request.client else "unknown"
+        client = pair_limit_key(
+            request.headers,
+            cfg.trusted_user,
+            request.client.host if request.client else "unknown",
+        )
         retry_after = pair_limiter.check(client)
         if retry_after is not None:
             raise HTTPException(
@@ -6235,15 +6243,16 @@ def uvicorn_launch_kwargs(host: str, settings: Settings) -> dict:
     uvicorn's default ProxyHeadersMiddleware rewrites the ASGI client
     address from client-controlled X-Forwarded-For whenever the peer is
     in the (loopback-default) trusted set — and the /pair claim limiter
-    keys on that address, so with proxy-header trust on, a forger
-    rotates the limiter's key with every request. With it off,
-    ``scope["client"]`` is always the real transport peer. Consequence,
-    deliberate: connections from a CO-LOCATED reverse proxy all share
-    that proxy's transport-peer budget unless a separately trusted
-    scheme is explicitly supported. The Tailscale trusted-user header
-    is unaffected — the access gate reads ``Tailscale-User-Login``
-    itself, never uvicorn's proxy machinery. Bindings (host/port) are
-    unchanged by this helper.
+    keys its peer fallback on that address (PN-12 S1: an accepted
+    Tailscale identity takes its own bucket first), so with proxy-header
+    trust on, a forger rotates the limiter's key with every request.
+    With it off, ``scope["client"]`` is always the real transport peer.
+    Consequence, deliberate: connections from a CO-LOCATED reverse proxy
+    all share that proxy's transport-peer budget unless a separately
+    trusted scheme is explicitly supported. The Tailscale trusted-user
+    header is unaffected — the access gate reads
+    ``Tailscale-User-Login`` itself, never uvicorn's proxy machinery.
+    Bindings (host/port) are unchanged by this helper.
     """
     return {
         "host": host,

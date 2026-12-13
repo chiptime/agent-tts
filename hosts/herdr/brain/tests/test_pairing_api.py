@@ -777,3 +777,118 @@ def test_state_dir_setting_respected(state_dir, tmp_path):
     minted = store.mint()
     assert client.post("/pair", json={"code": minted["code"], "label": "x"}).status_code == 200
     assert (custom / pairing.DEVICES_FILENAME).is_file()
+
+
+# ── PN-12 S1: the /pair limiter keys on the trusted Tailscale identity ────────
+
+TRUSTED_LOGIN = "op@tailnet.ts.net"
+IDENTITY_HEADER = {"Tailscale-User-Login": TRUSTED_LOGIN}
+
+
+def _shared_app(state_dir: Path, **overrides):
+    """One app over a tmp state dir so several TestClients (different
+    transport peers) exercise the SAME limiter."""
+    kwargs = {
+        **SETTINGS_KWARGS,
+        "audio_dir": str(state_dir / "audio"),
+        "state_dir": str(state_dir),
+        "allow_any_host": False,
+    }
+    kwargs.update(overrides)
+    return server_module.create_app(settings=Settings(**kwargs))
+
+
+def _exhaust(client, headers=None, start=0):
+    """Ten bad-code /pair attempts (each a 400 — the limiter counts the
+    attempt, the claim refuses it) from one client."""
+    for i in range(start, start + 10):
+        resp = client.post(
+            "/pair", json={"code": f"NOPE{i:04}", "label": "x"}, headers=headers
+        )
+        assert resp.status_code == 400, resp.text
+    resp = client.post(
+        "/pair", json={"code": f"NOPE{start + 10:04}", "label": "x"}, headers=headers
+    )
+    assert resp.status_code == 429, resp.text
+    assert resp.json()["detail"] == "demasiados intentos de emparejamiento"
+    assert "Retry-After" in resp.headers
+
+
+def test_pair_limiter_keys_on_the_trusted_identity_not_the_peer(
+    state_dir, monkeypatch
+):
+    """Behind ``tailscale serve`` every remote phone shares the
+    loopback peer, so today one machine of the tailnet can spend the
+    operator's own budget. With a trusted identity the bucket is the
+    IDENTITY: exhausting it from one peer spends it for the same
+    identity from every other peer — and never for a different
+    identity's bucket."""
+    monkeypatch.setattr(server_module, "BrainTools", FakeTools)
+    app = _shared_app(state_dir, trusted_user=TRUSTED_LOGIN)
+    # Strict mode: the gate fail-closes on a missing header, so every
+    # caller reaching the limiter carries the trusted identity.
+    peer_a = TestClient(app, base_url=LOOPBACK)
+    peer_b = TestClient(app, base_url=LOOPBACK, client=("203.0.113.9", 5555))
+    _exhaust(peer_a, headers=IDENTITY_HEADER)
+    # Same identity, different transport peer → the SAME spent bucket.
+    resp = peer_b.post(
+        "/pair", json={"code": "NOPE9999", "label": "x"}, headers=IDENTITY_HEADER
+    )
+    assert resp.status_code == 429
+
+
+def test_pair_limiter_identity_and_peer_budgets_are_independent(
+    state_dir, monkeypatch
+):
+    """Optional mode: a caller without the header passes the gate and
+    keeps today's direct-peer bucket; a trusted identity's exhaustion
+    never blocks it, and vice versa."""
+    monkeypatch.setattr(server_module, "BrainTools", FakeTools)
+    app = _shared_app(
+        state_dir, trusted_user=TRUSTED_LOGIN, trusted_user_optional=True
+    )
+    identity_peer = TestClient(app, base_url=LOOPBACK)
+    headerless_peer = TestClient(app, base_url=LOOPBACK, client=("203.0.113.9", 5555))
+    _exhaust(identity_peer, headers=IDENTITY_HEADER)
+    # The headerless peer's own bucket is untouched by the identity's
+    # 429s: its ten attempts all answer 400 and only its own eleventh
+    # refuses.
+    _exhaust(headerless_peer)
+
+
+def test_pair_limiter_without_trusted_user_keeps_todays_peer_budget(
+    client, state_dir
+):
+    """S3 pin: no trusted user configured (today's default) — a
+    spurious Tailscale-User-Login splits nothing, widens nothing: all
+    attempts land in the same peer bucket, 429 on the 11th."""
+    headers_a = {"Tailscale-User-Login": "whoever@tailnet.ts.net"}
+    for i in range(5):
+        assert client.post(
+            "/pair", json={"code": f"NOPE{i:04}", "label": "x"}, headers=headers_a
+        ).status_code == 400
+    for i in range(5, 10):
+        assert client.post(
+            "/pair", json={"code": f"NOPE{i:04}", "label": "x"}
+        ).status_code == 400
+    resp = client.post("/pair", json={"code": "NOPE0010", "label": "x"})
+    assert resp.status_code == 429
+    assert resp.json()["detail"] == "demasiados intentos de emparejamiento"
+    assert "Retry-After" in resp.headers
+
+
+def test_pair_with_a_trusted_identity_still_pairs_like_today(state_dir, monkeypatch):
+    """S3 pin: the success path is byte-identical with the identity
+    header present — same 200 shape, same credential files."""
+    monkeypatch.setattr(server_module, "BrainTools", FakeTools)
+    app = _shared_app(state_dir, trusted_user=TRUSTED_LOGIN)
+    client = TestClient(app, base_url=LOOPBACK)
+    minted = pairing.PairingStore(state_dir).mint()
+    resp = client.post(
+        "/pair", json={"code": minted["code"], "label": "phone"}, headers=IDENTITY_HEADER
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert sorted(body) == ["label", "token"]
+    assert body["label"] == "phone"
+    assert (state_dir / pairing.DEVICES_FILENAME).is_file()

@@ -172,9 +172,41 @@ STOP_ENDED_STATUSES = frozenset({"idle", "done", "blocked"})
 #: once answered, so opening a dialog never proves the turn finalized.
 STOP_CONFIRMED_AFTER = frozenset({"idle", "done"})
 
-#: How long a confirmed stop may take to show in the pane state (the same
-#: envelope a verified reply waits).
+#: The DEFAULT stop verification window (PN-12 S2) — how long a
+#: confirmed stop may take to show in the pane state (the same envelope
+#: a verified reply waits). Sole fallback of the per-harness table
+#: below; the only reader of both is :func:`stop_window_ms`.
 VERIFIED_STOP_WAIT_MS = 3_000
+
+#: Per-harness stop verification windows (PN-12 S2). One table, one
+#: source of truth: a harness listed here gets its own window, every
+#: other harness gets the default above. Entries are evidence-backed,
+#: never assumed:
+#:
+#: - ``claude``: PC-06c-t4-live row 1 (2026-12-10) — the esc
+#:   verifiably interrupted the turn (claude's own screen words said
+#:   so) yet the pane kept ``working`` past the shared 3 s envelope
+#:   while pending background-shell bookkeeping settled, so the honest
+#:   ``unverified`` answered a stop that really happened. The value
+#:   stays far inside the PWA's patience: the /pane/stop fetch
+#:   (static/app.js) sets no client-side timeout at all (no
+#:   AbortController/signal; only the browser's own ~300 s give-up),
+#:   so the largest server window keeps a wide margin under it.
+#:
+#: codex, opencode and agy were stop-accredited live within the 3 s
+#: default (PC-06c row 1), so no entry changes their behavior.
+STOP_WINDOWS_MS: dict = {
+    "claude": 8_000,
+}
+
+
+def stop_window_ms(agent_kind: str) -> int:
+    """The stop verification window for one harness (PN-12 S2): the
+    per-harness table entry, else the default envelope. The ONLY reader
+    of ``STOP_WINDOWS_MS``/``VERIFIED_STOP_WAIT_MS`` — the tools' wait
+    and any future consumer go through here, so the window never forks
+    into a second live constant."""
+    return STOP_WINDOWS_MS.get(agent_kind or "", VERIFIED_STOP_WAIT_MS)
 
 
 def classify_stop(
