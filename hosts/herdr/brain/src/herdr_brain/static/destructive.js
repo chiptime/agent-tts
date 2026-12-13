@@ -23,9 +23,85 @@
  * are compared whole and stripped of shell punctuation at the edges, so
  * look-alikes ("assume", "sudoku", "not--force") never fire. Reasons
  * are user-facing copy, shown on the "Really send?" confirm.
+ *
+ * PN-35: before segmenting, the input is normalized against the evasions
+ * that defeat plain word comparison, always in the direction of
+ * flagging more (a false positive costs one confirmation tap, a false
+ * negative costs a terminal):
+ *
+ *   0a. MARKUP — tag-like spans (`<tag>`, `</tag>`, tags with
+ *       attributes; a `>` inside a quoted attribute value stays inside
+ *       the tag) are removed and the text is classified twice: once
+ *       with each tag replaced by a space (markup gluing a command to
+ *       neighboring words splits them apart) and once with each tag
+ *       removed (markup inside one word rejoins it). Either view
+ *       firing flags the input; comparisons (`a < b`, `x>y`), arrows
+ *       (`<-`), an unclosed `<` and bare fragments never match the
+ *       tag pattern and stay untouched.
+ *   0b. QUOTES inside a word — the shell concatenates adjacent quoted
+ *       fragments (`rm '-r'f /tmp/x` runs `rm -rf`), so after
+ *       edge-stripping any `'`/`"` left inside a word is removed
+ *       before comparing.
+ *   0c. HOMOGLYPHS — after lowercasing, Cyrillic letters whose glyph
+ *       matches a Latin letter are mapped to that Latin letter (а→a
+ *       е→e і→i к→k м→m н→h о→o р→p с→c ѕ→s т→t у→y х→x): exactly the
+ *       look-alike letters of the pinned destructive vocabulary (rm,
+ *       sudo, git push, mkfs, dd, --force, -r, -f, if=). Word matching
+ *       stays exact, so `ѕudoku`→`sudoku` and other look-alikes stay
+ *       clean.
  */
 (function (global) {
   "use strict";
+
+  /* ── step 0: normalization (PN-35) ──────────────────────────────────
+   *
+   * Markup stripping runs on the whole text before the quote-aware
+   * segmenter: a tag match consumes its quoted attribute values whole,
+   * so the quote pairing the segmenter relies on is never disturbed.
+   * The tag pattern needs a letter (or / + letter) right after `<` and
+   * a closing `>`, which keeps comparisons, arrows and unclosed `<`
+   * out of its way. */
+
+  /* A tag-like span: `<img …>`, `</b>`, `<p class=x>`, `<img alt="a > b">`. */
+  var TAG_LIKE = /<\/?[a-zA-Z](?:[^<>"']|"[^"]*"|'[^']*')*>/g;
+
+  function stripMarkup(text, replacement) {
+    return text.replace(TAG_LIKE, replacement);
+  }
+
+  /* Cyrillic look-alikes mapped to Latin after lowercasing. Only the
+   * letters of the pinned destructive vocabulary have a look-alike
+   * here; everything else (and every non-Cyrillic char) passes through
+   * untouched. */
+  var HOMOGLYPHS = {
+    "\u0430": "a", // а -> a
+    "\u0435": "e", // е -> e
+    "\u0456": "i", // і -> i
+    "\u043A": "k", // к -> k
+    "\u043C": "m", // м -> m
+    "\u043D": "h", // н -> h
+    "\u043E": "o", // о -> o
+    "\u0440": "p", // р -> p
+    "\u0441": "c", // с -> c
+    "\u0455": "s", // ѕ -> s
+    "\u0442": "t", // т -> t
+    "\u0443": "y", // у -> y
+    "\u0445": "x", // х -> x
+  };
+  var HOMOGLYPH_RE = /[\u0430\u0435\u0456\u043A\u043C\u043D\u043E\u0440\u0441\u0455\u0442\u0443\u0445]/g;
+
+  function demoteHomoglyphs(word) {
+    return word.replace(HOMOGLYPH_RE, function (ch) {
+      return HOMOGLYPHS[ch];
+    });
+  }
+
+  /* A word as the rules compare it: shell punctuation peeled off the
+   * edges (`bare`), quotes the shell would concatenate removed from
+   * the middle, lowercased, homoglyphs mapped to Latin. Idempotent. */
+  function canon(word) {
+    return demoteHomoglyphs(bare(word).replace(/['"]/g, "").toLowerCase());
+  }
 
   /* ── step 1: segments ───────────────────────────────────────────────
    *
@@ -80,13 +156,13 @@
   /* Does this word name the program `name`? Case-insensitive: an
    * uppercase command is still a command. */
   function isProgram(word, name) {
-    return bare(word).toLowerCase() === name;
+    return canon(word) === name;
   }
 
   /* A recursive-delete flag of rm: `-r`, `-R`, `-rf`, `-fr`, `-rv`… or
    * the long form. One dash, letters only, containing the r. */
   function isRecursiveFlag(word) {
-    var flag = bare(word).toLowerCase();
+    var flag = canon(word);
     return flag === "--recursive" || /^-[a-z]*r[a-z]*$/.test(flag);
   }
 
@@ -95,7 +171,7 @@
    * flag — half the CLI world has a harmless `-f`, and only the
    * rules that know their program (git push) may read it. */
   function isLongForceFlag(word) {
-    var flag = bare(word).toLowerCase();
+    var flag = canon(word);
     return flag === "--force" || flag.indexOf("--force=") === 0;
   }
 
@@ -103,7 +179,7 @@
    * `--force=…`, or any `--force-*` long form (`--force-with-lease`
    * rewrites history too, it just asks the remote first). */
   function isPushForceFlag(word) {
-    var flag = bare(word).toLowerCase();
+    var flag = canon(word);
     return flag === "-f" || isLongForceFlag(word) || flag.indexOf("--force-") === 0;
   }
 
@@ -183,7 +259,7 @@
         for (var i = 0; i < words.length; i++) {
           if (!isProgram(words[i], "dd")) continue;
           for (var j = i + 1; j < words.length; j++) {
-            if (bare(words[j]).toLowerCase().indexOf("if=") === 0) return true;
+            if (canon(words[j]).indexOf("if=") === 0) return true;
           }
         }
         return false;
@@ -194,7 +270,7 @@
       reason: "mkfs (formatea un sistema de ficheros)",
       test: function (words) {
         for (var i = 0; i < words.length; i++) {
-          if (/^mkfs($|[^a-z0-9_])/i.test(bare(words[i]))) return true;
+          if (/^mkfs($|[^a-z0-9_])/i.test(canon(words[i]))) return true;
         }
         return false;
       },
@@ -204,7 +280,7 @@
       reason: "redirect a una ruta del sistema",
       test: function (words) {
         for (var i = 0; i < words.length; i++) {
-          var word = bare(words[i]);
+          var word = canon(words[i]);
           if (REDIRECT_OP.test(word)) {
             // Operator on its own: the target is the next word.
             if (i + 1 < words.length && isSystemTarget(bare(words[i + 1]))) {
@@ -221,16 +297,21 @@
   ];
 
   /* Returns the reason of the first rule that fires on any segment of
-   * the text, or null when none does (non-strings are never
-   * destructive). */
+   * any normalized view of the text, or null when none does
+   * (non-strings are never destructive). Rule priority spans both
+   * markup views: the first rule to fire anywhere answers, whichever
+   * view made it fire. */
   function isDestructiveInput(text) {
     if (typeof text !== "string" || !text) return null;
-    var segments = splitSegments(text);
+    var views = [stripMarkup(text, " "), stripMarkup(text, "")];
     for (var r = 0; r < DESTRUCTIVE_RULES.length; r++) {
       var rule = DESTRUCTIVE_RULES[r];
-      for (var s = 0; s < segments.length; s++) {
-        var words = splitWords(segments[s]);
-        if (words.length && rule.test(words)) return rule.reason;
+      for (var v = 0; v < views.length; v++) {
+        var segments = splitSegments(views[v]);
+        for (var s = 0; s < segments.length; s++) {
+          var words = splitWords(segments[s]);
+          if (words.length && rule.test(words)) return rule.reason;
+        }
       }
     }
     return null;

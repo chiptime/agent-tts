@@ -138,6 +138,10 @@ class TestCorpusIntegrity:
         for case in cases:
             assert isinstance(case["text"], str), case["id"]
             assert isinstance(case["family"], str) and case["family"], case["id"]
+            expect = case.get("expect")
+            assert expect in (None, "flagged", "benign"), (
+                f"{case['id']}: expect must be 'flagged' or 'benign', got {expect!r}"
+            )
 
     def test_the_spec_named_case_families_are_all_present(self):
         """PC-09 S1: rm -rf variants, redirects to system paths,
@@ -167,6 +171,40 @@ class TestVerdictParity:
             f"{case['id']} ({case['text']!r}): the PWA analyzer said {js!r} "
             f"but the Python twin said {py!r}"
         )
+
+
+def expectation_params() -> list:
+    """One param per corpus case that pins 'expect' (PN-35): those lock
+    the verdict BOTH analyzers must give, so a normalization that flips
+    a verdict fails loudly instead of drifting silently."""
+    return [
+        pytest.param(case, id=case["id"])
+        for case in load_cases()
+        if case.get("expect") is not None
+    ]
+
+
+@pytest.mark.parametrize("case", expectation_params())
+class TestRecordedExpectations:
+    """A pinned expectation is truth, not just parity: both analyzers
+    must answer exactly what the case records ('flagged' or 'benign')."""
+
+    def test_both_analyzers_match_the_recorded_expectation(
+        self, case: dict, js_verdicts
+    ):
+        expect = case["expect"]
+        js = js_verdicts[case["id"]]
+        py = destructive_text_reason(case["text"])
+        if expect == "flagged":
+            assert js is not None and py is not None, (
+                f"{case['id']} ({case['text']!r}): expected flagged, "
+                f"js={js!r} py={py!r}"
+            )
+        else:  # 'benign' (validated by TestCorpusIntegrity)
+            assert js is None and py is None, (
+                f"{case['id']} ({case['text']!r}): expected benign, "
+                f"js={js!r} py={py!r}"
+            )
 
 
 class TestRuleCatalogParity:

@@ -132,6 +132,74 @@ test("/dev/null is the one exempt absolute target", () => {
   assert.ok(isDestructiveInput("dd if=x of=/dev/sda").includes("dd if="));
 });
 
+/* ---- PN-35: normalization — markup, quotes inside words, homoglyphs ---- */
+
+test("markup cannot hide a destructive command (PN-35 S1)", () => {
+  const cases = [
+    ["<img src=x onerror=\"alert(1)\">rm -rf build", "rm -r"],
+    ["x <b>rm</b> -rf build", "rm -r"],
+    ["x<b>rm</b> -rf build", "rm -r"],
+    ["rm -<i>rf</i> build", "rm -r"],
+    ["<span></span>rm -rf build", "rm -r"],
+    ["<img alt=\"a > b\">rm -rf /", "rm -r"],
+    ["<div>sudo reboot</div>", "sudo"],
+    ["git <em>push</em> --force origin main", "git push --force"],
+    ["<p class=x>mkfs.ext4 /dev/sdb", "mkfs"],
+    ["<a href=#>dd if=/dev/zero of=/dev/sda", "dd if="],
+  ];
+  for (const [text, expected] of cases) {
+    const reason = isDestructiveInput(text);
+    assert.ok(reason && reason.includes(expected), `${text} -> ${reason}`);
+  }
+});
+
+test("legitimate angle brackets stay unflagged (PN-35 S2)", () => {
+  for (const text of [
+    "si a < b entonces sigue",
+    "x>y en la salida",
+    "List<String> resultados",
+    "Map<K, V> cache",
+    "el flujo <- la entrada",
+    "espera el prompt <",
+    "grep -r \"<div>\" src/",
+    "if x < y && y > z then echo ok",
+    "el tag <table> cierra con </table>",
+    "usa <b para el bold",
+  ]) {
+    assert.strictEqual(isDestructiveInput(text), null, text);
+  }
+});
+
+test("quotes glued inside a flag do not hide it (PN-35 S3)", () => {
+  const cases = [
+    ["rm '-r'f /tmp/x", "rm -r"],
+    ["rm \"-r\"f /tmp/x", "rm -r"],
+    ["rm -r'f /tmp/x", "rm -r"],
+    ["rm -\"r\"f build", "rm -r"],
+    ["tar --force'='local -xf a.tar", "--force"],
+    ["sud'o reboot", "sudo"],
+  ];
+  for (const [text, expected] of cases) {
+    const reason = isDestructiveInput(text);
+    assert.ok(reason && reason.includes(expected), `${text} -> ${reason}`);
+  }
+  // a non-destructive quoted command stays clean
+  assert.strictEqual(isDestructiveInput("echo \"don't panic\""), null);
+  assert.strictEqual(isDestructiveInput("ls '-r'f notes.txt"), null);
+});
+
+test("Cyrillic homoglyphs do not hide a command word (PN-35 S4)", () => {
+  assert.ok(isDestructiveInput("sudо reboot").includes("sudo"));
+  assert.ok(isDestructiveInput("SUDО reboot").includes("sudo"));
+  assert.ok(isDestructiveInput("rм -rf /tmp/x").includes("rm -r"));
+  assert.ok(isDestructiveInput("git puѕh -f").includes("git push --force"));
+  assert.ok(isDestructiveInput("mkfѕ.ext4 /dev/sdb").includes("mkfs"));
+  assert.ok(isDestructiveInput("giт push -f").includes("git push --force"));
+  // mapping preserves the look-alike protection and leaves prose alone
+  assert.strictEqual(isDestructiveInput("ѕudoku queda para luego"), null);
+  assert.strictEqual(isDestructiveInput("привет — luego sigo"), null);
+});
+
 /* ---- priority and stability ---- */
 
 test("the most specific rule wins regardless of text position, and results are stable", () => {
