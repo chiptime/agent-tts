@@ -1071,6 +1071,86 @@ def test_daemon_main_loop_sweeps_cache_and_exits_on_idle_without_requests(monkey
     assert stopped_servers == started_servers  # channel freed exactly once
 
 
+def test_idle_exit_logs_an_explicit_marker(monkeypatch, capsys):
+    """PN-31 S4: the daemon says WHY it exited (explicit marker, rc stays 0).
+
+    The idle exit must be recognizable in the daemon log as deliberate:
+    a supervisor (or systemd Restart=on-failure) reads a clean exit as
+    "do not relaunch". The marker names the timeout and lands on stderr
+    after the channel is freed, so the log reads in causal order.
+    """
+    import agent_tts.cli as _cli_registered  # noqa: F401
+
+    class FakeServer:
+        def __init__(self, command_handler, socket_path):
+            self.server_sock = object()
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    clock_now = [100.0]
+    d = Daemon(
+        socket_path="/nonexistent/pn31.sock",
+        idle_timeout_sec=500.0,
+        provider_cache=ProviderCache(factory=lambda **kwargs: StubEngine()),
+        clock=lambda: clock_now[0],
+    )
+    monkeypatch.setattr(daemon_mod, "IPCServer", FakeServer)
+    monkeypatch.setattr(daemon_mod, "_write_player_locks", lambda: None)
+    monkeypatch.setattr(daemon_mod, "owns_channel", lambda: True)
+    monkeypatch.setattr(daemon_mod, "cleanup_locks", lambda: None)
+
+    done = []
+    thread = threading.Thread(target=lambda: done.append(d.run()), daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline and thread.is_alive():
+        clock_now[0] += 100.0
+        time.sleep(0.01)
+    thread.join(timeout=1.0)
+    assert not thread.is_alive()
+    assert done == [0]  # orderly: a clean exit code, never an error
+    err = capsys.readouterr().err
+    assert "idle exit after 500s without requests" in err
+
+
+def test_shutdown_exit_does_not_claim_idle(monkeypatch, capsys):
+    """A shutdown-command exit stays silent about idleness (PN-31 S4 contrast)."""
+    import agent_tts.cli as _cli_registered  # noqa: F401
+
+    class FakeServer:
+        def __init__(self, command_handler, socket_path):
+            self.server_sock = object()
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    clock_now = [100.0]
+    d = Daemon(
+        socket_path="/nonexistent/pn31.sock",
+        idle_timeout_sec=5000.0,
+        provider_cache=ProviderCache(factory=lambda **kwargs: StubEngine()),
+        clock=lambda: clock_now[0],
+    )
+    monkeypatch.setattr(daemon_mod, "IPCServer", FakeServer)
+    monkeypatch.setattr(daemon_mod, "_write_player_locks", lambda: None)
+    monkeypatch.setattr(daemon_mod, "owns_channel", lambda: True)
+    monkeypatch.setattr(daemon_mod, "cleanup_locks", lambda: None)
+
+    thread = threading.Thread(target=d.run, daemon=True)
+    thread.start()
+    d.request_shutdown()
+    thread.join(timeout=5.0)
+    assert not thread.is_alive()
+    assert "idle exit" not in capsys.readouterr().err
+
+
 def test_play_file_releases_decoded_pcm_after_buffer_load(channel, monkeypatch, tmp_path):
     """Issue #1: file replay sustains only the session buffer.
 

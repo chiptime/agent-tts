@@ -647,9 +647,11 @@ class Daemon:
 
         self._install_signal_handlers()
         self._start_heartbeat_if_enabled()
+        idle_exit = False
         try:
             while not self._stop.is_set():
                 if self._idle_expired():
+                    idle_exit = True
                     break  # orderly idle exit (RF-AT-04-7)
                 # PN-31 S3: sweep the provider cache even with no requests,
                 # so a quiet daemon releases its resident model (~800 MB).
@@ -657,6 +659,17 @@ class Daemon:
                 self._stop.wait(self.POLL_INTERVAL_SEC)
         finally:
             self._shutdown()
+        if idle_exit:
+            # PN-31 S4: say why the daemon exited. The exit stays rc=0 —
+            # deliberate — so a supervisor (and systemd Restart=on-failure)
+            # reads it as "do not relaunch"; the next request restarts the
+            # daemon through ensure_daemon's transparent auto-start.
+            print(
+                f"agent-tts: idle exit after {self.idle_timeout_sec:.0f}s without "
+                "requests (orderly; a supervisor must not relaunch an idle exit)",
+                file=sys.stderr,
+                flush=True,
+            )
         return 0
 
     def _shutdown(self) -> None:
