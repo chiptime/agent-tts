@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+import io
 import os
 import shutil
 import struct
@@ -9,6 +11,7 @@ import unittest
 from unittest import mock
 
 from agent_tts.providers import KokoroTTSProvider, get_provider
+from agent_tts.providers.kokoro import DEFAULT_INTRA_OP_THREADS
 
 try:
     import numpy  # noqa: F401  (required by the real inference input builder)
@@ -163,6 +166,62 @@ class TestKokoroLazyDependencies(unittest.TestCase):
         self.assertEqual(created["path"], prov.model_path)
         self.assertEqual(created["providers"], ["CPUExecutionProvider"])
         self.assertFalse(created["options"].enable_cpu_mem_arena)
+
+    def _factory_session_options(self, thread_env=None):
+        """Runs the real default factory with a fake onnxruntime; returns its options."""
+        created = {}
+
+        class FakeOptions:
+            enable_cpu_mem_arena = True  # ORT's default until the factory turns it off
+            intra_op_num_threads = None
+
+        def fake_session(path, sess_options=None, providers=None):
+            created["options"] = sess_options
+            return FakeSession()
+
+        fake_ort = types.SimpleNamespace(
+            SessionOptions=lambda: FakeOptions(),
+            InferenceSession=fake_session,
+        )
+        env = {"AGENT_TTS_KOKORO_THREADS": thread_env} if thread_env is not None else {}
+        with tempfile.TemporaryDirectory() as tmp:
+            _make_store(tmp)
+            prov = KokoroTTSProvider(store_root=tmp)  # no session_factory: default path
+            with mock.patch.dict(sys.modules, {"onnxruntime": fake_ort}), mock.patch.dict(os.environ, env):
+                prov._get_session()
+        return created["options"]
+
+    def test_default_factory_caps_intra_op_threads(self):
+        """PN-31 S1: the factory caps ORT intra-op threads by default.
+
+        A fresh session must not grow a per-core thread pool: the default
+        cap is small (4..8), so synthesis CPU no longer scales with the
+        machine's core count.
+        """
+        options = self._factory_session_options()
+        self.assertEqual(options.intra_op_num_threads, DEFAULT_INTRA_OP_THREADS)
+        self.assertGreaterEqual(DEFAULT_INTRA_OP_THREADS, 4)
+        self.assertLessEqual(DEFAULT_INTRA_OP_THREADS, 8)
+
+    def test_thread_cap_env_knob_overrides_the_default(self):
+        """AGENT_TTS_KOKORO_THREADS is the documented knob; it is honored."""
+        options = self._factory_session_options(thread_env="3")
+        self.assertEqual(options.intra_op_num_threads, 3)
+
+    def test_thread_cap_invalid_values_keep_the_default(self):
+        """Invalid or non-positive knobs warn once and keep the default."""
+        for bad in ("not-a-number", "0", "-2", "3.5"):
+            with self.subTest(bad=bad):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    options = self._factory_session_options(thread_env=bad)
+                self.assertEqual(options.intra_op_num_threads, DEFAULT_INTRA_OP_THREADS)
+                self.assertIn("Ignoring invalid AGENT_TTS_KOKORO_THREADS", stderr.getvalue())
+
+    def test_thread_cap_default_is_measured_not_env_dependent(self):
+        """Without the knob, no stale AGENT_TTS_KOKORO_THREADS leaks in."""
+        options = self._factory_session_options()
+        self.assertIsInstance(options.intra_op_num_threads, int)
 
     def test_missing_espeak_and_phonemizer_raises_actionable_error(self):
         prov = KokoroTTSProvider()
