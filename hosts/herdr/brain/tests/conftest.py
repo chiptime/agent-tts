@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 from pathlib import Path
 
@@ -203,3 +204,91 @@ def pytest_runtest_protocol(item, nextitem):
             # or write a real history from the suite (POST-01 isolation).
             patch.setenv("HERDR_BRAIN_LOADMON", "off")
             return (yield)
+
+
+# ── PN-23/S3: repair-and-fail-loud guard for the operator's daemon.pid ──
+#
+# Some tests run the server entrypoint for real; without HERDR_BRAIN_STATE_DIR
+# isolation such a test rewrites the operator's live
+# ~/.local/state/herdr-brain/daemon.pid with the pytest PID (incident
+# 2026-12-13). The guard snapshots the real pid file at session start (when it
+# exists) and at session end repairs any change, then fails the session naming
+# this guard. Restore happens BEFORE the failure: the operator's state comes
+# first, the red suite second.
+
+_STATE_GUARD_KEY = pytest.StashKey()
+
+
+class RealStatePidGuard:
+    """Snapshot/compare/restore semantics for the real daemon.pid.
+
+    A pid file that did not exist at session start is never created or
+    removed: an appearance mid-session may be the live service starting,
+    and the guard must never damage live state.
+    """
+
+    PID_REL = Path(".local") / "state" / "herdr-brain" / "daemon.pid"
+
+    def __init__(self) -> None:
+        self.path: Path | None = None
+        self.content: bytes | None = None
+        self.mtime_ns: int | None = None
+
+    def snapshot(self) -> None:
+        self.path = Path.home() / self.PID_REL
+        try:
+            self.content = self.path.read_bytes()
+            self.mtime_ns = self.path.stat().st_mtime_ns
+        except OSError:
+            self.content = None
+            self.mtime_ns = None
+
+    def check_and_restore(self) -> str | None:
+        """Restores the original pid file when a test changed it.
+
+        Returns the leak message when the guard had to repair, else None.
+        Writes nothing when the file did not change, and never creates the
+        file when it did not exist at session start.
+        """
+        if self.path is None or self.content is None or self.mtime_ns is None:
+            return None  # did not exist at session start: stay inert
+        try:
+            current = self.path.read_bytes()
+            mtime_ns = self.path.stat().st_mtime_ns
+        except OSError:
+            current = None
+            mtime_ns = None
+        if current == self.content and mtime_ns == self.mtime_ns:
+            return None
+        new = current.decode("utf-8", "replace").strip() if current is not None else "<deleted>"
+        # Restore the operator's state (content + mtime) before failing.
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_bytes(self.content)
+        os.utime(self.path, ns=(self.mtime_ns, self.mtime_ns))
+        return (
+            f"the real state pid file {self.path} changed during this test "
+            f"session (now {new!r}) and was restored; suspected leak: a test "
+            "ran the server entrypoint without HERDR_BRAIN_STATE_DIR/HOME "
+            "isolation (PN-23)"
+        )
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    guard = RealStatePidGuard()
+    guard.snapshot()
+    session.config.stash[_STATE_GUARD_KEY] = guard
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    guard = session.config.stash.get(_STATE_GUARD_KEY, None)
+    if guard is None:
+        return
+    leak = guard.check_and_restore()
+    if leak:
+        # Run last so the normal summary still prints; _pytest.main's
+        # wrap_session turns this into exit code 1 and writes the message
+        # to stderr — a repair first, a loud failure second.
+        raise pytest.exit.Exception(
+            "test-state-isolation-guard: " + leak, returncode=1
+        )
