@@ -281,15 +281,60 @@ def cmd_serve(args, environ: dict) -> int:
 
 def cmd_unserve(args, environ: dict) -> int:
     root = getattr(args, "root", False)
-    if root:
-        _print("[herdr-brain] The brain never runs tailscale — run this yourself:")
-        _print("  tailscale serve --https=443 off")
-        _print("  (this unsets only the root HTTPS 443 mapping for the brain)")
-        return EXIT_OK
     https_port = getattr(args, "https", None) or 8443
-    _print("[herdr-brain] The brain never runs tailscale — run this yourself:")
-    _print(f"  tailscale serve --https={https_port} off")
-    _print("  (adjust the port if you published a different one)")
+    port = 443 if root else https_port
+    command = f"tailscale serve --https={port} off"
+
+    def today_output() -> None:
+        _print("[herdr-brain] The brain never runs tailscale — run this yourself:")
+        _print(f"  {command}")
+        if root:
+            _print("  (this unsets only the root HTTPS 443 mapping for the brain)")
+        else:
+            _print("  (adjust the port if you published a different one)")
+
+    status_value = getattr(args, "serve_status", None)
+    if not status_value:
+        # PN-16 S3: today's output plus the plain ownership statement —
+        # without a live mapping to compare against, nothing proves the
+        # mapping is ours.
+        today_output()
+        _print("  note: ownership cannot be proven (no --serve-status to compare)")
+        return EXIT_OK
+    text = _read_serve_status(status_value)
+    if text is None:
+        return EXIT_FAIL
+    from . import front_door
+
+    record = front_door.load(_state_dir(environ))
+    record_target = str((record or {}).get("target") or "").strip()
+    if not record_target:
+        today_output()
+        _print(
+            "  note: ownership cannot be proven (no front-door.json record "
+            "— run `herdr-brain serve` first)"
+        )
+        return EXIT_OK
+    live = front_door.live_mapping_targets(text, port)
+    foreign = sorted(live - {record_target})
+    if foreign:
+        # PN-16 S3: the live mapping points somewhere else — retiring it
+        # would take down another service, so the off command is never
+        # even printed.
+        _print(
+            f"error: the live mapping on port {port} points at "
+            f"{', '.join(foreign)} — not what `serve` recorded "
+            f"({record_target}); refusing to retire it",
+            sys.stderr,
+        )
+        return EXIT_FAIL
+    today_output()
+    if not live:
+        _print(f"  note: no live mapping on port {port} in the recorded "
+               "status (already off?)")
+    else:
+        _print(f"  ownership verified: the live mapping matches the "
+               f"front-door.json record ({record_target})")
     return EXIT_OK
 
 
@@ -839,6 +884,7 @@ def build_parser():
     unserve = sub.add_parser("unserve")
     unserve.add_argument("--root", action="store_true")
     unserve.add_argument("--https", type=int, default=None)
+    unserve.add_argument("--serve-status", default=None)
     qr = sub.add_parser(
         "qr", help="print the PWA's public URL and a scannable QR of it"
     )

@@ -245,6 +245,123 @@ class TestServeRecord:
         assert "tailscale serve --bg --https=8443" in captured.out
 
 
+# ── unserve only removes what is yours (PN-16 S3) ───────────────────────────
+
+
+class TestUnserveOwnership:
+    def _record(self, tmp_path, target="http://127.0.0.1:8741", port=8443,
+                root=False):
+        front_door.save(tmp_path, {
+            "version": 1,
+            "target": target,
+            "target_port": 8741,
+            "port": port,
+            "root": root,
+            "url": "",
+            "ts": "2026-12-13T09:00:00+00:00",
+            "command": f"tailscale serve --bg --https={port} {target}",
+        })
+
+    @staticmethod
+    def _status(tmp_path, host_port, proxy):
+        status = tmp_path / "status.json"
+        status.write_text(json.dumps({
+            "Web": {host_port: {"Handlers": {"/": {"Proxy": proxy}}}}
+        }))
+        return str(status)
+
+    def test_matching_mapping_prints_the_off_command_as_today(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path)
+        status = self._status(tmp_path, "node.tail.ts.net:8443",
+                              "http://127.0.0.1:8741")
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", status],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "tailscale serve --https=8443 off" in out
+        assert "ownership verified" in out
+
+    def test_a_foreign_mapping_is_refused_naming_it(self, tmp_path, capsys):
+        self._record(tmp_path)
+        status = self._status(tmp_path, "node.tail.ts.net:8443",
+                              "http://127.0.0.1:8787")
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", status],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "http://127.0.0.1:8787" in captured.err
+        assert "refus" in captured.err
+        assert "tailscale serve --https=8443 off" not in captured.out
+
+    def test_root_compares_the_443_mapping(self, tmp_path, capsys):
+        self._record(tmp_path, port=443, root=True)
+        status = self._status(tmp_path, "node.tail.ts.net:443",
+                              "http://127.0.0.1:8787")
+        exit_code = ops_cli.main(
+            ["unserve", "--root", "--serve-status", status],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "http://127.0.0.1:8787" in captured.err
+
+    def test_with_status_but_no_record_it_states_ownership_cannot_be_proven(
+        self, tmp_path, capsys
+    ):
+        status = self._status(tmp_path, "node.tail.ts.net:8443",
+                              "http://127.0.0.1:8741")
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", status],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "tailscale serve --https=8443 off" in out  # today's output
+        assert "ownership cannot be proven" in out
+
+    def test_without_status_it_behaves_as_today_plus_the_statement(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path)  # a record alone proves nothing
+        exit_code = ops_cli.main(
+            ["unserve"], env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "tailscale serve --https=8443 off" in out
+        assert "ownership cannot be proven" in out
+
+    def test_nothing_live_on_the_port_still_prints_the_command(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path)
+        status = self._status(tmp_path, "node.tail.ts.net:9999",
+                              "http://127.0.0.1:8741")
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", status],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "tailscale serve --https=8443 off" in out
+        assert "no live mapping on port 8443" in out
+
+    def test_an_unreadable_serve_status_file_fails(self, tmp_path, capsys):
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", str(tmp_path / "missing.json")],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "cannot read the serve status file" in captured.err
+
+
 # ── qr ──────────────────────────────────────────────────────────────────────
 
 
