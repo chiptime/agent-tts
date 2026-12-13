@@ -596,14 +596,84 @@ class TestLiveStreamingHints:
             assert term in hint
 
     @pytest.mark.parametrize("language, expected", [
-        ("es", "También hablamos de commit, push, PR, rama, herdr y opencode."),
-        ("en", "We discuss commit, push, PR, rama, herdr and opencode."),
+        ("es", "Conversación técnica en español: commit, push, PR, rama, herdr, opencode."),
+        ("en", "Technical conversation in English: commit, push, PR, rama, herdr, opencode."),
     ])
-    def test_localized_default_vocabulary_hint(self, monkeypatch, language, expected):
+    def test_natural_sentence_is_the_default_prompt(self, monkeypatch, language, expected):
+        """PN-32 S1 (new default contract): with no style env the live
+        prompt IS the natural sentence in the app's language — correct
+        accents and punctuation, built from the same vocabulary."""
         from herdr_brain.stt import live_vocabulary_hint
 
         monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", raising=False)
+        monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", raising=False)
         assert live_vocabulary_hint(language) == expected
+
+    @pytest.mark.parametrize("language, expected", [
+        ("es", "También hablamos de commit, push, PR, rama, herdr y opencode."),
+        ("en", "We discuss commit, push, PR, rama, herdr and opencode."),
+    ])
+    def test_legacy_style_knob_restores_the_list_prompt(
+        self, monkeypatch, language, expected
+    ):
+        """PN-32 S1 (rollback contract): the old list style stays reachable
+        through HERDR_BRAIN_LIVE_STT_PROMPT_STYLE — any value other than
+        unset or `natural` (here: `legacy`) restores it without a deploy."""
+        from herdr_brain.stt import live_vocabulary_hint
+
+        monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", raising=False)
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", "legacy")
+        assert live_vocabulary_hint(language) == expected
+
+    @pytest.mark.parametrize("language", [None, "fr", ""])
+    def test_default_prompt_unknown_locale_falls_back_to_the_bare_list(
+        self, monkeypatch, language
+    ):
+        """PN-32 S1 (pinned fallback): an unknown/absent locale keeps
+        today's bare term list under the new natural default too."""
+        from herdr_brain.stt import live_vocabulary_hint
+
+        monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", raising=False)
+        monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", raising=False)
+        assert live_vocabulary_hint(language) == "commit push PR rama herdr opencode"
+
+    def test_default_prompt_overrides_disable_and_bounds_still_apply(
+        self, monkeypatch
+    ):
+        """PN-32 S1 (operator contract under the new default): the
+        vocabulary env overrides the terms inside the natural sentence,
+        an empty value still disables the hint entirely, and the three
+        limits (60 terms / 40 term chars / 300 prompt chars) still bound
+        a hostile value."""
+        from herdr_brain.stt import live_vocabulary_hint
+
+        monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", raising=False)
+
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", "k8s, deploy, staging")
+        assert (
+            live_vocabulary_hint("es")
+            == "Conversación técnica en español: k8s, deploy, staging."
+        )
+        assert (
+            live_vocabulary_hint("en")
+            == "Technical conversation in English: k8s, deploy, staging."
+        )
+        assert live_vocabulary_hint() == "k8s deploy staging"  # unknown locale
+
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", "   ,  ")
+        assert live_vocabulary_hint("es") is None
+        assert live_vocabulary_hint() is None
+
+        monkeypatch.setenv(
+            "HERDR_BRAIN_LIVE_STT_VOCABULARY",
+            "ok\n" + "x" * 500 + "\t " + " ".join(["term"] * 400),
+        )
+        hint = live_vocabulary_hint("es")
+        assert hint is not None
+        assert hint.startswith("Conversación técnica en español: ")
+        assert len(hint) <= 300
+        assert "\n" not in hint
+        assert "\t" not in hint
 
     def test_env_vocabulary_overrides_the_default(self, monkeypatch):
         from herdr_brain.stt import live_vocabulary_hint
@@ -645,7 +715,7 @@ class TestLiveStreamingHints:
         monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", "natural")
         assert live_vocabulary_hint(language) == expected
 
-    @pytest.mark.parametrize("style", [None, "legacy", "unknown", "", "NATURAL", " natural "])
+    @pytest.mark.parametrize("style", ["legacy", "unknown", "", "NATURAL", " natural "])
     @pytest.mark.parametrize("language, expected", [
         ("es", "También hablamos de commit, push, PR, rama, herdr y opencode."),
         ("en", "We discuss commit, push, PR, rama, herdr and opencode."),
@@ -655,13 +725,13 @@ class TestLiveStreamingHints:
     def test_prompt_style_legacy_and_unknown_preserve_legacy_output(
         self, monkeypatch, style, language, expected
     ):
+        """PN-32 S1 (moved contract): only unset or exactly `natural`
+        selects the natural sentence now; every other style value keeps
+        the legacy output, so a typo can never half-select a format."""
         from herdr_brain.stt import live_vocabulary_hint
 
         monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", raising=False)
-        if style is None:
-            monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", raising=False)
-        else:
-            monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", style)
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", style)
         assert live_vocabulary_hint(language) == expected
 
     @pytest.mark.parametrize("language", [None, "fr", ""])
