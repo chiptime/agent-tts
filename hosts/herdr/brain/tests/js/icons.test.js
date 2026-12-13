@@ -19,10 +19,10 @@ const path = require("node:path");
 const STATIC = path.join(__dirname, "..", "..", "src", "herdr_brain", "static");
 
 const EXPECTED_PNGS = {
-  "icons/icon-192.png": { size: "192x192", purpose: "any" },
-  "icons/icon-512.png": { size: "512x512", purpose: "any" },
-  "icons/icon-maskable-192.png": { size: "192x192", purpose: "maskable" },
-  "icons/icon-maskable-512.png": { size: "512x512", purpose: "maskable" },
+  "icon-192.png": { size: "192x192", purpose: "any" },
+  "icon-512.png": { size: "512x512", purpose: "any" },
+  "icon-maskable-192.png": { size: "192x192", purpose: "maskable" },
+  "icon-maskable-512.png": { size: "512x512", purpose: "maskable" },
 };
 
 function pngHeaderSize(file) {

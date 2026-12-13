@@ -9,10 +9,13 @@ no runtime dependency, nothing downloaded.
 Usage (from hosts/herdr/brain):
     uv run --extra dev python tools/gen_icons.py
 
-Outputs (served static files, pinned by tests/js/icons.test.js and
-tests/browser/test_karaoke_harness.py EXPECTED_DIGESTS):
-    src/herdr_brain/static/icons/icon-192.png / icon-512.png            (any)
-    src/herdr_brain/static/icons/icon-maskable-192.png / ...-512.png    (maskable)
+Outputs (served static files AT THE STATIC ROOT — the device-token
+guard exempts assets by shape only at the root (access.py), and the
+browser fetches manifest icons without any credential; pinned by
+tests/js/icons.test.js and tests/browser/test_karaoke_harness.py
+EXPECTED_DIGESTS):
+    src/herdr_brain/static/icon-192.png / icon-512.png                  (any)
+    src/herdr_brain/static/icon-maskable-192.png / ...-512.png          (maskable)
 
 Maskable safe-zone math: Chrome may mask a maskable icon with a circle
 of radius 40% of the edge (512 * 0.4 = 204.8px around the center). The
@@ -32,7 +35,7 @@ import pathlib
 from playwright.sync_api import sync_playwright
 
 STATIC = pathlib.Path(__file__).resolve().parents[1] / "src" / "herdr_brain" / "static"
-OUT = STATIC / "icons"
+OUT = STATIC
 SIZES = (192, 512)
 
 # The "any" purpose keeps the artwork EXACTLY as the served icon.svg
@@ -59,7 +62,6 @@ def _data_url(svg: str) -> str:
 
 
 def generate() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(
