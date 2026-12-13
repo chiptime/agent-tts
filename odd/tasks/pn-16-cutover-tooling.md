@@ -18,7 +18,7 @@ Test runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest` (focu
 |----|------|-------|--------|--------|
 | T1 | S1 | inline | done (RED→GREEN) | 956c525 |
 | T2 | S2 | inline | done (RED→GREEN) | 6bed7a0 |
-| T3 | S3 | inline | done (RED→GREEN) | 85afd75 |
+| T3 | S3 | inline | done + corrected (fail-closed shapes, lead-reported) | 85afd75, b210270 |
 | T4 | S4 | inline | done (RED→GREEN) | e85c0ce |
 | T5 | S5 | inline | done (RED for help/docs pins, then GREEN) | 1849029 |
 
@@ -26,6 +26,12 @@ Test runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest` (focu
 
 Runner: `hosts/herdr/brain`, always `python -m pytest`.
 
+Post-correction battery (lead's S3 fail-closed fix `b210270`):
+- Focused (`uv run --offline --no-sync --extra dev python -m pytest tests/test_cutover.py tests/test_doctor_ops.py tests/test_front_door.py -q -p no:cacheprovider`): **113 passed** (106 + 7 new: A/B/C fail-open shapes on `--root` and `--https`, plus the real wire shape with a readable target still verifying root; the four working S3 cases stay pinned).
+- Unit/API once (`uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e --ignore=tests/test_mux_zellij_live.py --ignore=tests/test_mux_tmux_live.py -q`): **5730 passed, 1 warning, 185.90 s**.
+- JS once (`node --test tests/js/`): **959 pass, 0 fail**.
+
+Pre-correction battery (at 544d1e8):
 - Focused (`uv run --extra dev python -m pytest tests/test_cutover.py tests/test_doctor_ops.py tests/test_front_door.py tests/test_ops_qr.py -q`): **219 → 106 per stage, final combined 106 passed** (cutover 55, doctor_ops 40 incl. 16 new, front_door 11, ops_qr untouched green).
 - Unit/API suite once (`uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e -q`): run 1 **5737 passed, 1 warning, 9 ERRORS at setup in `test_mux_zellij_live.py`** (live zellij session creation, unrelated to this diff); run 2 **5746 passed, 1 warning, 189.51 s — fully green** (the same 9 tests pass; transient session-setup contention, not reproducible). Baseline on main was 5466 — the suite grew from sibling merges; no failures.
 - JS once (`node --test tests/js/`): **959 pass, 0 fail, ~3.1 s**.
@@ -45,4 +51,5 @@ Runner: `hosts/herdr/brain`, always `python -m pytest`.
   - S4: `run_all` grows optional `plugin_values` + `brain_url` params; rows appear only when the caller passes `plugin_values` (existing direct `run_all` callers keep the exact legacy rows — pinned by test). `cmd_doctor` reads the tts-plugin `config.env` (path from `HERDR_TTS_CONFIG_FILE` or `~/.config/herdr-tts/config.env`, env vars take precedence, mirroring the plugin's own precedence) and passes `_remote_url(environ, serve_status)`. `approval-url` probes `{base}/health` (bounded GET, 1 s); any HTTP answer counts as answering.
   - EXT-3: real-Mac validation is the operator's; not claimed here.
 - 2026-12-13 — T1..T5 done, commits 956c525 / 6bed7a0 / 85afd75 / e85c0ce / 1849029; full verification battery observed (see above); worktree left clean except this document, committed at close.
+- **2026-12-13 — S3 correction (lead-reported defect, one batch, verbatim rule applied):** with a front-door record present, three shapes failed OPEN — printed the off command with "already off?" and exit 0: (A) a port entry whose target is not in the parsed shape, (B) a port entry without a readable target (the real wire shape `{"TCP":{"443":{"HTTPS":true}},"Web":{"<host>.ts.net:443":{"HTTPS":true}}}`), (C) a status that is not JSON. Fix `b210270`: unparseable status refuses exit 1 with the re-run hint (check_root_443's discipline); an entry for the served port with an unreadable target refuses exit 1 saying a mapping exists, ownership cannot be proven, and the operator must run tailscale themselves if they really mean it — the off command is never printed; the "already off?" note now requires a parsed status with NO entry naming the port at all. `front_door.port_entry_exists` walks keys generically (bare port and `<host>:port`, the doctor-443 walk style for every port); only target extraction stays shape-specific. RED observed for all six new shapes (root + https) before the fix; the four working cases stay pinned. Post-correction battery: focused 113, unit/API 5730, JS 959 — all green.
 - Gaps: none known in-scope. Out of scope (recorded in the brief): the onboarding-doctor-led output ordering and `--no-first-run doctor` quirk; real-Mac launchd validation (EXT-3).
