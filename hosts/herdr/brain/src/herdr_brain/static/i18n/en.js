@@ -156,6 +156,7 @@
     "dialogs.wizard_back": "Back",
     "dialogs.wizard_back_sent": "Steps already sent cannot be undone; Back only clears what you marked on the current step.",
     "dialogs.wizard_back_empty": "Nothing is marked on this step.",
+    "dialogs.wizard_options_changed": "This step's options changed; mark your answer again.",
     "dialogs.wizard_review_title": "Review your answers",
     "dialogs.wizard_confirm": "Confirm and send",
     "dialogs.wizard_edit": "Edit",
