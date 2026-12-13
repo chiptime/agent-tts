@@ -213,7 +213,12 @@ EXPECTED_DIGESTS = {
     # after a real /herd answer and re-asserts the header state
     # otherwise (headerState.repaint) — a locale change on a locked or
     # offline device keeps its verdict instead of «sin agente».
-    "/app.js": "fd89d75f7884864c296dce43178ffd969d693112b5ecdf887ba6651c53b940ce",
+    # PN-25: app.js re-pinned for the wizard stepper paint — the paint
+    # identity carries marksRevision, Back refreshes in place on a
+    # local mutation, paintWizardCapture renders the multiselect
+    # walk-row disabled and paints aria-current from pickedIndex, and
+    # paintStructuredDialog announces an options-changed step.
+    "/app.js": "3eae05af12b3fca1faf418575d8c8ced5a35d91f5f17106d7dae54e315df8f24",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
