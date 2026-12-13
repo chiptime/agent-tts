@@ -101,7 +101,7 @@ Briefs de los hitos de la oleada 1: `briefs/_COMMON.md` (entorno, método ODD, v
 
 ## Relevo de sesión
 
-- **Estado global:** aprobado; 14/31 integrados (PN-04 `ee68779`, PN-18 `40d353a`, PN-02 `448d41e`, PN-13 `c16f5e2`, PN-19a `ad7ea8f`, PN-03 `7a5952e`, PN-01 `7fad517`, PN-10 `e861591`, PN-19b `8da6188`, PN-16 `20a6854`, PN-11a `6188e34`, PN-12 `ce618bd`, PN-23 `6f293f8`, PN-05 `684acdf` más su corrección de S6 `52b149e`). Ninguno en curso. En revisión: PN-17 (). El servicio en vivo corre `52b149e`: todo lo integrado está en vivo.
+- **Estado global:** aprobado; 14/31 integrados (PN-04 `ee68779`, PN-18 `40d353a`, PN-02 `448d41e`, PN-13 `c16f5e2`, PN-19a `ad7ea8f`, PN-03 `7a5952e`, PN-01 `7fad517`, PN-10 `e861591`, PN-19b `8da6188`, PN-16 `20a6854`, PN-11a `6188e34`, PN-12 `ce618bd`, PN-23 `6f293f8`, PN-05 `684acdf` más su corrección de S6 `52b149e`). Ninguno en curso. En revisión: PN-17 (e05d03c). El servicio en vivo corre `52b149e`: todo lo integrado está en vivo.
 - **Workers:** `pn-launch-v` verifica PN-17 sobre `e05d03c`; `pn-launch` entregó y sigue siendo el único worker en `static/` hasta integrar. `pn-seam3` corre las cuatro suites sobre `main` @ `52b149e` en un worktree separado (solo lectura). Ningún cierre pendiente. Comprobaciones de costura de `main`: `e861591` (cuatro suites) y `6f293f8` (unit/API, e2e, JS) en verde.
 - **Pendiente del operador:** nada para los hitos activos. Solicitudes 4 y 5 abiertas para fases posteriores. El escaneo del QR con un teléfono real queda para EXT-1.
 - **Siguiente lote `ready`:** PN-17 detrás de PN-05 (ambos tocan `static/app.js`). PN-11b solo con dos máquinas (EXT-2); PN-14 cuando el carril de `static/` esté libre; PN-08 después de PN-07.
