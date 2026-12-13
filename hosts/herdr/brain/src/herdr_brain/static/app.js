@@ -3042,6 +3042,11 @@
       if (stopArming) stopArming.disarm();
       paintStopIdle();
       hideReceipt();
+      /* PN-06, fail-closed: a confirmation pending for a pane the user
+       * stopped looking at is stale — the card closes, nothing was
+       * sent. Same principle as the armed Stop above. */
+      var staleCard = confirmCardFor();
+      if (staleCard) staleCard.closePendingWhere("composer:");
       lastReplyTarget = replyTarget;
     }
     if (paneStopBtn) {
@@ -3124,11 +3129,29 @@
     if (!paneId || !text || replySend.disabled) return;
     /* Destructive-command guard: the reply types into a
      * real terminal, so a matching send needs a second, explicit tap. It
-     * runs on the final composer text, so typed and dictated text alike. */
+     * runs on the final composer text, so typed and dictated text alike.
+     * PN-06: the own confirmation card replaces window.confirm — this
+     * send tap ARMED the action, the card's confirm is the deliberate
+     * second one. Fail-closed: a missing or failed card sends nothing
+     * and says so (never a native dialog, never an unconditional send). */
     var destructive = window.DestructiveGuard ? window.DestructiveGuard.isDestructiveInput(text) : null;
-    if (destructive && !window.confirm(
-      t("reply.destructive_confirm", { match: destructive, text: text })
-    )) return;
+    if (destructive) {
+      var card = confirmCardFor();
+      var requested = card && card.request({
+        id: "composer:" + paneId,
+        match: destructive,
+        text: text,
+        onConfirm: function () { performComposerSend(steer, paneId, text); },
+      });
+      if (!requested) showToast(t("confirm.not_sent"), 4000);
+      return;
+    }
+    performComposerSend(steer, paneId, text);
+  }
+
+  /* The confirmed send itself: unchanged wire shape and painting, it
+   * only moved behind the guard's second tap (PN-06). */
+  function performComposerSend(steer, paneId, text) {
     replySend.disabled = true;
     if (steer) showToast(t("reply.steering"), 3000);
     var payload = window.Receipts
@@ -4295,6 +4318,15 @@
 
   function paintStructuredDialog(structured) {
     if (!dialogButtonsBox || !window.Dialogs) return false;
+    /* PN-06, fail-closed: a dialog replaced or cleared underneath makes
+     * a pending free-text confirmation stale — the card closes, nothing
+     * was sent (the pending id carries the exact fingerprint shown). */
+    var dialogConfirmCard = confirmCardFor();
+    if (dialogConfirmCard && dialogConfirmCard.pendingId().indexOf("dialog:") === 0 &&
+        dialogConfirmCard.pendingId() !==
+          "dialog:" + ((structured && structured.fingerprint) || "")) {
+      dialogConfirmCard.closePendingWhere("dialog:");
+    }
     lastStructured = structured;
     var paneId = replyKeys.getAttribute("data-pane") || "";
     /* Every render of the pane's dialog feeds the wizard machine: it
@@ -5067,12 +5099,31 @@
     /* Destructive-command guard, the composer's own: a matching send
      * needs a second, explicit tap. The guard is client-side only —
      * the server delivers a confirmed answer uncensored and audits
-     * it. */
+     * it. PN-06: the own confirmation card replaces window.confirm —
+     * the editor's send tap ARMED the answer, the card's confirm is
+     * the deliberate second one. Fail-closed: a missing or failed
+     * card sends nothing and the dialog status says so. */
     var destructive = window.DestructiveGuard
       ? window.DestructiveGuard.isDestructiveInput(text) : null;
-    if (destructive && !window.confirm(
-      window.Dialogs.confirmFreeText(text, destructive)
-    )) return;
+    if (destructive) {
+      var card = confirmCardFor();
+      var requested = card && card.request({
+        id: "dialog:" + (lastStructured.fingerprint || ""),
+        match: destructive,
+        text: text,
+        status: function (line) { setDialogStatus(line); },
+        onConfirm: function () { performFreeTextSend(index, paneId, text); },
+      });
+      if (!requested) setDialogStatus(t("confirm.not_sent"));
+      return;
+    }
+    performFreeTextSend(index, paneId, text);
+  }
+
+  /* The confirmed free-text send itself: unchanged wire shape, status
+   * painting and wizard capture, moved behind the guard's second tap
+   * (PN-06). */
+  function performFreeTextSend(index, paneId, text) {
     /* Inside a wizard the editor only CAPTURES the step's answer —
      * the step's Next (or the review's Confirm) is what sends it. */
     if (dialogWizard && dialogWizard.view().mode === "capturing" &&
@@ -7420,6 +7471,38 @@
   function hideToast() {
     toast.hide();
   }
+
+  /* PN-06: the own destructive-send confirmation card (confirm.js). ONE
+   * instance serves the three guarded sends — composer, free-text
+   * dialog answer, new-task launch. LOADING: the module rides a
+   * boot-time script injection instead of an index.html tag — the
+   * offline-shell pin (sw-cache.test.js) keeps every index-referenced
+   * asset inside sw.js's SHELL precache and sw.js itself stays
+   * untouched (S6), so a tag would either break that pin or demand a
+   * shell edit. The injection is ready in milliseconds; until it is —
+   * and whenever it fails — every guarded send FAILS CLOSED: it
+   * refuses and the status line says nothing was sent, exactly like
+   * the card's own cancel. Never a native dialog, never an
+   * unconditional send. */
+  var confirmCard = null;
+  function confirmCardFor() {
+    if (!confirmCard && window.ConfirmCard) {
+      confirmCard = window.ConfirmCard.createConfirmCard({
+        doc: document,
+        host: $("confirm-float"),
+        t: t,
+        notify: function (text) { showToast(text, 4000); }
+      });
+    }
+    return confirmCard;
+  }
+  (function loadConfirmCard() {
+    if (window.ConfirmCard || !document.createElement) return;
+    var script = document.createElement("script");
+    script.src = "/confirm.js";
+    script.addEventListener("load", confirmCardFor);
+    document.head.appendChild(script);
+  })();
 
   /* ---------------- consult state + report panel (T10) ----------------
    * consult.js owns the pure DOM surface (Consulting indicator while
@@ -11306,6 +11389,10 @@
      * hold retires the same way (PN-17 S1): starting over mints fresh. */
     newResumeRetry = null;
     newLaunchRetry = null;
+    /* PN-06, fail-closed: a closed sheet retires a pending launch
+     * confirmation with it — the task context it showed is gone. */
+    var sheetConfirmCard = confirmCardFor();
+    if (sheetConfirmCard) sheetConfirmCard.closePendingWhere("newtask:");
     if (history.state && history.state.herdrNewSheet) history.back();  // pop our entry
     /* The ✚ opener left the header (2026-11-19): focus returns to the
      * conversation-sheet opener — the sheet's surviving entry point. */
@@ -11737,14 +11824,32 @@
     var taskText = (newTaskInput.value || "").trim();
     /* SAME guard the composer uses: a destructive task needs the
      * second, explicit tap — the confirmed task IS delivered (the
-     * server never censors). */
+     * server never censors). PN-06: the own confirmation card replaces
+     * window.confirm — the Launch tap ARMED the task, the card's
+     * confirm is the deliberate second one. Fail-closed: a missing or
+     * failed card launches nothing and the toast says so. */
     var guard = nsModel.taskGuard(
       taskText,
       window.DestructiveGuard ? window.DestructiveGuard.isDestructiveInput : null
     );
-    if (guard.confirm && !window.confirm(
-      t("reply.destructive_confirm", { match: guard.match, text: taskText })
-    )) return;
+    if (guard.confirm) {
+      var card = confirmCardFor();
+      var requested = card && card.request({
+        id: "newtask:" + taskText,
+        match: guard.match,
+        text: taskText,
+        onConfirm: function () { launchNewSession(taskText); },
+      });
+      if (!requested) showToast(t("confirm.not_sent"), 4000);
+      return;
+    }
+    launchNewSession(taskText);
+  });
+
+  /* The confirmed launch itself: unchanged wire shape (the PN-17
+   * request-id hold included), moved behind the guard's second tap
+   * (PN-06). */
+  function launchNewSession(taskText) {
     var title = (newTitleInput.value || "").trim();
     newLaunchBtn.disabled = true;
     /* PN-17 S1: the SAME launch rides the SAME request id until the
@@ -11820,7 +11925,7 @@
       })
       .catch(function () { showToast(t("newsession.launch_failed"), 4000); })
       .then(function () { if (newSheetOpen) updateNewLaunchGate(); });
-  });
+  }
 
   /* ---------------- boot ---------------- */
 

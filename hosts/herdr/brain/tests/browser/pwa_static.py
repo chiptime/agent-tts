@@ -30,6 +30,7 @@ PWA_STATIC_NAMES = (
     "icon-maskable-192.png", "icon-maskable-512.png",
     "i18n.js", "i18n/es.js", "i18n/en.js",
     "settings.js", "updates.js", "dock.js",
+    "confirm.js",  # PN-06: the destructive-send confirmation card
     "stream-uplink.js", "stream-worklet.js",
 )
 
