@@ -279,3 +279,72 @@ def test_a_pointercancel_never_steers(karaoke_app):
     posts = _await_posts(harness, 1)
     assert len(posts) == 1, posts  # only the plain submit of the release
     assert json.loads(posts[0].post_data) == {"pane_id": PANE, "text": TEXT}
+
+
+# ── S2: a failed model switch is visible ────────────────────────────────
+#
+# The sheet's «Cambiar modelo» tap posts the SAME /pane/reply body as
+# today; only the non-OK path changes: every swallowed failure now
+# toasts its real cause exactly like a failed reply, and the pairing
+# 403 keeps opening the recovery flow.
+
+SWITCH_DETAIL = "el CLI no respondió"
+
+
+def _load_switch(karaoke_app):
+    harness = karaoke_app()
+    harness.respond("/herd", IDLE_OPENCODE_HERD)
+    harness.respond("/view", IDLE_VIEW, query=("pane_id",))
+    harness.respond("/pane/reply", {"ok": True}, method="POST")
+    harness.respond("/session/roots", {
+        "roots": [], "recents": [], "spaces": [], "harnesses": [],
+        "mux": {"name": "herdr", "children": ["herdr"]},
+    })
+    harness.page.emulate_media(reduced_motion="reduce")
+    page = harness.load().page
+    page.set_viewport_size(VIEWPORT)
+    return harness, page
+
+
+def _open_sheet_and_tap_switch(page):
+    page.locator("#pane-picker").click()
+    switch = page.locator("#conv-model")
+    expect(switch).to_be_visible()
+    switch.click()
+
+
+def test_a_failed_switch_toasts_the_real_cause(karaoke_app):
+    """S2: any non-OK switch answer toasts its real detail, the same way
+    a failed reply does — never swallowed."""
+    harness, page = _load_switch(karaoke_app)
+    harness.respond(
+        "/pane/reply", {"detail": SWITCH_DETAIL}, method="POST", status=500,
+    )
+
+    _open_sheet_and_tap_switch(page)
+
+    expect(page.locator("#toast")).to_contain_text(
+        "No se pudo enviar: " + SWITCH_DETAIL, timeout=3000,
+    )
+
+
+def test_a_403_switch_still_offers_pairing_and_names_the_lock(karaoke_app):
+    """S2: the pairing 403 keeps opening the recovery flow AND names the
+    lock — the offer is not the silence of the other failures."""
+    harness, page = _load_switch(karaoke_app)
+    harness.respond(
+        "/pane/reply", {"detail": "dispositivo no emparejado"},
+        method="POST", status=403,
+    )
+
+    _open_sheet_and_tap_switch(page)
+
+    expect(page.locator("#toast")).to_contain_text(
+        "No se pudo enviar: empareja este dispositivo", timeout=3000,
+    )
+    # The offer paints the pairing card INSIDE Ajustes and opens the
+    # sheet: live (no inert), visible over the closed state.
+    settings = page.locator("#settings-sheet")
+    expect(settings).not_to_have_attribute("inert", "")
+    assert "open" in (settings.get_attribute("class") or ""), (
+        settings.get_attribute("class"))

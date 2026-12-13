@@ -10890,7 +10890,21 @@
         return null;
       }
       maybeOfferPairing(resp);
-      return resp.json().then(function () { return null; }, function () { return null; });
+      /* PN-05 S2: no failure is swallowed — the switch answers with the
+       * same honesty as a failed reply (the seam above): the 403 keeps
+       * its pairing offer AND names the lock, every other status toasts
+       * its real detail. */
+      return resp.json().then(
+        function (body) { return body && body.detail; },
+        function () { return null; }
+      ).then(function (detail) {
+        showToast(
+          resp.status === 403
+            ? t("reply.fail_locked")
+            : t("reply.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
+          6000
+        );
+      });
     }).catch(function () {
       showToast(t("reply.fail_offline"), 6000);
     });
