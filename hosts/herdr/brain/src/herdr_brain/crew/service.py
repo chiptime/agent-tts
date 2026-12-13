@@ -9,7 +9,11 @@ as any missing factor. Handler results travel as ``(status, payload)``
 tuples or plain payloads (200); a crashing handler is a clean 500
 whose text never crosses the wire.
 
-Route table (the contract between crew versions across machines):
+Route table (the contract between crew versions across machines).
+Every request and response carries ``x-crew-protocol-version`` (PN-11a
+S3): absent means version 1 and proceeds (mixed fleets keep working);
+a present header naming another version is refused with one typed 400
+naming both versions, before any route — enrolment included:
 
     POST /crew/v1/enrol                       join token (the only
                                               route without the two

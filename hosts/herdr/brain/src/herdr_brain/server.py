@@ -1987,7 +1987,13 @@ def create_app(
         )
     # The crew herd sweep (PN-11a S2) joins the SAME serial cycle — only
     # when this host declared a crew (solo starts nothing, zero tax).
-    if crew_gateway is not None and hasattr(watcher, "attach_cycle_job"):
+    # The hasattr guard keeps duck-typed gateway doubles working (the
+    # same convention as every other attach seam here).
+    if (
+        crew_gateway is not None
+        and hasattr(crew_gateway, "sweep_herd")
+        and hasattr(watcher, "attach_cycle_job")
+    ):
         watcher.attach_cycle_job(crew_gateway.sweep_herd)
 
     # Consulting-state events (FR-18 seam): consult start/end rides the
