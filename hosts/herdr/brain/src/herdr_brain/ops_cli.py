@@ -1,7 +1,7 @@
-"""Operations CLI (S8, doc 11 fase 2 + S3 config check):
+"""Operations CLI (S8, doc 11 fase 2 + S3 config check; PN-16 cutover):
 
     herdr-brain serve [--root|--https=PORT] [--serve-status FILE|-]
-    herdr-brain unserve [--root]
+    herdr-brain unserve [--root] [--serve-status FILE|-]
     herdr-brain qr [--serve-status FILE|-]
     herdr-brain logs [-n N] [-f]
     herdr-brain audit tail [--action X] [--device Y] [-n N]
@@ -12,11 +12,14 @@ The terminal half of the cutover. One hard rule shapes ``serve`` and
 ``unserve``: the brain NEVER runs tailscale (L4) — the verbs PRINT the
 exact commands for the operator to run, with an honest warning when
 the recorded ``tailscale serve status --json`` shows another service
-on the HTTPS root. ``qr`` prints the PWA URL and, under it, a QR code
-of exactly that URL — encoded by the standard library alone
-(``ops_qr``) and drawn with half-height blocks, forced black on white
-on a terminal. Exit contract mirrors the other CLIs: 0 did the job,
-1 failure, 2 usage.
+on the HTTPS root. ``serve`` also records what it published in
+``<state_dir>/front-door.json`` (0600, non-secret facts only), and
+``unserve`` compares the live mapping against that record and refuses
+to retire a mapping it did not publish. ``qr`` prints the PWA URL
+and, under it, a QR code of exactly that URL — encoded by the standard
+library alone (``ops_qr``) and drawn with half-height blocks, forced
+black on white on a terminal. Exit contract mirrors the other CLIs:
+0 did the job, 1 failure, 2 usage.
 """
 
 from __future__ import annotations
@@ -78,8 +81,14 @@ USAGE = """usage: herdr-brain <verb> [args]
                      PRINT the tailscale serve command for the brain
                      (8443 by default; --root prints the post-cutover
                      root 443 form) with a warning when the recorded
-                     status shows another service on 443
-  unserve [--root]  PRINT the tailscale serve unset command
+                     status shows another service on 443, and record
+                     the published mapping in <state_dir>/front-door.json
+                     (0600: target, ports, URL, timestamp, command)
+  unserve [--root] [--serve-status FILE|-]
+                     PRINT the tailscale serve unset command; with the
+                     recorded status it compares the live mapping with
+                     the front-door record and refuses to retire a
+                     mapping the brain did not publish
   qr                print the PWA's public URL and a scannable QR of it
    logs [-n N] [-f]  tail the daemon log (default 20 lines; -f follows)
    audit tail [--action X] [--device Y] [-n N]
@@ -87,8 +96,9 @@ USAGE = """usage: herdr-brain <verb> [args]
                      filtered by exact action and device label
   config check      per-file report of the operator TOML surfaces
    doctor [--serve-status FILE|-]
-                      brain-side health rows (ports, root 443, VAPID,
-                      push store, crew roster, operator config)
+                       brain-side health rows (ports, root 443, the
+                       cutover URLs approval-url/web-url, VAPID,
+                       push store, crew roster, operator config)
   sdk <verb>          headless client for the pinned /sdk/v1 surface
                       (pair, herd, view, ask, approval-current,
                       approval-action) — see `herdr-brain sdk` alone

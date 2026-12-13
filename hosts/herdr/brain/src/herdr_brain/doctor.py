@@ -12,6 +12,12 @@ surfaces —
   the brain never runs tailscale (L4), so the raw text comes in and the
   answer is generic: another service's target, this brain's target, or
   no mapping;
+* ``approval-url`` / ``web-url`` — the two cutover URL rows (PN-16
+  S4): whether the ntfy approval URL configured in the tts-plugin
+  answers (one bounded ``/health`` GET), and whether the plugin's
+  ``WEB_URL`` host is the brain's remote host as ``qr`` resolves it.
+  Both read ``~/.config/herdr-tts/config.env`` read-only and are not
+  failures when nothing is configured;
 * ``vapid`` / ``push-store`` — Web Push keys present (value never
   printed) and the subscription store loadable;
 * ``crew`` — the roster loads (solo is healthy; corrupt fails closed);

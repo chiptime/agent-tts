@@ -1286,10 +1286,15 @@ operator's; the CLI prints — never runs — the exact commands:
 
 ```bash
 bin/herdr-brain serve                 # prints: tailscale serve --bg --https=8443 http://127.0.0.1:8741
+                                      # + records the published mapping in $STATE_DIR/front-door.json
+                                      #   (0600: target, ports, URL, timestamp, the exact command — no secrets)
 bin/herdr-brain serve --root          # the post-cutover root: tailscale serve --bg http://127.0.0.1:8741
 bin/herdr-brain serve --root --serve-status <(tailscale serve status --json)
                                       # + warns when another service owns 443 (read from the RECORDED json)
-bin/herdr-brain unserve [--root]      # prints the matching off command
+bin/herdr-brain unserve [--serve-status FILE|-]
+                                      # prints the matching off command; with the recorded status it compares
+                                      # the live mapping with the front-door record and refuses to retire a
+                                      # mapping the brain did not publish (non-zero exit naming the foreign target)
 bin/herdr-brain qr                    # prints the PWA's public URL + a scannable QR of it (HERDR_BRAIN_REMOTE_URL / config.env)
 bin/herdr-brain logs [-n 50] [-f]     # tail $STATE_DIR/server.log
 bin/herdr-brain audit tail [--action X] [--device Y] [-n N]
@@ -1316,15 +1321,24 @@ preselected.
 `herdr-brain doctor` now runs a second, brain-side stage after the
 onboarding probes: port conflicts (8741 / the crew port 8747), the
 root-443 ownership hint from a recorded `tailscale serve status --json`
-(`--serve-status FILE|-`), VAPID keys present, push subscription store
-health, crew roster health and operator config health. With `--json`
-the ops stage's text goes to stderr so the onboarding JSON stays
-parseable.
+(`--serve-status FILE|-`), the two cutover URL rows (`approval-url` —
+whether the ntfy approval URL configured in the tts-plugin answers;
+`web-url` — whether the plugin's `WEB_URL` host is the brain's remote
+host as `qr` resolves it; both read `~/.config/herdr-tts/config.env`
+read-only and are not failures when nothing is configured), VAPID keys
+present, push subscription store health, crew roster health and
+operator config health. With `--json` the ops stage's text goes to
+stderr so the onboarding JSON stays parseable.
 
 macOS: `deploy/herdr-brain.plist.template` + `deploy/install-launchd.sh`
 render a launchd agent (`~/Library/LaunchAgents/dev.herdr.brain.plist`,
-KeepAlive + RunAtLoad) mirroring the systemd user unit. The repo never
-runs launchctl — the installer prints the bootstrap commands for you.
+KeepAlive + RunAtLoad) mirroring the systemd user unit. launchd has no
+`EnvironmentFile` key, so the rendered plist sources the operator's
+env file through a `/bin/sh` wrapper in `ProgramArguments`: only the
+env file's PATH is baked in (`HERDR_BRAIN_ENV_FILE`), its values — the
+model key among them — never reach the plist. The installer keeps the
+env file at mode 600 and writes the plist at 0644. The repo never runs
+launchctl — the installer prints the bootstrap commands for you.
 
 Open on the phone (note the port):
 

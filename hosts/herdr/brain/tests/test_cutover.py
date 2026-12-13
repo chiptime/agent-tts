@@ -711,6 +711,38 @@ class TestLaunchdDeploy:
         assert result.returncode == 0, result.stderr
 
 
+# ── help text and docs describe the new behavior (PN-16 S5) ─────────────────
+
+
+class TestCutoverHelpAndDocs:
+    ROOT = Path(__file__).parent.parent  # hosts/herdr/brain
+
+    def test_usage_describes_the_record_and_the_ownership_check(self):
+        assert "front-door.json" in ops_cli.USAGE
+        assert "refuses" in ops_cli.USAGE  # unserve's ownership rule
+
+    def test_the_unserve_usage_shows_the_serve_status_flag(self):
+        line = next(
+            text for text in ops_cli.USAGE.splitlines()
+            if text.strip().startswith("unserve")
+        )
+        assert "--serve-status" in line
+
+    def test_launcher_help_describes_the_record_and_ownership(self):
+        text = (self.ROOT / "bin" / "herdr-brain").read_text(encoding="utf-8")
+        assert "front-door.json" in text
+        unserve_line = next(
+            line for line in text.splitlines() if '"  unserve' in line
+        )
+        assert "own" in unserve_line or "ownership" in unserve_line
+
+    def test_readme_cli_block_describes_the_record_and_ownership(self):
+        text = (self.ROOT / "README.md").read_text(encoding="utf-8")
+        assert "front-door.json" in text
+        assert "refuses" in text  # the unserve ownership rule
+        assert "approval-url" in text and "web-url" in text  # doctor rows
+
+
 # ── PN-02 S3: `herdr-brain audit tail` ───────────────────────────────────────
 
 
