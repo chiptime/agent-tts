@@ -695,29 +695,8 @@ case__critical_daemon_supervisor_stop_flag() {
     : > "$SUPERVISOR_STOP_FLAG"
     rc=0; daemon_supervisor_should_relaunch 3 || rc=$?
     [[ $rc -eq 1 && ! -e "$SUPERVISOR_STOP_FLAG" ]] || exit 1
-    # PN-31 S4: a CLEAN exit (rc=0) without the flag is deliberate too —
-    # the engine daemon'\''s idle exit has this shape. Never relaunch it.
-    rc=0; daemon_supervisor_should_relaunch 0 || rc=$?
-    [[ $rc -eq 1 ]] || exit 1
-    daemon_supervisor_should_relaunch 3 # unplanned death: relaunch
-  '
-}
-
-case__critical_daemon_supervisor_honors_idle_exit() {
-  in_host '
-    SCRIPT="$SB/idle.sh"
-    cat > "$SCRIPT" <<'"'"'CHILD'"'"'
-#!/usr/bin/env bash
-printf "%s\n" "$*" >> "$STUB_LOG"
-exit 0
-CHILD
-    chmod +x "$SCRIPT"
-    # The engine daemon'\''s idle exit: orderly, rc=0, no stop flag armed.
-    # The supervisor must NOT relaunch it (the next request restarts the
-    # backend on demand) and must log the deliberate exit.
-    (run_daemon_supervised) || exit 1
-    [[ $(cat "$STUB_LOG") == _daemon ]] || exit 1
-    grep -q "deliberate daemon stop (rc=0)" "$DAEMON_LOG" || exit 1
+    daemon_supervisor_should_relaunch 0 || exit 1
+    daemon_supervisor_should_relaunch 3
   '
 }
 

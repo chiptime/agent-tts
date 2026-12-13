@@ -483,7 +483,7 @@ herdr-tts --reader             # Live reader in your terminal: karaoke follow-al
 herdr-tts --radio              # Spoken triage bulletin: blocked chats first, then done (keymap id `radio`, see Radio mode)
 ```
 
-* **Supervised daemon startup:** the plugin's `[[startup]]` runs `_daemon-supervised` — a foreground watchdog that relaunches the daemon only if it dies unplanned (a crash or a non-zero exit, 5s backoff). A clean exit (rc=0) is deliberate and never relaunched: since PN-31, the engine daemon's idle exit has exactly that shape (it exits 0 and logs `idle exit after <N>s without requests` to its daemon log), and the speech backend still comes back on the next request through the engine's transparent auto-start. Deliberate stops (`--restart-daemon`, the `R` key, single-instance takeover) arm a stop flag the supervisor consumes, so restarts are never fought over. Starts, deaths, relaunches and exit reasons land in `~/.local/state/herdr-tts/daemon.log`, so a silent death can't happen unnoticed.
+* **Supervised daemon startup:** the plugin's `[[startup]]` runs `_daemon-supervised` — a foreground watchdog that relaunches the daemon if it dies unplanned (5s backoff). Deliberate stops (`--restart-daemon`, the `R` key, single-instance takeover) arm a stop flag the supervisor consumes, so restarts are never fought over. Starts, deaths, relaunches and exit reasons land in `~/.local/state/herdr-tts/daemon.log`, so a silent death can't happen unnoticed.
 
 ### Handy Shell Aliases
 

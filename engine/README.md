@@ -35,7 +35,14 @@ The idle exit:
 - costs nothing on the next request: the client's `ensure_daemon`
   handshake probes the channel, finds it unreachable, transparently
   spawns a fresh daemon and delegates — the speech backend comes back on
-  demand, no supervisor required.
+  demand, with no supervisor involved.
+
+Scope note (PN-31 correction 1): the engine daemon is started only by the
+engine client's `ensure_daemon`, never by a watchdog. The plugin's
+`_daemon-supervised` supervises the plugin's own pane-watcher loop
+(`bin/herdr-tts _daemon`), not the engine daemon — the two are
+independent processes, and the supervisor's relaunch rule is unaffected
+by the engine daemon's idle exit.
 
 ### The provider cache lets go (PN-31 S3)
 
@@ -60,13 +67,6 @@ for a 2-second render on a 32-core box; capped, 1.6 s wall / 14.7 CPU-s).
 - Invalid or non-positive values warn once and keep the default.
 - onnxruntime's once-per-process import still parks about one idle thread
   per core; it stays parked (near-zero CPU) and has no documented cap.
-
-### Supervisor contract (PN-31 S4)
-
-The Herdr TTS plugin's `_daemon-supervised` watchdog relaunches its child
-only after an **unplanned death** (a crash, a non-zero exit). A clean
-`rc=0` exit without an armed stop flag is deliberate — an idle exit has
-exactly this shape — and is never relaunched.
 
 ## Development
 
