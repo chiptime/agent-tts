@@ -215,6 +215,71 @@ test("a title is trimmed before it wins over the fallback", () => {
   assert.equal(rows[1].label, "Kept");
 });
 
+/* ---- launchRequestId: a retried launch is one tab (PN-17 S1) ---- */
+
+const LAUNCH_FORM = {
+  harness: "claude",
+  cwd: "/srv/work",
+  workspace_id: "",
+  title: "",
+  task: "corre los tests",
+};
+
+test("a retry of the same launch reuses its request id", () => {
+  let n = 0;
+  const uuid = () => "l" + ++n;
+  const first = model.launchRequestId(null, LAUNCH_FORM, uuid, 1000, 0.5);
+  assert.equal(first.reused, false);
+  assert.equal(first.request_id, "l1");
+  const again = model.launchRequestId(
+    first.retry,
+    { ...LAUNCH_FORM },
+    uuid,
+    2000,
+    0.25,
+  );
+  assert.deepEqual(again, { request_id: "l1", retry: first.retry, reused: true });
+});
+
+test("a changed agent, folder, workspace, title or task mints a fresh id", () => {
+  let n = 0;
+  const uuid = () => "l" + (++n);
+  const held = { launch: { ...LAUNCH_FORM }, request_id: "held-1" };
+  const variants = [
+    { ...LAUNCH_FORM, harness: "codex" },
+    { ...LAUNCH_FORM, cwd: "/srv/other" },
+    { ...LAUNCH_FORM, workspace_id: "w1" },
+    { ...LAUNCH_FORM, title: "Fix login" },
+    { ...LAUNCH_FORM, task: "otra tarea" },
+    // A fresh start over an empty form is a NEW launch, never a replay.
+    { harness: "", cwd: "", workspace_id: "", title: "", task: "" },
+  ];
+  for (const form of variants) {
+    const op = model.launchRequestId(held, form, uuid, 1000, 0.5);
+    assert.equal(op.reused, false, JSON.stringify(form));
+    assert.equal(op.request_id, "l" + (n === 0 ? 1 : n), JSON.stringify(form));
+    assert.deepEqual(op.retry, { launch: form, request_id: op.request_id });
+  }
+});
+
+test("a malformed hold never freezes the launch id", () => {
+  for (const state of [
+    null,
+    undefined,
+    7,
+    {},
+    { request_id: "x" },
+    { launch: null, request_id: "x" },
+    { launch: { ...LAUNCH_FORM, task: "otra" }, request_id: "x" },
+    { launch: LAUNCH_FORM, request_id: "" },
+    { launch: LAUNCH_FORM, request_id: 7 },
+  ]) {
+    const op = model.launchRequestId(state, LAUNCH_FORM, null, 1000, 0.5);
+    assert.equal(op.reused, false, JSON.stringify(state));
+    assert.equal(op.request_id, "ns-rs-i");
+  }
+});
+
 /* ---- wiring pins (shape, the pending-wiring discipline) ---- */
 
 test("the sheet and its entry exist in the shell", () => {
@@ -259,9 +324,37 @@ test("the launch posts /session/new through withDeviceAuth", () => {
     "the launch must ride withDeviceAuth like every write");
 });
 
-test("the launch body mints and carries a request_id per tap", () => {
-  assert.ok(/request_id:\s*nsModel\.mintRequestId\(/.test(appSrc),
-    "the /session/new body must mint a fresh request_id on every Launch tap");
+function launchBodyWindow() {
+  const at = appSrc.indexOf('"/session/new"');
+  assert.ok(at !== -1, "/session/new must be posted from the sheet wiring");
+  /* The reuse decision (nsModel.launchRequestId) rides ON TAP, just
+   * before the fetch; the body carries the decided id. */
+  return appSrc.slice(Math.max(0, at - 500), at + 700);
+}
+
+test("a retried launch rides the held request id (PN-17 S1)", () => {
+  const window = launchBodyWindow();
+  assert.match(window, /var op = nsModel\.launchRequestId\(/,
+    "the launch tap must decide reuse through the pure model");
+  assert.match(window, /request_id:\s*op\.request_id/,
+    "the launch body must carry the held request id — a lost answer or an " +
+    "in-flight repeat reaches the SAME server receipt instead of opening " +
+    "a second tab");
+  /* The hold rides between taps: the SAME launch keeps its id until the
+   * outcome is known; any changed input mints fresh. */
+  assert.match(appSrc, /newLaunchRetry = op\.retry/);
+});
+
+test("the launch hold clears on success, on a parsed refusal and on sheet close (S1)", () => {
+  assert.ok(appSrc.split("newLaunchRetry = null").length - 1 >= 3,
+    "the hold must clear on a confirmed success, a parsed refusal and a " +
+    "closed sheet — only an answer still unknown may keep it");
+  const closeWin = appSrc.slice(
+    appSrc.indexOf("function closeNewSheet()"),
+    appSrc.indexOf("newCloseBtn.addEventListener")
+  );
+  assert.match(closeWin, /newLaunchRetry = null/,
+    "a closed sheet ends the launch operation: the next tap mints fresh");
 });
 
 test("the destructive guard reuses the composer's confirm copy", () => {

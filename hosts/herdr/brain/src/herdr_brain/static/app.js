@@ -11043,15 +11043,16 @@
       return match ? { confirm: true, match: match } : { confirm: false };
     }
 
-    /* One client-minted request id per LAUNCH TAP (S2, doc 03 §4): the
-     * server registers it after every refusal passed and replays the
-     * cached response to a repeat, so a double-tap or a duplicated
-     * send of the same tap yields ONE tab. A network-failed tap mints
-     * a NEW id on the next tap — if the first attempt actually landed
-     * server-side, that retry may create a second tab; the receipt
-     * makes the common double-send case safe, not every retry. The
-     * uuid rides crypto.randomUUID when the context offers it and
-     * falls back to an ns-<time>-<rand> shape otherwise. */
+    /* One client-minted request id per LAUNCH OPERATION (S2, doc 03
+     * §4): the server registers it after every refusal passed and
+     * replays the cached response to a repeat, so a double-tap or a
+     * duplicated send of the same tap yields ONE tab. PN-17 S1 closes
+     * the old gap — a network-failed tap used to mint a NEW id on the
+     * next tap, so a retry could open a second tab: the hold in
+     * launchRequestId below now rides the SAME id until the outcome is
+     * known. Minting itself stays exactly as it was; the uuid rides
+     * crypto.randomUUID when the context offers it and falls back to an
+     * ns-<time>-<rand> shape otherwise. */
     function mintRequestId(uuidFn, nowMs, random) {
       try {
         var id = typeof uuidFn === "function" ? uuidFn() : null;
@@ -11079,6 +11080,38 @@
         retry: { session_id: sessionId, request_id: id },
         reused: false,
       };
+    }
+
+    /* PN-17 S1: a retried LAUNCH is one tab. The "Nueva sesión" tap
+     * decides the id exactly like a resume tap (S4): a retry of the
+     * SAME launch — same harness, folder, workspace, title and task —
+     * rides the SAME request id until the outcome is known, so a lost
+     * answer or an in-flight repeat reaches the server's receipt
+     * instead of opening a second tab. Any changed launch input mints
+     * fresh (a new explicit launch) and a malformed hold never freezes
+     * an id. The five compared fields are the exact body values the
+     * tap sends. */
+    function launchRequestId(retry, launch, uuidFn, nowMs, random) {
+      if (retry && launch && sameLaunchForm(retry.launch, launch) &&
+          typeof retry.request_id === "string" && retry.request_id) {
+        return { request_id: retry.request_id, retry: retry, reused: true };
+      }
+      var id = mintRequestId(uuidFn, nowMs, random);
+      return {
+        request_id: id,
+        retry: { launch: launch, request_id: id },
+        reused: false,
+      };
+    }
+
+    /* Exact equality on the five launch inputs; a missing field and an
+     * empty one differ, so a malformed hold can never fake a match. */
+    function sameLaunchForm(a, b) {
+      var keys = ["harness", "cwd", "workspace_id", "title", "task"];
+      for (var i = 0; i < keys.length; i++) {
+        if ((a && a[keys[i]]) !== (b && b[keys[i]])) return false;
+      }
+      return true;
     }
 
     /* Resume display rows (parity-f7c S3): the server already filtered
@@ -11114,6 +11147,7 @@
       taskGuard: taskGuard,
       mintRequestId: mintRequestId,
       resumeRequestId: resumeRequestId,
+      launchRequestId: launchRequestId,
       resumeRows: resumeRows,
     };
   }
@@ -11140,6 +11174,11 @@
    * flight) reuses it so the server's receipt answers instead of a
    * second launch; success, a sheet close or another row retires it. */
   var newResumeRetry = null;
+  /* PN-17 S1: the held { launch, request_id } of the last UNFINISHED
+   * launch attempt (the same shape a resume holds, keyed by the five
+   * launch inputs). A same-launch retry rides its id; a confirmed
+   * answer — success or refusal — or a sheet close retires it. */
+  var newLaunchRetry = null;
   var newArmedLaunchers = {};
   var NEW_ARM_TIMEOUT_MS = 3000;
   var nsModel = newSessionModel();
@@ -11188,8 +11227,10 @@
     newSheetOpen = false;
     setNewSheet(false);
     /* A closed sheet ends any resume operation: the next open+tap is a
-     * NEW explicit operation with a fresh request id (S4). */
+     * NEW explicit operation with a fresh request id (S4). The launch
+     * hold retires the same way (PN-17 S1): starting over mints fresh. */
     newResumeRetry = null;
+    newLaunchRetry = null;
     if (history.state && history.state.herdrNewSheet) history.back();  // pop our entry
     /* The ✚ opener left the header (2026-11-19): focus returns to the
      * conversation-sheet opener — the sheet's surviving entry point. */
@@ -11619,6 +11660,27 @@
     )) return;
     var title = (newTitleInput.value || "").trim();
     newLaunchBtn.disabled = true;
+    /* PN-17 S1: the SAME launch rides the SAME request id until the
+     * outcome is known — a lost answer or an in-flight repeat reaches
+     * the server's receipt; any changed input mints fresh. */
+    var launchForm = {
+      harness: newSessionState.harness,
+      cwd: newSessionState.cwd,
+      workspace_id: newSessionState.workspaceId || "",
+      title: title || "",
+      task: taskText || "",
+    };
+    var op = nsModel.launchRequestId(
+      newLaunchRetry,
+      launchForm,
+      function () {
+        return window.crypto && window.crypto.randomUUID
+          ? window.crypto.randomUUID() : null;
+      },
+      Date.now(),
+      Math.random()
+    );
+    newLaunchRetry = op.retry;
     fetch("/session/new", withDeviceAuth({
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -11631,22 +11693,19 @@
         workspace_id: newSessionState.workspaceId || null,
         title: title || null,
         task: taskText || null,
-        /* Fresh per tap (S2): a repeat of this same request_id replays
-         * the first response server-side; see mintRequestId above. */
-        request_id: nsModel.mintRequestId(
-          function () {
-            return window.crypto && window.crypto.randomUUID
-              ? window.crypto.randomUUID() : null;
-          },
-          Date.now(),
-          Math.random()
-        ),
+        /* PN-17 S1: the held operation's id — the request shape is
+         * unchanged, only the id's lifetime grew past the tap. */
+        request_id: op.request_id,
       }),
     }))
       .then(function (resp) {
         if (resp.status === 200) return resp.json();
         maybeOfferPairing(resp);
         return resp.json().then(function (body) {
+          /* A parsed refusal is a CONFIRMED answer (PN-17 S1): the
+           * hold retires, the next tap mints fresh. Only an answer
+           * still unknown — network loss, unparsable body — keeps it. */
+          newLaunchRetry = null;
           if (resp.status === 422 && body && body.detail === "roots_unconfigured") {
             newSessionState.rootsConfigured = false;
             newSessionState.cwd = "";
@@ -11667,6 +11726,7 @@
       })
       .then(function (body) {
         if (!body) return;
+        newLaunchRetry = null;  /* parsed success ends the operation (PN-17 S1) */
         showToast(t("newsession.launched"), 4000);
         closeNewSheet();
         refreshHerd();  /* the new pane joins the conversation list */
