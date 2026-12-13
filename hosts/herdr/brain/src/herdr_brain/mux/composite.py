@@ -309,8 +309,14 @@ class CompositeMux:
 
     # -- probe and capabilities ------------------------------------------------------
 
+    def child_probes(self) -> Dict[str, MuxProbe]:
+        """Per-child probe outcomes, named, in config order (PN-11a S1):
+        one probe per child, the only probe pass — the aggregate
+        :meth:`probe` derives from these, so no caller runs a second."""
+        return {name: child.probe() for name, child in self._children.items()}
+
     def probe(self) -> MuxProbe:
-        outcomes = [(name, child.probe()) for name, child in self._children.items()]
+        outcomes = list(self.child_probes().items())
         reachable = any(outcome.reachable for _name, outcome in outcomes)
         detail = "; ".join(
             f"{name}: {'yes' if outcome.reachable else 'no'} ({outcome.detail})"

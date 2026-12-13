@@ -588,3 +588,39 @@ class TestFocusWorkspace:
             mux.focus_workspace("w1")
         assert excinfo.value.reason == "unsupported"
         assert "herdr child" in excinfo.value.detail
+
+
+# ── per-child probe outcomes (PN-11a S1) ──────────────────────────────────────
+
+
+class ProbeCountingFake(FakeMux):
+    """A FakeMux whose probe() records its own calls."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.probe_calls = 0
+
+    def probe(self):
+        self.probe_calls += 1
+        return self.probe_result
+
+
+def test_child_probes_names_every_child_outcome_in_config_order():
+    up = ProbeCountingFake(probe=MuxProbe(True, "herdr answered", "herdr=2.1"))
+    down = ProbeCountingFake(probe=MuxProbe(False, "tmux silent"))
+    mux = CompositeMux({"herdr": up, "tmux": down})
+    outcomes = mux.child_probes()
+    assert list(outcomes) == ["herdr", "tmux"]
+    assert outcomes["herdr"] == MuxProbe(True, "herdr answered", "herdr=2.1")
+    assert outcomes["tmux"] == MuxProbe(False, "tmux silent")
+
+
+def test_child_probes_and_probe_aggregate_agree():
+    up = ProbeCountingFake(probe=MuxProbe(True, "herdr answered"))
+    down = ProbeCountingFake(probe=MuxProbe(False, "tmux silent"))
+    mux = CompositeMux({"herdr": up, "tmux": down})
+    aggregate = mux.probe()
+    assert aggregate.reachable is True  # at least one child answered
+    outcomes = mux.child_probes()
+    assert aggregate.reachable == any(o.reachable for o in outcomes.values())
+    assert "herdr: yes" in aggregate.detail and "tmux: no" in aggregate.detail

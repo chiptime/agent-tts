@@ -33,6 +33,11 @@ Behavioral guarantees:
   leaves blocked/done, and one ``tick`` per cycle with each live pane's
   last-activity estimate. The watcher owns the resilience rule: a
   notifier that raises never breaks polling.
+- Cycle jobs (PN-11a): OPTIONAL one-shot callables riding the same
+  serial loop after each poll — the mux capability snapshot and the
+  crew herd sweep join this cycle instead of growing a second thread,
+  a timer, or an inline probe on a request path. A job that raises
+  never breaks polling (the same resilience rule as the notifier).
 """
 
 from __future__ import annotations
@@ -75,6 +80,43 @@ FALLBACK_DETAIL = "sin detalle disponible"
 LABEL_MAX_CHARS = 48
 
 Queue = queue.Queue
+
+
+class CycleCache:
+    """The latest result of one watcher-cycle side job, safe for readers.
+
+    The writer is the watcher cycle (one thread); readers are HTTP
+    request threads. The pair ``(value, updated_at)`` is swapped under
+    one lock and never mutated in place, so a reader always sees one
+    consistent snapshot and no lock is ever held across the build call
+    itself (which may run subprocesses or network calls). ``updated_at``
+    is wall-clock epoch seconds — a display stamp, never a monotonic
+    value leaking across clock domains.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._value: Optional[dict] = None
+        self._updated_at: Optional[float] = None
+
+    def refresh(self, build: Callable[[], Optional[dict]]) -> bool:
+        """One build attempt on the caller's thread; stores the result
+        only when the builder answers a dict. Never raises."""
+        try:
+            value = build()
+        except Exception:  # noqa: BLE001 — a broken side job skips its turn
+            return False
+        if not isinstance(value, dict):
+            return False
+        with self._lock:
+            self._value = value
+            self._updated_at = time.time()
+        return True
+
+    def snapshot(self) -> Tuple[Optional[dict], Optional[float]]:
+        """``(latest value or None, epoch seconds of that refresh)``."""
+        with self._lock:
+            return self._value, self._updated_at
 
 
 class AnnouncementHub:
@@ -204,6 +246,10 @@ class AgentWatcher:
         # a live SSE subscriber. ``-inf`` means nobody has watched since
         # the watcher was created.
         self._last_attention: float = float("-inf")
+        # Cycle jobs (PN-11a): the mux state refresh and the crew herd
+        # sweep ride THIS loop; attached after construction through
+        # :meth:`attach_cycle_job` so bare test watchers keep working.
+        self._cycle_jobs: List[Callable[[], None]] = []
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -212,6 +258,21 @@ class AgentWatcher:
     def attach_send_tracker(self, tracker) -> None:
         """Wires the send tracker onto this poll cycle (f7g seam)."""
         self._send_tracker = tracker
+
+    def attach_cycle_job(self, job: Callable[[], None]) -> None:
+        """Adds one side job to the watcher's serial cycle (PN-11a):
+        it runs once per loop iteration, AFTER the poll, never on a
+        request thread — the one serial path, no second timer."""
+        self._cycle_jobs.append(job)
+
+    def run_cycle_jobs(self) -> None:
+        """One pass over the attached cycle jobs. A job that raises is
+        skipped (the notifier resilience rule); the others still run."""
+        for job in list(self._cycle_jobs):
+            try:
+                job()
+            except Exception:  # noqa: BLE001 — a broken job skips its turn
+                continue
 
     def last_known_status(self, pane_id: str) -> Optional[str]:
         """The pane's status as of the LAST poll (f7g S1 evidence rule).
@@ -236,12 +297,16 @@ class AgentWatcher:
     def _run(self) -> None:
         # Adaptive (doc 05): the wait for the NEXT cycle is re-asked every
         # loop, so the cadence re-arms in this one place and a poll that
-        # failed costs nothing — the next tick simply re-asks again.
+        # failed costs nothing — the next tick simply re-asks again. The
+        # cycle jobs (mux snapshot, crew sweep) ride this same loop after
+        # the poll: one serial path, and a poll that raised never stops
+        # them from running.
         while not self._stop.wait(self.next_interval_s()):
             try:
                 self.poll_once()
             except Exception:  # noqa: BLE001 — the watcher must never die
-                continue
+                pass
+            self.run_cycle_jobs()
 
     # -- core logic ------------------------------------------------------------
 

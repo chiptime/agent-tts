@@ -152,7 +152,7 @@ from .walky import (
     WalkyRefusal,
     WalkyService,
 )
-from .watcher import AgentWatcher
+from .watcher import AgentWatcher, CycleCache
 from .webpush import StoreError as PushStoreError, WebPushService
 from .webpush.vapid import VapidError
 from .hook_permissions import HookPermissionBroker, HookPermissionSocketServer
@@ -1175,6 +1175,61 @@ def _mux_summary(tools) -> dict:
     return {"name": "herdr", "children": ["herdr"]}
 
 
+def _mux_state_snapshot(tools) -> Optional[dict]:
+    """The mux's own facts for /state (PN-11a S1), or None.
+
+    Runs OFF the request path: the watcher cycle builds it once per
+    cycle into a :class:`~herdr_brain.watcher.CycleCache` and /state
+    answers from that cache — a request never waits on a multiplexer
+    binary. The facts are the adapter's own: the mux name, one
+    reachability entry per child (per-child probes on a composite, the
+    adapter's own probe otherwise), the declared capability cells and
+    facts, and the aggregate probe verdict with its detail. A tools
+    double without a mux, or an adapter that does not implement the
+    port's probe/capabilities pair, builds NOTHING — /state then simply
+    carries no mux key (absence IS the null, never a fabricated state).
+    """
+    mux = getattr(tools, "_herdr", None)
+    if mux is None:
+        return None
+    names = getattr(mux, "names", None)  # CompositeMux publishes config order
+    caps_get = getattr(mux, "capabilities", None)
+    probe_get = getattr(mux, "probe", None)
+    if caps_get is None or probe_get is None:
+        return None
+    summary = _mux_summary(tools)
+    if names is not None:
+        outcomes = mux.child_probes()
+        children = [
+            {"name": name, "reachable": bool(outcomes[name].reachable)}
+            for name in names
+        ]
+        reachable = any(outcome.reachable for outcome in outcomes.values())
+        detail = "; ".join(
+            f"{name}: {'yes' if outcomes[name].reachable else 'no'} "
+            f"({outcomes[name].detail})"
+            for name in names
+        )
+    else:
+        outcome = probe_get()
+        children = [
+            {"name": summary["children"][0], "reachable": bool(outcome.reachable)}
+        ]
+        reachable = bool(outcome.reachable)
+        detail = outcome.detail
+    caps = caps_get()
+    return {
+        "name": summary["name"],
+        "children": children,
+        "reachable": reachable,
+        "detail": detail,
+        "capabilities": {
+            "supported": sorted(caps.supported),
+            "facts": dict(caps.facts),
+        },
+    }
+
+
 def _known_workspace(tools, workspace_id: str) -> bool:
     """Whether the workspace id is one the live listing named.
 
@@ -1916,6 +1971,16 @@ def create_app(
     if hasattr(watcher.hub, "publish"):
         send_tracker.attach_event_sink(watcher.hub.publish)
 
+    # Mux facts for /state (PN-11a S1): the watcher cycle probes ONCE
+    # per loop into this cache; the route answers from it and never
+    # waits on a multiplexer binary. Exposed on app.state so tests (and
+    # embeddings) can drive a refresh deterministically.
+    mux_state_cache = CycleCache()
+    if hasattr(watcher, "attach_cycle_job"):
+        watcher.attach_cycle_job(
+            lambda: mux_state_cache.refresh(lambda: _mux_state_snapshot(tools))
+        )
+
     # Consulting-state events (FR-18 seam): consult start/end rides the
     # SAME SSE announcement hub as agent transitions; the PWA renders
     # the "consulting" state in T10. Attached after the watcher exists
@@ -2602,11 +2667,23 @@ def create_app(
 
     @app.get("/state")
     def state() -> dict:
-        """Active agent pane snapshot for the PWA header (read-only)."""
+        """Active agent pane snapshot for the PWA header (read-only).
+
+        PN-11a S1 (additive): once the watcher cycle has probed the mux,
+        the payload carries a ``mux`` object built from the adapter's own
+        facts — mux name, per-child reachability, declared capability
+        cells and facts, and the epoch time of the last probe. The probe
+        NEVER runs here: the route answers from the watcher's cache, and
+        before the first cycle there is simply no ``mux`` key (absence
+        IS the null)."""
         try:
-            return tools.status_payload()
+            payload = tools.status_payload()
         except Exception:  # noqa: BLE001 — a polling endpoint never 500s
-            return _status_payload(None)
+            payload = _status_payload(None)
+        mux_value, mux_probed_at = mux_state_cache.snapshot()
+        if mux_value is not None:
+            payload["mux"] = {**mux_value, "last_probe_ts": mux_probed_at}
+        return payload
 
     @app.get("/quotas")
     def quotas() -> dict:
@@ -6109,6 +6186,7 @@ def create_app(
         app.state.crew_handlers = crew_handlers
 
     app.state.crew = crew_gateway
+    app.state.mux_state_cache = mux_state_cache
 
     # ── the headless SDK surface (POST-05) ──────────────────────────────
     #
