@@ -394,11 +394,17 @@ def test_resolve_turn_transcript_unit():
         "Thanks for watching",
         "thanks for watching!",
         "Thank you for watching.",
+        # PN-32 S3: conservative whole-turn variants (unambiguous closers).
+        "Gracias por ver el video de hoy",
+        "gracias por ver el vídeo de hoy",
+        "Thanks for watching the video",
+        "Thank you all for watching",
     ],
 )
 def test_transcript_is_known_hallucination_matches_whole_turn_closers(text):
-    """S2: a turn that is EXACTLY a known YouTube sign-off (normalized)
-    is Whisper's silence/tail hallucination."""
+    """S2/S3: a turn that is EXACTLY a known YouTube sign-off (normalized)
+    is Whisper's silence/tail hallucination; the PN-32 variants stay
+    filtered too."""
     from herdr_brain.call_stream import transcript_is_known_hallucination
 
     assert transcript_is_known_hallucination(text)
@@ -411,14 +417,18 @@ def test_transcript_is_known_hallucination_matches_whole_turn_closers(text):
         None,
         "hola buenos días",
         "gracias",
+        "muchas gracias",
+        "gracias por la ayuda",
         "Gracias por ver el video y suscríbete",
         "dile que gracias por ver el video",
         "Hola, thanks for watching",
         "Thanks for watching the demo with me",
+        "thanks for watching the video with the team",
     ],
 )
 def test_transcript_is_known_hallucination_never_matches_real_speech(text):
-    """S2: anything carrying other words is real speech and passes."""
+    """S3: anything carrying other words is real speech and passes — an
+    utterance that merely thanks someone is never filtered."""
     from herdr_brain.call_stream import transcript_is_known_hallucination
 
     assert not transcript_is_known_hallucination(text)
@@ -544,6 +554,136 @@ def test_real_speech_mentioning_hint_terms_passes(tmp_path):
         reply = ws.receive_json()
         assert reply["type"] in ("transcript", "final")
         assert reply["text"] == "abrí el PR de herdr"
+
+
+@pytest.mark.parametrize("locale,echo", [
+    ("es", "Conversación técnica en español: commit, push, PR, rama, herdr, opencode."),
+    ("en", "Technical conversation in English: commit, push, PR, rama, herdr, opencode."),
+])
+def test_natural_prompt_echo_degrades_to_empty(tmp_path, monkeypatch, locale, echo):
+    """PN-32 S2 (socket wiring): the turn-end filter knows the SAME terms
+    Whisper was biased with — the natural sentence — so a whole-turn echo
+    of it degrades to the empty transcript, never dispatches garbage."""
+    monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", raising=False)
+    monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", raising=False)
+    store = PairingStore(tmp_path)
+    minted = store.mint()
+    app = build_app(
+        tmp_path,
+        transcriber=make_fixed_text_transcriber(_stream_cfg(tmp_path), echo),
+    )
+    client = TestClient(app)
+    pair_resp = client.post("/pair", json={"code": minted["code"], "label": "test-phone"})
+    assert pair_resp.status_code == 200
+    token = pair_resp.json()["token"]
+
+    with client.websocket_connect("/call/stream") as ws:
+        ws.send_json({"type": "auth", "token": token, "locale": locale})
+        assert ws.receive_json()["type"] == "auth_ok"
+        for _ in range(15):
+            ws.send_bytes(SPEECH_100MS)
+        ws.send_json({"type": "transcribe", "duration_ms": 1000, "pre_roll_ms": 500})
+        reply = ws.receive_json()
+        assert reply["type"] in ("transcript", "final")
+        assert reply["text"] == ""
+
+
+def test_transcript_is_hint_capture_natural_prompt_unit():
+    """PN-32 S2 (unit pins): against the natural-sentence prompt, an echo
+    — the whole sentence or any all-hint-token fragment — is a capture,
+    while real speech that merely contains vocabulary terms or shares
+    words with the sentence always passes."""
+    from herdr_brain.call_stream import transcript_is_hint_capture
+
+    es_hint = "Conversación técnica en español: commit, push, PR, rama, herdr, opencode."
+    en_hint = "Technical conversation in English: commit, push, PR, rama, herdr, opencode."
+
+    # Echoes (whole sentence and fragments) are captures.
+    assert transcript_is_hint_capture(es_hint, es_hint)
+    assert transcript_is_hint_capture(
+        "conversación técnica en español commit push pr rama herdr opencode", es_hint
+    )
+    assert transcript_is_hint_capture("conversación técnica en español", es_hint)
+    assert transcript_is_hint_capture("pr, RAMA herdr!", es_hint)  # 2026-11-17 device
+    assert transcript_is_hint_capture(en_hint, en_hint)
+    assert transcript_is_hint_capture("technical conversation in english", en_hint)
+
+    # Real speech is never dropped, even when it shares words.
+    assert not transcript_is_hint_capture("Haz un commit y un push", es_hint)
+    assert not transcript_is_hint_capture("abre una rama", es_hint)
+    assert not transcript_is_hint_capture("¿qué es un PR?", es_hint)
+    assert not transcript_is_hint_capture("abrí el PR de herdr", es_hint)
+    assert not transcript_is_hint_capture("hola buenos días", es_hint)
+    assert not transcript_is_hint_capture("push it", en_hint)
+    assert not transcript_is_hint_capture("the commit is fine", en_hint)
+    assert not transcript_is_hint_capture("the conversation is technical", en_hint)
+    assert not transcript_is_hint_capture("", es_hint)
+    assert not transcript_is_hint_capture("PR rama", None)  # no hint in play
+
+    # With the vocabulary anchor (the production rule), template-only
+    # fragments stop being captures: real speech like a language
+    # directive passes even though every word is in the sentence.
+    es_anchor = "commit, push, PR, rama, herdr, opencode"
+    assert transcript_is_hint_capture(es_hint, es_hint, es_anchor)
+    assert transcript_is_hint_capture("pr rama herdr opencode", es_hint, es_anchor)
+    assert not transcript_is_hint_capture("en español", es_hint, es_anchor)
+    assert not transcript_is_hint_capture(
+        "conversación técnica en español", es_hint, es_anchor
+    )
+    en_anchor = es_anchor
+    assert transcript_is_hint_capture(en_hint, en_hint, en_anchor)
+    assert not transcript_is_hint_capture("in English", en_hint, en_anchor)
+    assert not transcript_is_hint_capture(
+        "technical conversation in english", en_hint, en_anchor
+    )
+    # Altered vocabulary echoes stay filtered: a dropped word and a
+    # repeated word are still pure hint-term turns (base device rule).
+    assert transcript_is_hint_capture(
+        "commit push rama herdr opencode", es_hint, es_anchor
+    )
+    assert transcript_is_hint_capture("commit commit", es_hint, es_anchor)
+    # A turn of nothing but template words still passes.
+    assert not transcript_is_hint_capture("conversación en español", es_hint, es_anchor)
+
+
+@pytest.mark.parametrize("text", [
+    "commit push rama herdr opencode",
+    "commit commit",
+])
+def test_altered_vocabulary_echo_is_filtered(text):
+    """PN-32 S2 (verifier regression): an echo that omits or repeats a
+    vocabulary word is still a pure hint-term turn and degrades to the
+    empty transcript, exactly like the base membership rule."""
+    from herdr_brain.call_stream import resolve_turn_transcript
+
+    prompt = "Conversación técnica en español: commit, push, PR, rama, herdr, opencode."
+    anchor = "commit push PR rama herdr opencode"
+    assert resolve_turn_transcript(text, "", prompt, anchor) == ""
+
+
+@pytest.mark.parametrize("locale,style,text", [
+    ("es", None, "en español"),
+    ("en", None, "in English"),
+    ("en", "legacy", "push and commit"),
+    ("es", "legacy", "rama y commit"),
+])
+def test_real_short_utterances_are_not_hint_echoes(monkeypatch, locale, style, text):
+    """PN-32 S2 (verifier regression): short real utterances built from
+    prompt template words (or template glue in legacy style) must reach
+    the model — the capture rule needs the prompt's own words IN ORDER
+    and at least one vocabulary term, not mere token membership."""
+    from herdr_brain.call_stream import resolve_turn_transcript
+    from herdr_brain.stt import live_vocabulary_hint
+
+    monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", raising=False)
+    if style is None:
+        monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", raising=False)
+    else:
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", style)
+
+    prompt = live_vocabulary_hint(locale)
+    anchor = live_vocabulary_hint()
+    assert resolve_turn_transcript(text, "", prompt, anchor) == text
 
 
 def test_hub_backend_with_smart_turn_enabled_advertises_it(tmp_path, monkeypatch):
@@ -1504,20 +1644,22 @@ def test_hangup_cancels_streaming_and_next_call_is_fresh(tmp_path):
 
 
 @pytest.mark.parametrize("locale,prompt,spoken", [
-    ("es", "También hablamos de commit, push, PR, rama, herdr y opencode.",
+    ("es", "Conversación técnica en español: commit, push, PR, rama, herdr, opencode.",
      "también hablamos de"),
-    ("en", "We discuss commit, push, PR, rama, herdr and opencode.",
+    ("en", "Technical conversation in English: commit, push, PR, rama, herdr, opencode.",
      "we discuss"),
 ])
 def test_locale_and_vocabulary_hint_reach_the_model(
     tmp_path, monkeypatch, locale, prompt, spoken
 ):
-    """D8: the app locale from the auth message forces the transcription
-    language; the operator-editable vocabulary env var becomes the
-    recognition hint — on partial passes AND the turn-end transcript."""
+    """D8 + PN-32 S1 (moved contract): the app locale from the auth
+    message forces the transcription language; the operator-editable
+    vocabulary env var rides INSIDE the natural sentence — now the
+    DEFAULT prompt — on partial passes AND the turn-end transcript."""
     monkeypatch.setenv(
         "HERDR_BRAIN_LIVE_STT_VOCABULARY", "commit, push, PR, rama, herdr, opencode"
     )
+    monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", raising=False)
     model = ScriptedStreamingModel([spoken])
     model.release()
     client = _streaming_app(tmp_path, model)

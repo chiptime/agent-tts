@@ -208,31 +208,70 @@ def _norm_tokens(text: str) -> list:
 
 
 def transcript_is_hint_capture(
-    text: Optional[str], initial_prompt: Optional[str]
+    text: Optional[str],
+    initial_prompt: Optional[str],
+    anchor: Optional[str] = None,
 ) -> bool:
-    """True when EVERY token of a live final transcript is a vocabulary-
-    hint term: Whisper echoing its ``initial_prompt``.
+    """True when a live final transcript is an echo of the recognition
+    hint Whisper was biased with.
 
     Two device classes proved this (L52: silence windows echoed the hint;
     2026-11-17: a quiet mid-phrase-cut fragment returned exactly
     "PR rama herdr opencode" — three default hint terms, no real word).
-    A legitimate utterance about PRs also carries non-hint words, so this
-    never drops real speech; a capture degrades to the empty-transcript
-    path ("no te entendí") instead of dispatching garbage to the model.
+    PN-32 S2: the hint is a natural sentence, so its echo ("Conversación
+    técnica en español: commit, …") is a capture too.
+
+    With ``anchor`` (the bare vocabulary terms, as the production call
+    site passes) a capture is either echo shape:
+
+    - every spoken token is a bare vocabulary term — the base device
+      rule, so altered echoes (a dropped or repeated word, e.g. "commit
+      push rama herdr opencode", "commit commit") stay caught; or
+    - the prompt's OWN words IN ORDER — a contiguous run of prompt
+      tokens carrying at least one of those terms (the sentence echo).
+
+    Real speech carrying ANY non-hint word always survives ("Haz un
+    commit y un push", "¿qué es un PR?", "push it", "the commit is
+    fine"), and so do template-only utterances ("en español", "in
+    English") and glued commands the sentence never says ("push and
+    commit"). Residual trade-off (as on the base): a whole turn made
+    only of vocabulary terms degrades even when genuinely spoken. From
+    the transcript that degrades to the empty-transcript path ("no te
+    entendí") instead of dispatching garbage to the model; without
+    ``anchor`` the legacy bare-membership rule stands, so two-argument
+    callers keep their exact historical behavior.
     """
     if not text or not initial_prompt:
         return False
     spoken = _norm_tokens(text)
     if not spoken:
         return False
-    hint = set(_norm_tokens(initial_prompt))
-    return bool(hint) and all(tok in hint for tok in spoken)
+    prompt_tokens = _norm_tokens(initial_prompt)
+    hint = set(prompt_tokens)
+    if not hint or not all(tok in hint for tok in spoken):
+        return False
+    if anchor is None:
+        return True  # legacy two-argument shape: bare membership
+    # PN-32 S2 anchored rule: pure vocabulary turns OR the sentence in order.
+    anchor_tokens = set(_norm_tokens(anchor))
+    if set(spoken) <= anchor_tokens:
+        return True
+    if not (anchor_tokens & set(spoken)):
+        return False
+    n = len(spoken)
+    return any(
+        prompt_tokens[i : i + n] == spoken
+        for i in range(len(prompt_tokens) - n + 1)
+    )
 
 
 # Whisper's classic silence/tail hallucination: a YouTube sign-off it
 # learned from subtitles. Compared token-for-token against the WHOLE
 # normalized turn (see _norm_tokens: case, punctuation and spacing are
 # ignored, accents are kept so both "video" and "vídeo" are listed).
+# PN-32 S3: the set gains only unambiguous whole-turn closers ("de hoy",
+# "the video", "all for watching") — an utterance that merely thanks
+# someone never matches, because every match requires the full phrase.
 _HALLUCINATED_SIGNOFFS = frozenset(
     tuple(_norm_tokens(phrase))
     for phrase in (
@@ -240,8 +279,12 @@ _HALLUCINATED_SIGNOFFS = frozenset(
         "gracias por ver el vídeo",
         "gracias por ver este video",
         "gracias por ver este vídeo",
+        "gracias por ver el video de hoy",
+        "gracias por ver el vídeo de hoy",
         "thanks for watching",
         "thank you for watching",
+        "thanks for watching the video",
+        "thank you all for watching",
     )
 )
 
@@ -262,7 +305,10 @@ def transcript_is_known_hallucination(text: Optional[str]) -> bool:
 
 
 def resolve_turn_transcript(
-    full_text: Optional[str], finals_text: Optional[str], initial_prompt: Optional[str]
+    full_text: Optional[str],
+    finals_text: Optional[str],
+    initial_prompt: Optional[str],
+    anchor: Optional[str] = None,
 ) -> str:
     """The turn-end transcript decision.
 
@@ -275,16 +321,18 @@ def resolve_turn_transcript(
     utteration by dispatch time — the old L18 unstable-tail risk is
     gone). The full-window one-shot stays only as the fallback when no
     finals ever stabilized, and a pure hint capture never wins.
+    ``anchor`` forwards to :func:`transcript_is_hint_capture` (the bare
+    vocabulary terms under the production wiring).
     """
     finals = (finals_text or "").strip()
-    if transcript_is_hint_capture(finals, initial_prompt) or (
+    if transcript_is_hint_capture(finals, initial_prompt, anchor) or (
         transcript_is_known_hallucination(finals)
     ):
         finals = ""  # the agreed text itself is an echo: no truth to keep
     if finals:
         return finals
     full = (full_text or "").strip()
-    if transcript_is_hint_capture(full, initial_prompt) or (
+    if transcript_is_hint_capture(full, initial_prompt, anchor) or (
         transcript_is_known_hallucination(full)
     ):
         full = ""
@@ -1164,11 +1212,16 @@ async def handle_call_stream(
     # ``stream stop`` advisory is suppressed for that turn so one turn never
     # produces two verdicts; non-probing clients keep the old behavior.
     probed_this_turn = False
-    # D8: the vocabulary hint is read once per connection (operators edit
-    # the env between runs, not mid-call). Kept in scope: the turn-end
-    # transcript filter needs the same terms Whisper was biased with.
+    # D8 + PN-32 S2: both hints are read once per connection (operators
+    # edit the env between runs, not mid-call). The turn-end transcript
+    # filter must know the SAME terms Whisper was biased with, so the
+    # capture hint is built from the same locale prompt; the bare
+    # vocabulary is its anchor (a capture must repeat the prompt's own
+    # words in order AND carry a term — template-only real speech like
+    # "en español" passes).
     live_hint = live_vocabulary_hint(locale)
-    capture_hint = live_vocabulary_hint()
+    capture_hint = live_vocabulary_hint(locale)
+    capture_anchor = live_vocabulary_hint()
     session = StreamingTranscriptionSession(
         websocket,
         transcriber,
@@ -1259,7 +1312,9 @@ async def handle_call_stream(
             return
         await send_stt_notice_once()
         raw_str = (text or "").strip()
-        text_str = resolve_turn_transcript(raw_str, session.finals_text, capture_hint)
+        text_str = resolve_turn_transcript(
+            raw_str, session.finals_text, capture_hint, capture_anchor
+        )
         if text_str != raw_str:
             # Bounded, text-free: says the decision fired, never what
             # was said.

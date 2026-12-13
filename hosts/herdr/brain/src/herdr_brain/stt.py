@@ -61,12 +61,17 @@ UNAVAILABLE_HINT = (
 LIVE_NOTICE_OOM = "live_stt_fallback_oom"
 LIVE_NOTICE_MODEL_ABSENT = "live_stt_fallback_model_absent"
 
-# D8: the live engine's recognition hint — the transcription language is
-# forced to the app locale and an operator-editable list of technical
-# terms rides along as the whisper initial prompt. The default carries
-# the vocabulary this project is actually spoken about; operators
-# override it with HERDR_BRAIN_LIVE_STT_VOCABULARY (comma/space
-# separated; whitespace-only disables the hint entirely).
+# D8 + PN-32: the live engine's recognition hint — the transcription
+# language is forced to the app locale and an operator-editable list of
+# technical terms rides along inside a NATURAL SENTENCE as the whisper
+# initial prompt (default): correct accents and punctuation measurably
+# improve term recognition ("conversación", "Haz un commit y un push").
+# The default carries the vocabulary this project is actually spoken
+# about; operators override it with HERDR_BRAIN_LIVE_STT_VOCABULARY
+# (comma/space separated; whitespace-only disables the hint entirely).
+# HERDR_BRAIN_LIVE_STT_PROMPT_STYLE selects the sentence shape: unset or
+# "natural" is the default sentence; ANY other value (e.g. "legacy")
+# restores the old list phrasing without a deploy.
 DEFAULT_LIVE_VOCABULARY = ("commit", "push", "PR", "rama", "herdr", "opencode")
 LIVE_VOCABULARY_ENV = "HERDR_BRAIN_LIVE_STT_VOCABULARY"
 LIVE_PROMPT_STYLE_ENV = "HERDR_BRAIN_LIVE_STT_PROMPT_STYLE"
@@ -76,7 +81,17 @@ _MAX_VOCAB_PROMPT_CHARS = 300
 
 
 def live_vocabulary_hint(language: Optional[str] = None) -> Optional[str]:
-    """The D8 technical-vocabulary prompt for live transcription.
+    """The D8/PN-32 technical-vocabulary prompt for live transcription.
+
+    Default shape (PN-32 S1): a natural sentence in the app's language —
+    "Conversación técnica en español: <terms>." (es) / "Technical
+    conversation in English: <terms>." (en) — built from the same
+    configurable vocabulary, with accents and punctuation kept.
+    ``HERDR_BRAIN_LIVE_STT_PROMPT_STYLE`` selects the shape: unset or
+    exactly "natural" is the default sentence; any other value ("legacy"
+    et al) restores the old list phrasing ("También hablamos de …" /
+    "We discuss …"). An unknown or absent locale keeps the bare
+    space-separated term list under every style (pinned fallback).
 
     Bounded and control-character free by construction: a hostile or
     oversized env value can never blow up the whisper prompt. Returns
@@ -105,8 +120,10 @@ def live_vocabulary_hint(language: Optional[str] = None) -> Optional[str]:
     terms = cleaned[:_MAX_VOCAB_TERMS]
     if not terms:
         return None
+    style = os.environ.get(LIVE_PROMPT_STYLE_ENV)
+    natural = style is None or style == "natural"
     if language in ("es", "en"):
-        if os.environ.get(LIVE_PROMPT_STYLE_ENV) == "natural":
+        if natural:
             prefix = (
                 "Conversación técnica en español: "
                 if language == "es"
