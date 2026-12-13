@@ -451,3 +451,17 @@ class TestSearchSymlinkContainment:
         # directories are listed (type ``dir``) but never descended
         # into".
         assert entry["type"] == "dir"
+
+    def test_content_search_stops_at_the_cap(self, ws):
+        # PN-33 correction 1: the OUTER cap check must stop the
+        # fallback from opening files once the answer is full — the
+        # inner per-line check alone lets every remaining matching
+        # file append one result past the cap.
+        for i in range(5):
+            (ws / f"match{i}.txt").write_text("needle here\n", encoding="utf-8")
+        payload = workspace.search_workspace(
+            str(ws), query="needle", mode="content", limit=2
+        )
+        assert payload["available"] is True
+        assert len(payload["results"]) == 2
+        assert payload["truncated"] is True

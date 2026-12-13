@@ -626,6 +626,9 @@ def search_workspace(
                 for entry in tree.get("entries", []):
                     if entry["type"] != "file":
                         continue
+                    if len(results) >= cap:
+                        truncated = True
+                        break
                     # The shared realpath containment: a symlinked
                     # "file" (or a link chain) that resolves outside
                     # the pane root is never opened, so outside
