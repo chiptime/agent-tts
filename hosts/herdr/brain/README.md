@@ -529,6 +529,23 @@ conservative (word-boundary anchored, no false positives on look-alikes
 such as "assume"): a false positive costs one extra tap, a false negative
 costs a shell.
 
+Since PN-35 the guard **normalizes before classifying**, always in the
+direction of flagging more (an extra flag costs one tap; a missed evasion
+costs a terminal): tag-like markup (`<img …>rm -rf build`,
+`x <b>rm</b> -rf build`) is removed and the text is classified twice —
+once with each tag replaced by a space, once with it removed — and either
+view firing flags the send; quotes glued inside a word are dropped, so
+`rm '-r'f /tmp/x` reads as the `rm -rf` the shell would run; and Cyrillic
+look-alike letters are mapped to their Latin equivalents after lowercasing,
+so `sudо reboot` (Cyrillic «о») reads `sudo`. Legitimate angle brackets are
+never matched as tags — comparisons (`si a < b`, `x>y`), generics
+(`List<String>`), arrows (`<-`) and an unclosed `<` — and exact word
+matching keeps look-alikes like `sudoku` and `ѕudoku` clean. The server-side
+twin (`approval_lexicon.destructive_text_reason`, which refuses — never
+censors — a matching voice answer) runs the same normalization and stays in
+lockstep through the shared parity corpus
+(`tests/fixtures/destructive_parity_cases.json`).
+
 ### Verified sends, receipts, Stop and Steer (S12)
 
 A typed reply is no longer a blind send. Before `POST /pane/reply` types
