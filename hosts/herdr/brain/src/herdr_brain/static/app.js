@@ -2679,6 +2679,12 @@
         var subEl = document.createElement("span");
         subEl.className = "cr-sub";
         mainEl.appendChild(subEl);
+        /* PN-05 S3: the phone has no `title` — a working or blocked row
+         * paints its last turn IN the row (clipped; title keeps the
+         * full text for desktop pointers). */
+        var lastEl = document.createElement("span");
+        lastEl.className = "cr-last hidden";
+        mainEl.appendChild(lastEl);
         var harnessEl = document.createElement("span");
         harnessEl.className = "cr-harness";
         mainEl.appendChild(harnessEl);
@@ -2710,6 +2716,7 @@
       var nameNode = mainNode.firstChild;
       var subNode = nameNode.nextSibling;
       var harnessNode = mainNode.querySelector(".cr-harness");
+      var lastNode = mainNode.querySelector(".cr-last");
       if (!harnessNode) {
         harnessNode = document.createElement("span");
         harnessNode.className = "cr-harness";
@@ -2732,6 +2739,13 @@
       if (harnessNode.textContent !== harnessText) harnessNode.textContent = harnessText;
       harnessNode.setAttribute("data-harness", ((agent && agent.agent) || "").toLowerCase().trim());
       harnessNode.classList.toggle("hidden", !harnessText);
+      /* PN-05 S3: the in-row context — verbatim last-turn text on
+       * working and blocked rows only; every other state hides it. */
+      var lastText = agent.last_turn && typeof agent.last_turn.text === "string"
+        ? agent.last_turn.text : "";
+      var showLast = (status === "working" || status === "blocked") && !!lastText;
+      if (lastNode.textContent !== lastText) lastNode.textContent = lastText;
+      lastNode.classList.toggle("hidden", !showLast);
       if (hostNode && hostNode.textContent !== hostText) hostNode.textContent = hostText;
       if (hostNode) hostNode.classList.toggle("hidden", !hostText);
       if (statusNode.className !== pillCls) statusNode.className = pillCls;

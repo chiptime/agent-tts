@@ -159,7 +159,7 @@ EXPECTED_DIGESTS = {
     # body.detail.reason (probe-verified wire shape) and app.js
     # re-applies the unavailable row state on same-fingerprint
     # repaints; app.js + dialogs.js re-pinned.
-    "/": "c26ecc0567104981fe96d6734fe80266634c91990a6bd5f2d914084967d7b546",
+    "/": "e1969c0ec60e4fdb7ec41dbeef2e8ff8aef35a6f8aaa9775b0f96c065f6d0af1",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -213,7 +213,7 @@ EXPECTED_DIGESTS = {
     # after a real /herd answer and re-asserts the header state
     # otherwise (headerState.repaint) — a locale change on a locked or
     # offline device keeps its verdict instead of «sin agente».
-    "/app.js": "c4d580def54a3f7b464cbeb46af8b1e9efff50ac9e735496a788d45ea8d4f1cd",
+    "/app.js": "b644c8e56197f01844de27a6d251f5a816ce4e0ec374e5d1ec6eb6b2e9db8981",
     "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",

@@ -348,3 +348,96 @@ def test_a_403_switch_still_offers_pairing_and_names_the_lock(karaoke_app):
     expect(settings).not_to_have_attribute("inert", "")
     assert "open" in (settings.get_attribute("class") or ""), (
         settings.get_attribute("class"))
+
+
+# ── S3: rows carry their context without hover ──────────────────────────
+#
+# The sheet rows keep the last turn behind `title` — which does not
+# exist on a phone. Working and blocked rows now paint a clipped
+# in-row excerpt of the verbatim last-turn text; the full text still
+# rides the existing `title` for desktop pointers.
+
+LONG_TURN = ("Estoy refactorizando el módulo de audio y también revisando "
+             "los tests de streaming antes de abrir el cambio a revisión")
+
+HERD_WITH_CONTEXT = [
+    {
+        "pane_id": "w1:p1", "agent": "opencode", "agent_status": "working",
+        "title": "OC | refactor", "cwd": "/repo",
+        "session_id": "00000000-1111-2222-3333-444444444444", "focused": True,
+        "last_turn": {"text": LONG_TURN},
+    },
+    {
+        "pane_id": "w1:p2", "agent": "claude", "agent_status": "blocked",
+        "title": "Claude | pregunta", "cwd": "/repo",
+        "session_id": "00000000-1111-2222-3333-444444444445", "focused": False,
+        "last_turn": {"text": "¿Confirmo el borrado de la rama vieja?"},
+    },
+    {
+        "pane_id": "w1:p3", "agent": "codex", "agent_status": "idle",
+        "title": "Codex | espera", "cwd": "/repo",
+        "session_id": "00000000-1111-2222-3333-444444444446", "focused": False,
+        "last_turn": {"text": "Listo, sin cambios pendientes"},
+    },
+]
+
+
+def _load_sheet(karaoke_app, herd=HERD_WITH_CONTEXT):
+    harness = karaoke_app()
+    harness.respond("/herd", herd)
+    harness.respond("/view", IDLE_VIEW, query=("pane_id",))
+    harness.respond("/session/roots", {
+        "roots": [], "recents": [], "spaces": [], "harnesses": [],
+        "mux": {"name": "herdr", "children": ["herdr"]},
+    })
+    harness.page.emulate_media(reduced_motion="reduce")
+    page = harness.load().page
+    page.set_viewport_size(VIEWPORT)
+    page.locator("#pane-picker").click()
+    expect(page.locator("#conv-list")).to_be_visible()
+    return harness, page
+
+
+def test_working_and_blocked_rows_show_the_last_turn_in_row(karaoke_app):
+    """S3: working and blocked rows paint the verbatim last turn inside
+    the row, clipped (ellipsis), while the full text stays on title."""
+    _, page = _load_sheet(karaoke_app)
+
+    for pane, own_text in (("w1:p1", LONG_TURN),
+                           ("w1:p2", "¿Confirmo el borrado de la rama vieja?")):
+        row = page.locator(f'#conv-list .conv-row[data-pane="{pane}"]')
+        excerpt = row.locator(".cr-last")
+        expect(excerpt).to_be_visible()
+        clip = page.evaluate(
+            """() => {
+              const el = document.querySelector(
+                '#conv-list .conv-row[data-pane="w1:p1"] .cr-last');
+              return {text: el.textContent,
+                      clipped: el.scrollWidth > el.clientWidth,
+                      overflow: getComputedStyle(el).textOverflow};
+            }"""
+        )
+        assert clip["text"].startswith("Estoy refactorizando"), clip
+        assert clip["clipped"] and clip["overflow"] == "ellipsis", clip
+        title = row.get_attribute("title")
+        assert own_text in title, title[:120]
+
+    blocked = page.locator('#conv-list .conv-row[data-pane="w1:p2"]')
+    assert "¿Confirmo el borrado de la rama vieja?" in blocked.get_attribute("title")
+
+
+def test_idle_rows_keep_no_excerpt_and_rows_survive_repaints(karaoke_app):
+    """S3: an idle row shows no excerpt (the spec names working and
+    blocked), and a repainted working row keeps its excerpt — the 5s
+    poll must never drop it."""
+    harness, page = _load_sheet(karaoke_app)
+
+    idle = page.locator('#conv-list .conv-row[data-pane="w1:p3"]')
+    assert idle.locator(".cr-last").is_hidden()
+
+    # A repaint with the same payload keeps the excerpt painted.
+    harness.respond("/herd", HERD_WITH_CONTEXT)
+    page.wait_for_timeout(300)
+    working = page.locator('#conv-list .conv-row[data-pane="w1:p1"]')
+    expect(working.locator(".cr-last")).to_be_visible()
+    assert LONG_TURN in (working.get_attribute("title") or "")
