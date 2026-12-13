@@ -28,6 +28,7 @@ Never hide a failing required command: report `partial` with the exact failure.
 ## Limits and governance
 - **Allowed edit surfaces**: exactly the paths listed in your milestone brief. If you need another path, stop and report `question` to the lead with the exact path and the reason; never widen your surface on your own.
 - Never edit `odd/roadmaps/parity-next/ROADMAP.md`, and never edit files outside your worktree. No merge to `main`, no push, no service restart, no `tailscale`, never trigger a live call.
+- Commit only OUTSIDE the operator's working hours (Mon-Thu 09:00-19:00, Fri 08:00-16:00; weekends and the rest have no window). The repository is public and the lead pushes `main` as milestones land: a commit dated inside the window forces a history rewrite before the push. If your session runs inside the window on a weekday, leave your work committed-ready but uncommitted, say so in your report, and the lead commits it when the window closes.
 - Keep the configured model of your session; ask the lead for any escalation.
 
 ## Independent verifier
