@@ -1,6 +1,6 @@
 # AU-05 — Terminal, historial, respuestas y launchers (fichas 05 y 06)
 
-Worker `au-term` · 2026-12-11 · base `main` HEAD `684d16a` · read-only audit (C1).
+Worker `au-term` · 2026-12-11 · base `main` HEAD `842c85a` · read-only audit (C1).
 Fichas: `docs/paridad/05-vista-terminal-e-historial.md`, `docs/paridad/06-respuestas-rapidas-comandos-y-launchers.md`.
 Verification runs (the 3 allowed): `PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest tests/test_mirror.py tests/test_history_page.py -q` → **15 passed in 1.30s**; `node --test tests/js/history.test.js tests/js/history-cadence.test.js tests/js/dock.test.js` → **37 pass, 0 fail (3.06s)**; `.venv/bin/python -m pytest tests/test_operator_config.py -q` → **40 passed in 0.55s**. All from `hosts/herdr/brain`.
 

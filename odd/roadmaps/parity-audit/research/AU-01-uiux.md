@@ -1,6 +1,6 @@
 # AU-01 — UI/UX transversal de la PWA (research, read-only)
 
-Worker `au-uiux` · 2026-12-11 · base `main` `684d16a` (working tree HEAD at audit time; live service runs older PC-07-less build). All paths relative to `hosts/herdr/brain/src/herdr_brain/static/` unless noted. Lead-measured defects (34×403 boot, "conectando…" stuck, pairing at y=890, `qr` without QR) are NOT re-measured; only their code causes are noted where new.
+Worker `au-uiux` · 2026-12-11 · base `main` `842c85a` (working tree HEAD at audit time; live service runs older PC-07-less build). All paths relative to `hosts/herdr/brain/src/herdr_brain/static/` unless noted. Lead-measured defects (34×403 boot, "conectando…" stuck, pairing at y=890, `qr` without QR) are NOT re-measured; only their code causes are noted where new.
 
 ## A. Status
 
@@ -32,7 +32,7 @@ PWA-facing promises extracted from the 16 fichas ("Diseño propuesto" + "Criteri
 | 22 | 11 fase 2 — `serve`/`unserve` register front-door.json; `qr` prints scannable QR | PARTIAL | `ops_cli.py:240-253` prints manual tailscale commands (no front-door registry — grep `front-door` in src/bin: none); `ops_cli.py:257-274` prints URL + stdlib-only apology, no QR (lead observed) |
 | 23 | 11 fase 3 — deep link `/pane/{id}` 302 + `?pane_id=` preselect | DONE | `server.py:5793-5800`, `app.js:548` (`deepLinkPane`) |
 | 24 | 15 — model switch from PWA (conv-sheet action + picker card via modal poll) | PARTIAL | Built (`app.js:10561-10701`, F7d modal poll `:10592-10615`) but failure path is silent (see B5); ficha 15 leaves real-device/harness validation open |
-| 25 | 16 — Stop with dialog open refuses with explicit reason in PWA | DONE | ficha 16 L11 (`84de350`, i18n en/es); `stopButtonModel` disables without `can_stop` (`app.js:2900-2918`) |
+| 25 | 16 — Stop with dialog open refuses with explicit reason in PWA | DONE | ficha 16 L11 (`09dc009`, i18n en/es); `stopButtonModel` disables without `can_stop` (`app.js:2900-2918`) |
 | 26 | 16 — Steer (PWA) | PARTIAL | Works via hidden 600 ms long-press on Enviar (`app.js:3046-3063`); no visible control (see B2) |
 | 27 | 07 crit.3 — PWA explains unsupported mux surfaces instead of erroring | DONE | `renderSpaces` unsupported note `app.js:1202-1209`; keypad fallback `app.js:2942-2951` |
 | 28 | POST-13B — support-report card after 3 failed sends | DONE | `index.html:3986-3991`, `send-track.js` streak, parity-post ROADMAP:61 (PASS S1–S6) |

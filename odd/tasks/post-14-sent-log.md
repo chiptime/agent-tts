@@ -1,7 +1,7 @@
 # POST-14 — Registro de líneas de shell enviadas (`sent_log.py`, `GET/DELETE /sent`)
 
 - **Objetivo:** Registro separado de `audit.py` que conserva las líneas enviadas a panes (respuestas, recetas, launchers, sesiones) en `sent.jsonl` con su propio ciclo de vida (retención 7 días, borrado explícito), enmascarado C1 antes de persistir/truncar, y exposición `GET /sent?pane_id=&limit=` + `DELETE /sent[?pane_id=]` (write-gated + auditado).
-- **Rama:** `feat/post-14-sent-log` (base `a77e667`) · worktree `/home/bruno/Code/personal/agent-tts-worktrees/post-14-sent-log`
+- **Rama:** `feat/post-14-sent-log` (base `847e5f5`) · worktree `/home/bruno/Code/personal/agent-tts-worktrees/post-14-sent-log`
 - **Estrategia de entrega:** work-unit commits en la rama; sin push ni merge (política del roadmap).
 - **Test runner:** `cd hosts/herdr/brain && uv run --extra dev python -m pytest tests/test_sent_log.py` → suites C4: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e` + `uv run --extra dev ruff check src/ tests/`.
 - **Nota:** los docs referenciados `docs/paridad/13-fases-posteriores.md` y `docs/paridad/fases-posteriores/13-lineas-enviadas.md` NO existen en este worktree ni en su historia git; el §2 del brief del lead es la especificación de facto.
@@ -22,7 +22,7 @@
 - **T2** (S5,S6) — construcción de `SentLog` en `create_app` + enganches de registro en las rutas de `server.py` (inline) — DONE: reply (crew+local, draft excluido), keys (crew+local), dialog (texto/label/choices), preset, launch (`command_line`), session new/resume.
 - **T3** (S4) — línea en `_WRITE_RULES` de `access.py` + ruta `DELETE /sent` (inline) — DONE: una entrada `("DELETE", re.compile(r"^/sent$"))`, idempotente, auditada `sent.delete`.
 - **T4** (S3) — ruta `GET /sent` (inline) — DONE: newest-first, limit 1..500, filtro pane, remasking en salida.
-- **T5** (S7) — tests RED→GREEN, suites C4 y `ruff` (inline) — DONE: RED observado (ModuleNotFoundError), GREEN 44/44 `test_sent_log.py`; enfocadas 325 passed; C4 completa **5187 passed** + 1 fail preexistente en base (`test_security_access_regressions::test_an_accepted_encoded_query_token_is_redacted`, KeyError uvicorn `raw_path`, verificado idéntico en `a77e667`) + 9 errors preexistentes `test_mux_zellij_live` (shim zellij/mise, baseline del roadmap); `ruff` (F,RUF) limpio en archivos nuevos.
+- **T5** (S7) — tests RED→GREEN, suites C4 y `ruff` (inline) — DONE: RED observado (ModuleNotFoundError), GREEN 44/44 `test_sent_log.py`; enfocadas 325 passed; C4 completa **5187 passed** + 1 fail preexistente en base (`test_security_access_regressions::test_an_accepted_encoded_query_token_is_redacted`, KeyError uvicorn `raw_path`, verificado idéntico en `847e5f5`) + 9 errors preexistentes `test_mux_zellij_live` (shim zellij/mise, baseline del roadmap); `ruff` (F,RUF) limpio en archivos nuevos.
 - **T6** (S1–S7) — pasada de verificador independiente (`odd-verifier`) y acta con veredicto por `S#` (delegado) — DONE: ronda 1 (`gentle-ai-verify`, sesión `ses_dc47ab0e9ffeL5kke5ysnKdg0x`) sobre `d6f9f92`: 3 defectos reproducibles (cap 2001, fila malformada con `line` no-string vaciaba `read()`, límites 422 en vez de clamp) → corregidos en `94e3469` con tests de regresión; recheck acotado verde (ver acta).
 
 ## Verification (acta odd-verifier)
@@ -32,7 +32,7 @@
 - **Recheck acotado (post-corrección)**:
   - `pytest tests/test_sent_log.py` → **45 passed**.
   - Enfocadas (`test_sent_log` + `test_audit_routes` + `test_access` + `test_access_gate` + `test_operator_routes` + `test_session_routes`) → **326 passed**.
-  - C4 completa (`tests/ --ignore=tests/browser --ignore=tests/e2e`) → **5197 passed**, único fail el baseline preexistente `test_security_access_regressions::test_an_accepted_encoded_query_token_is_redacted` (KeyError uvicorn `raw_path`; verificado idéntico en base `a77e667`).
+  - C4 completa (`tests/ --ignore=tests/browser --ignore=tests/e2e`) → **5197 passed**, único fail el baseline preexistente `test_security_access_regressions::test_an_accepted_encoded_query_token_is_redacted` (KeyError uvicorn `raw_path`; verificado idéntico en base `847e5f5`).
   - `uvx ruff check --select F,RUF` sobre `sent_log.py`, `access.py`, `test_sent_log.py` → **All checks passed**.
 - **Veredictos finales por S#** (con la corrección aplicada y evidencia observada):
   - **S1: PASS** — mask→collapse→cap verificado (PEM multilínea dentro y fuera del corte deja 0 bytes crudos; provider keys con hint; cap ≤2000; 0600/0700 + retighten; rotación `.1` única sin `.2`; orden fijo `{ts, kind, pane_id, device?, line}`).
@@ -40,7 +40,7 @@
   - **S3: PASS** — `classify("GET","/sent")=="read"`; device-gated con pairing (403 `DEVICE_NOT_PAIRED` sin token, atribución con token); newest-first + filtro pane; `limit` clampeado 1..500; remasking en salida; corruptas saltadas.
   - **S4: PASS** — diff de `access.py` = exactamente la entrada `DELETE ^/sent$` (+comentario); `check_access`/`guard`/`audit.py` intactos; DELETE idempotente, pane-filtrable, total borra `.1`; auditado `sent.delete`.
   - **S5: PASS** — hooks solo en rutas aprobadas y solo en outcomes exitosos (draft `typed_not_submitted` excluido, 404/409/502 sin registro); sin hooks en permission/hook-perms/msg/ask/stop/receipts; la advertencia "parcial" del R1 queda cubierta por los 10 tests de ruta de `test_sent_log.py` (crew incluido en reply/keys/dialog a nivel diff) — el matiz crew-e2e completo queda como verificación de integración posterior.
-  - **S6: PASS** — `sent.jsonl` propio; `git diff a77e667..HEAD` toca solo los 5 archivos autorizados; `static/`, `tools.py`, `ROADMAP.md`, `audit.py` intactos.
+  - **S6: PASS** — `sent.jsonl` propio; `git diff 847e5f5..HEAD` toca solo los 5 archivos autorizados; `static/`, `tools.py`, `ROADMAP.md`, `audit.py` intactos.
   - **S7: PASS** — TDD con RED observado (ModuleNotFoundError pre-implementación); 45 tests; suites C4 separadas verdes; ruff limpio.
 - **Gaps/riesgos conocidos**: (1) envíos de voz vía tool-calls del agente (`BrainTools` sin ruta) quedan fuera (D1, gap documentado); (2) PWA aún no consume `GET/DELETE /sent` (API-only en este hito; cualquier UI futura es otro hito con C2/C3); (3) `test_mux_zellij_live` y el fail de uvicorn son baseline ambiental, no regresiones; (4) la rotación `.1` única descarta la generación vieja en cada re-rotación (diseño audit.py aprobado) — el log cubre ~5 MB recientes, la retención de 7 días es el ciclo de vida real.
 

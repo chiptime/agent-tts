@@ -3,7 +3,7 @@
 Roadmap: `odd/roadmaps/parity-next/ROADMAP.md`. The operator approved the roadmap and wave 1 on 2026-12-11: the defaults in these briefs ARE the approved plan. Start now; no plan approval is needed in your tab. If a REAL product ambiguity appears, stop and report `question` to the lead.
 
 ## Your environment
-- You work ONLY inside your own worktree on your own branch (both named in your milestone brief), based on `main` @ `684d16a`. Never touch the main checkout `/home/bruno/Code/personal/agent-tts`: its `hosts/herdr/brain/.venv` runs the live `herdr-brain.service`, so never run `uv sync` or `uv run` there.
+- You work ONLY inside your own worktree on your own branch (both named in your milestone brief), based on `main` @ `842c85a`. Never touch the main checkout `/home/bruno/Code/personal/agent-tts`: its `hosts/herdr/brain/.venv` runs the live `herdr-brain.service`, so never run `uv sync` or `uv run` there.
 - First run inside your worktree: `cd hosts/herdr/brain && uv sync --extra dev` (a fresh worktree has no venv). If a test needs the engine: `cd engine && uv sync`.
 - CodeGraph: if you use it, initialize your worktree's own index with `gentle-ai codegraph init --cwd <your worktree>`; never copy or link another checkout's `.codegraph/`.
 - Test scratch (temp dirs, caches, `HOME`/`TMPDIR` overrides) stays outside the worktree in a `mktemp -d` directory. Report that path to the lead; never leave scratch inside the worktree.

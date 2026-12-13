@@ -1,7 +1,7 @@
 # POST-05 — Superficie GLSDK / sesiones sin pantalla `/sdk/v1`
 
 Objetivo: superficie programática versionada `/sdk/v1` sobre el brain daemon + subcomando
-`herdr-brain sdk` para operar el rebaño sin PWA. Rama `feat/post-05-sdk` (base `main` @ `975c1ac`).
+`herdr-brain sdk` para operar el rebaño sin PWA. Rama `feat/post-05-sdk` (base `main` @ `2651600`).
 Entrega: work-unit commits en la rama (sin merge/push/PR). Test runner: `PYTHONPATH=<wt>/hosts/herdr/brain/src /home/bruno/Code/personal/agent-tts/hosts/herdr/brain/.venv/bin/python -m pytest` desde `hosts/herdr/brain/`.
 
 ## Specs
@@ -131,7 +131,7 @@ ni stdio en V1, no JSON-RPC, los MISMOS handlers de FastAPI re-registrados bajo 
   test_approval + test_approval_ntfy + test_audit_routes + test_server + test_cutover): **413
   passed, 0 failed**; suite completa previa a la corrección: 4888 passed / 0 failed. Lint: ruff
   F,E9 limpio en sdk.py/ops_cli.py/access.py/test_sdk.py (los 6 hallazgos de server.py
-  preexisten en base `975c1ac`); `bash -n` del bin OK. JS tests no aplican (cero cambios de
+  preexisten en base `2651600`); `bash -n` del bin OK. JS tests no aplican (cero cambios de
   JS/static).
 
 ## Log
@@ -189,4 +189,4 @@ ni stdio en V1, no JSON-RPC, los MISMOS handlers de FastAPI re-registrados bajo 
   Re-verificación: test_sdk.py 43/43 + test_access + test_audit + test_access_gate +
   test_approval + test_approval_ntfy + test_audit_routes + test_server + test_cutover = **413
   passed, 0 failed**; ruff F,E9 limpio en sdk.py/ops_cli.py/access.py/test_sdk.py (los 6
-  hallazgos de server.py preexisten en base `975c1ac`); `bash -n` del bin OK.
+  hallazgos de server.py preexisten en base `2651600`); `bash -n` del bin OK.

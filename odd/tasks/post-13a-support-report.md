@@ -5,7 +5,7 @@ status, recent errors/failed receipts/audit events) behind a read-gated
 `GET /support/report?pane_id=` route, everything masked (C1) before truncating and
 before returning. Nothing ever leaves the machine. Doc 13 §12, fleet `parity-post`
 worker `supreport`.
-**Branch:** `feat/post-13a-support-report` (base `c3225fd`) · **Delivery:** one
+**Branch:** `feat/post-13a-support-report` (base `bad526a`) · **Delivery:** one
 work-unit commit, then lead launches the independent verifier — **verified**:
 supreport-v **PASS S1-S5** (2026-12-08, see L4).
 **Test runner:** from `hosts/herdr/brain/`: `uv run --extra dev python -m pytest
@@ -47,7 +47,7 @@ doctor/launcher/resolve/systemd tests).
 - **T3** — C4 separate: full unit/API suite + ruff clean · S1-S5 · inline ·
   ✅ suite **5245 passed / 1 failed** (the 1 failure,
   `test_an_accepted_encoded_query_token_is_redacted`, is pre-existing on
-  base `c3225fd` — verified via `git stash` differential, root cause
+  base `bad526a` — verified via `git stash` differential, root cause
   `KeyError: 'raw_path'` in `uvicorn/protocols/utils.py`, unrelated to
   this diff); ruff advisory (E4/E7/E9/F on the two new files) **All
   checks passed**
@@ -59,7 +59,7 @@ doctor/launcher/resolve/systemd tests).
 - **L1** (2026-12-08, verbatim): "[herdr-fleet parity-post -> supreport] Hito
   **POST-13 Fase A (Backend de reporte de problemas — `GET /support/report?pane_id=`,
   doc 13 `#12`)** en worktree `/home/bruno/Code/personal/agent-tts-worktrees/
-  post-13a-support-report`, rama `feat/post-13a-support-report` (base `c3225fd`).
+  post-13a-support-report`, rama `feat/post-13a-support-report` (base `bad526a`).
   Alcance (100% backend — Fase B PWA ira tras POST-11, NO toques `static/`)...
   Flujo: 1) Investiga primero en solo lectura y presenta al operador... 2) Tras
   aprobacion del operador, implementa con ODD/TDD, corre C4 separado y reporta

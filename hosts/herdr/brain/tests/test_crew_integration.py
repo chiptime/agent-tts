@@ -687,7 +687,7 @@ class TestRemoteSteerAndReceipts:
         assert listed[0]["outcome"] == "typed_not_submitted"
 
     # ── the independent verifier's adversarial probes, adopted as
-    # ── regression tests (verifier PASSED 05870f5 8/8)
+    # ── regression tests (verifier PASSED db80849 8/8)
 
     def _real_tools_owner(self, mux):
         """A tools double whose verified reply and draft follow-ups run

@@ -1,6 +1,6 @@
 # AU-08 — Crew, migration/cut and 1.24.2 delta (fichas 10, 11, 12)
 
-Worker `au-crew` · 2026-12-11 · base `main` @ `684d16a` · STRICTLY READ-ONLY audit (contract C1: this file is the only artifact written).
+Worker `au-crew` · 2026-12-11 · base `main` @ `842c85a` · STRICTLY READ-ONLY audit (contract C1: this file is the only artifact written).
 Scope: `docs/paridad/10-federacion-multi-maquina.md`, `11-migracion-y-corte.md`, `12-delta-referencia-1.24.2.md`, `docs/paridad/auditoria-2026-11-18/07-operativo-y-corte.md`, `docs/paridad/ROADMAP.md` "Operativo" (lines 326–331).
 
 Verification runs used (2 of the ≤3 allowed):
@@ -31,7 +31,7 @@ Verification runs used (2 of the ≤3 allowed):
 | 18 | F12 · deltas incorporated: files/git, offline replica, tool calls, sent log, metrics, quotas, reports | PARTIAL | Built since: files/git UI (T4), sent lines log `sent_log.py` + `GET/DELETE /sent` (`server.py:4571,4592`), quotas `quotas.py` (+ prewarm `server.py:1492-1497`), reports `reportstore.py`, machine load `loadmon.py:60-78` + `/load`,`/load/history` (`server.py:2187,2197`). Still open per the box's own note: offline IndexedDB replica (no `indexedDB` anywhere in `static/`), structured tool calls in history (no tool-call shape in `transcript_readers/base.py`), metrics. |
 | 19 | F12 · send receipts + Stop/Steer | DONE | `send_receipts.py`, `POST /pane/stop` (`server.py:4157`), receipts routes (`server.py:3987-4144`); ficha's 90-passed T4; crew reply carries a steer flag (`crew/client.py:276-280`). |
 | 20 | F12 · languages / keyboard editor / extra mux adapters | PARTIAL | Mux ✓ (334 passed per ficha + composite/zellij/tmux tests in tree); languages ✗ 2 of 12 (`static/i18n/` = `en.js`,`es.js`); visual keyboard editor ✗ — operator TOML presets only (`operator_config.py:370,164`). |
-| 21 | F12 · delta re-comparison over the F7 tree | DONE | Recorded in the ficha (2026-12-10, `main` @ `d4672ce`). |
+| 21 | F12 · delta re-comparison over the F7 tree | DONE | Recorded in the ficha (2026-12-10, `main` @ `55a6519`). |
 | 22 | OP · re-subscribe devices to brain push | EXTERNAL | 0 subscriptions (`07-operativo §2`); doctor reports the count honestly (`doctor.py:246-251`). Operator action. |
 | 23 | OP · fix tts-plugin `WEB_URL` + deep-link test | EXTERNAL (code DONE) | Deep-link chain fully built: `${WEB_URL%/}/pane/${id}` or `{pane_id}` template (`tts-plugin/bin/herdr-tts:2617-2623`) → `GET /pane/{id}` 302 (`server.py:5793-5809`) → PWA boot param (`app.js:544-550`). Only the stored VALUE is wrong (`07-operativo §3`) — operator edit. |
 | 24 | OP · validate crew with two machines | EXTERNAL | Same as row 5. |
@@ -70,7 +70,7 @@ Totals: DONE 9 · PARTIAL 6 · NOT_DONE 3 · EXTERNAL 8 · OBSOLETE 0 · UNVERIF
 - Push on a real phone: 0 subscriptions; the VAPID-copy same-origin subscription-migration hypothesis (ficha 11 Fase 6) is untested on any device.
 - Deep link from a real ntfy notification (value points at the wrong host, `07-operativo §3`).
 - Rollback rehearsal (ficha 11 AC8).
-- Live-service deployment note: `dialogs/adapters/claude.py` (PC-07, `43edd14`) is on `main` but the running `herdr-brain.service` predates it until a restart (lead's known context).
+- Live-service deployment note: `dialogs/adapters/claude.py` (PC-07, `1ed507c`) is on `main` but the running `herdr-brain.service` predates it until a restart (lead's known context).
 
 **(3) Deferred by operator decision** (L7 table `docs/paridad/ROADMAP.md:344-357` + "Fases posteriores" `:334-336`, doc 13)
 - Offline IndexedDB chat replica; structured tool-call history; metrics.

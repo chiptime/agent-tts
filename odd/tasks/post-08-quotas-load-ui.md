@@ -3,7 +3,7 @@
 **Objective**: Two clean status cards ("Cuotas de IA" + "Carga del host") inside the
 Ajustes (⚙) sheet, fetched strictly on-demand when the sheet opens (the
 `pushUI.refresh()` pattern, via `readFetch`), zero new header buttons.
-**Branch**: `feat/post-08-quotas-load-ui` (base `main` @ `48684b1`)
+**Branch**: `feat/post-08-quotas-load-ui` (base `main` @ `421e5eb`)
 **Delivery strategy**: `ask-on-risk` (local work-unit commits; push/PR forbidden by brief)
 **Test runner**: `node --test "tests/js/*.test.js"` + Playwright browser suite
 (`PYTHONPATH=<wt>/hosts/herdr/brain/src <main-checkout>/.venv/bin/python -m pytest tests/browser/...`),
@@ -77,7 +77,7 @@ always in SEPARATE processes, always from `hosts/herdr/brain/`.
   `parity-post -> quotasui`): «## 1. Contexto / Origen — Hito **POST-08
   (Pantallita / tarjetas PWA *on-demand* para Cuotas `GET /quotas` y Carga de
   máquina `GET /load`)** del roadmap `odd/roadmaps/parity-post/ROADMAP.md`
-  (tipo: `feature`). Rama base `main` (`48684b1`); rama asignada
+  (tipo: `feature`). Rama base `main` (`421e5eb`); rama asignada
   `feat/post-08-quotas-load-ui»`. Contratos: C1 textContent-only, C2 re-pin
   `EXPECTED_DIGESTS` tras cualquier cambio de bytes en `static/` (salvo
   `sw.js`), C3 fail-closed ante fetch no declarado en arranque — PROHIBIDO
@@ -122,6 +122,6 @@ always in SEPARATE processes, always from `hosts/herdr/brain/`.
   `pytest tests/browser` 483 passed / 6 skipped / **4 failed — the
   pre-existing `test_pane_keys` + `test_pane_keys_races` failures,
   proven pre-existing by re-running them at `8c3732a` (my module
-  commit, inert at runtime ≡ base `48684b1` behavior) where they fail
+  commit, inert at runtime ≡ base `421e5eb` behavior) where they fail
   identically while the theme/shell trio passes**. Digests re-pinned:
   `/`, `/app.js`, `/settings.js`, `/i18n/es.js`, `/i18n/en.js`.

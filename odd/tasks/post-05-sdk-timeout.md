@@ -1,7 +1,7 @@
 # POST-05: `herdr-brain sdk ask` timeout
 
 Objective: stop `herdr-brain sdk ask` from timing out on conversational turns that exceed the 30 s fast-verb budget — per-verb defaults (120 s for `ask`), an optional `--timeout` flag on every sdk verb, strict validation, propagation to `_sdk_http_request`.
-Branch: `fix/post-05-sdk-timeout` (base `main` @ `c3225fd`) · Delivery: single work-unit commit on the feature branch, then fleet verifier · Test runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest` (unit/API separated from browser/e2e per C4).
+Branch: `fix/post-05-sdk-timeout` (base `main` @ `bad526a`) · Delivery: single work-unit commit on the feature branch, then fleet verifier · Test runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest` (unit/API separated from browser/e2e per C4).
 
 ## Specs
 

@@ -6,7 +6,7 @@ tap gesture (vanilla Pointer Events) + accessible equivalents (picker, ✕, Ctrl
 collapse/expand it; the mobile flow (<768px) stays byte-identical. When the rail is
 expanded, the POST-07 REV2 760px card centers in the READING COLUMN; collapsing
 restores the exact legacy (viewport-centered) geometry.
-**Branch**: `feat/post-03-adaptive-layout` (base `main` @ `fb8bd28`)
+**Branch**: `feat/post-03-adaptive-layout` (base `main` @ `c76a578`)
 **Delivery strategy**: `ask-on-risk` (local work-unit commits; push/PR forbidden by brief)
 **Test runner**: `node --test "tests/js/*.test.js"` + Playwright browser suite
 (`PYTHONPATH=<wt>/hosts/herdr/brain/src <venv python> -m pytest tests/browser/...`),
@@ -96,9 +96,9 @@ always in SEPARATE processes, always from `hosts/herdr/brain/`.
 
 - JS suite (C4, own process, from `hosts/herdr/brain`): `node --test tests/js/*.test.js` → **863 passed, 0 failed** (rail.test.js 15/15 inside).
 - Playwright (C4, own process): focused contracts → `test_cockpit_dock_layout.py` 2/2 (with the approved D2 column-center update), `test_resume_sheet_safety.py` 4/4 (class semantics intact at 1280×720), `test_crew_herd_pwa.py` ✓, `test_pwa_shell.py` ✓, `test_operator_dock.py` ✓, `test_conv_sheet_spaces_layout.py` ✓ (390×844 mobile), `test_status_cards.py` ✓, `test_agent_tabs.py` ✓ (80 passed combined), `test_desktop_call.py` **3/3** (floating call intact), `test_karaoke_harness.py` **12/12** (digests exact), `test_adaptive_layout.py` **8/8** (new matrix).
-- Full `tests/browser`: **491 passed / 6 skipped / 5 failed**. Differential: the SAME 5 fail at base `fb8bd28` (scratch worktree `tmp-post03-base`, removed after) — `test_pane_keys_races.py` ×3, `test_pane_keys.py::test_a_focus_poll_cannot_answer_a_different_visible_dialog`, `test_live_engine.py::test_socket_failure_falls_back_to_servidor_with_banner` — **pre-existing, zero POST-03 regressions**.
+- Full `tests/browser`: **491 passed / 6 skipped / 5 failed**. Differential: the SAME 5 fail at base `c76a578` (scratch worktree `tmp-post03-base`, removed after) — `test_pane_keys_races.py` ×3, `test_pane_keys.py::test_a_focus_poll_cannot_answer_a_different_visible_dialog`, `test_live_engine.py::test_socket_failure_falls_back_to_servidor_with_banner` — **pre-existing, zero POST-03 regressions**.
 - C3 guard: the karaoke harness asserts `blocked_requests == expected_blocks` on every test (fail-closed); boot adds no fetches (`applyRailState` only toggles class/inert).
-- Structural readback at head `3df1d0a` (`git diff fb8bd28..HEAD`): 7 files, ALL inside the owned zone; `sw.js` and `tests/browser/pwa_static.py` zero-diff (no new static file, no PWA_STATIC_NAMES change); zero `fetch(` additions in the app.js diff; sha256 of index.html (`096480fb…7f19a`) and app.js (`1acbc600…e75d1`) match the pinned `EXPECTED_DIGESTS` exactly.
+- Structural readback at head `3df1d0a` (`git diff c76a578..HEAD`): 7 files, ALL inside the owned zone; `sw.js` and `tests/browser/pwa_static.py` zero-diff (no new static file, no PWA_STATIC_NAMES change); zero `fetch(` additions in the app.js diff; sha256 of index.html (`096480fb…7f19a`) and app.js (`1acbc600…e75d1`) match the pinned `EXPECTED_DIGESTS` exactly.
 - **Independent odd-verifier status**: the verifier subagent could NOT be dispatched from this tab — two attempts failed with the runtime's "usage limit has been reached" (provider quota, not a code failure). The worker pass above stands as worker-self-verification; the independent `odd-verifier` act remains PENDING for the lead to dispatch (fleet header flow: "report done … so the lead dispatches verification"). No `verified` status is claimed.
 - **R1 verdict (lead-dispatched odd-verifier over `099b613`)**: FAIL with ONE blocker — **B1 (S4)**: `#pane-picker[aria-expanded]` dishonest in wide mode (only `setConvSheet` touched it; boot-wide, row-tap and breakpoint crossings left it stale). Everything else MET (S1–S3, S5–S9, JS 863/863, 39/39 Playwright, digests exact) + one optional improvement (1440×900 in the S7 matrix).
 - **R2 (B1 fix, worker pass)**: `syncPickerAria()` now owns the attribute — wide mirrors the RAIL (`!railCollapsed`), mobile mirrors the sheet (`convSheetOpen`); called from `setConvSheet`, `applyRailState` and the narrow branch of `onRailMqChange`. RED first: the five new assertions failed exactly on the B1 sites (6 failed / 4 passed pre-fix). GREEN after: `test_adaptive_layout.py` now 10 tests (boot-wide "true", row-tap stays "true", collapse "false", expand "true", narrow crossing "false", + the recommended 1440×900 matrix entry). Re-runs (C4, separate processes): JS **863/863**; Playwright adaptive+resume+cockpit **17/17**, karaoke digests + desktop_call + status_cards + crew + pwa_shell + operator_dock + conv_spaces + agent_tabs **88/88**. `EXPECTED_DIGESTS["/app.js"]` re-pinned (`8c905484…03a6`). Index.html untouched by R2 → its digest unchanged.
@@ -118,7 +118,7 @@ always in SEPARATE processes, always from `hosts/herdr/brain/`.
   lectura cuando el rail está abierto (restaurando geometría legacy exacta al
   colapsar; actualiza esa única aserción de POST-07 REV2). Nota: tu rama
   feat/post-03-adaptive-layout ya está actualizada por fast-forward a main
-  (fb8bd28)."
+  (c76a578)."
 - L2 (2026-11-28): Investigation findings: `/herd` poll feeds `#conv-list`
   regardless of sheet state (app.js `refreshState`) → rail costs zero fetches;
   class semantics pinned by `test_resume_sheet_safety.py` at 1280×720 → wide CSS

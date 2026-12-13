@@ -7,7 +7,7 @@ regression test asserting both the declaration and the installed version.
 Operator request (verbatim, tracker task `74871c40`): «Brain: fijar la
 version de playwright entre checkouts (main venv 1.63.0 vs worktrees
 frescos 1.65.3; pytest-playwright flota en >=0.5,<0.8)». Branch
-`fix/pin-playwright` (base `main` @ `b7ab3d4`). Delivery: work-unit commits
+`fix/pin-playwright` (base `main` @ `fdb9a74`). Delivery: work-unit commits
 on the branch (no push/PR/merge). Test runner: unit/API, browser and e2e
 `uv run --extra dev python -m pytest` in separate processes from
 `hosts/herdr/brain/`; JS `node --test tests/js/`.
@@ -73,7 +73,7 @@ on the branch (no push/PR/merge). Test runner: unit/API, browser and e2e
   `test_cancel_during_fallback_zero_further_attempts[chromium]`,
   `test_no_duplicate_submissions[chromium]`,
   `test_m3_pending.py::test_kill9_host_pending_recovers_uncertain_no_replay`)
-  were REPRODUCED IDENTICALLY on base `b7ab3d4` in a scratch worktree
+  were REPRODUCED IDENTICALLY on base `fdb9a74` in a scratch worktree
   (`pwpin-base-verify`, fresh env, unmodified pyproject; removed after)
   → pre-existing environmental, unrelated to the pin; version probe →
   **1.65.3**; `git status --short` → empty. Route: inline. ✅
@@ -101,7 +101,7 @@ on the branch (no push/PR/merge). Test runner: unit/API, browser and e2e
   1.65.3; pytest-playwright flota en >=0.5,<0.8)» — accepted with
   defaults D1-D5; implement and verify without separate approval.
 - L2 (2026-12-09 18:59 CET): fresh `uv sync --extra dev` in this worktree
-  (branch `fix/pin-playwright` @ `b7ab3d4`, unmodified pyproject)
+  (branch `fix/pin-playwright` @ `fdb9a74`, unmodified pyproject)
   resolved `playwright==1.65.3`, `pytest-playwright==0.7.2`,
   `pytest==9.2.0`; full freeze (58 packages) saved to
   `/tmp/opencode/pwpin/freeze-before.txt`. Matches the lead's recorded

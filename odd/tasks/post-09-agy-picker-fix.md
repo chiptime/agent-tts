@@ -6,7 +6,7 @@ footer), onto single-effort `GPT-OSS 120B (Medium)` (no section, no slider hint)
 or a filtered Search view (1 row, one-space `(current)`, `esc Clear search`)
 made `_detect_model_picker()` return `None` and `dialog_guard.answer_dialog`
 abort with `changed`, leaving `/model` open on `Orchestrator`.
-**Branch:** `fix/post-09-agy-picker` (base `main` @ `c3225fd`), worktree
+**Branch:** `fix/post-09-agy-picker` (base `main` @ `bad526a`), worktree
 `/home/bruno/Code/personal/agent-tts-worktrees/post-09-agy-picker-fix`.
 **Test runner:** from `hosts/herdr/brain/`, `uv run --extra dev python -m pytest
 tests/test_harness_dialogs.py` etc. (unit/API suite: `tests/ --ignore=tests/browser

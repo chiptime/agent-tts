@@ -1,7 +1,7 @@
 # AU-04 — Web Push, avisos, offline e idiomas (fichas 08 y 09)
 
 Audit of `hosts/herdr/brain` Web Push (doc 08) and PWA offline/update/i18n (doc 09).
-Base: `main` @ `684d16a`, read-only. Live service state observed from `~/.local/state/herdr-brain/`
+Base: `main` @ `842c85a`, read-only. Live service state observed from `~/.local/state/herdr-brain/`
 (reads only). Fichas: `docs/paridad/08-web-push-y-avisos.md`, `docs/paridad/09-pwa-offline-e-idiomas.md`.
 Verification runs (per `_COMMON.md`, ≤3): pytest coordinator+service 36 passed; node sw-push+sw-cache 29 pass;
 node i18n+updates 27 pass (commands and results in §Verification).

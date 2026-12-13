@@ -1,7 +1,7 @@
 # parity-audit — common brief (read fully before your scope file)
 
 Roadmap: `odd/roadmaps/parity-audit/ROADMAP.md` (milestone type `research`, STRICTLY READ-ONLY on product code).
-Repo: `/home/bruno/Code/personal/agent-tts`, branch `main`, HEAD `684d16a`. You run in the MAIN checkout: `hosts/herdr/brain/.venv` runs the live `herdr-brain.service`.
+Repo: `/home/bruno/Code/personal/agent-tts`, branch `main`, HEAD `842c85a`. You run in the MAIN checkout: `hosts/herdr/brain/.venv` runs the live `herdr-brain.service`.
 
 The operator already approved this audit in the lead thread (2026-12-11): start now, no plan approval is needed, and there is nothing to implement.
 
@@ -15,7 +15,7 @@ The operator already approved this audit in the lead thread (2026-12-11): start 
 ## Background
 - `herdr-brain` (hosts/herdr/brain: FastAPI app in `src/herdr_brain/`, vanilla-JS PWA in `src/herdr_brain/static/`, tests in `tests/`, `tests/js/`, `tests/browser/`) is replacing the reference control panel Collie v1.24.2 with FULL parity. Collie source (read-only, contract C5): `/home/bruno/.config/herdr/plugins/github/herdr.collie-1edf0e1e987e/` (see `DESIGN.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `docs/` and its web UI sources). If reads there are denied, rely on the ficha's section "Cómo lo resuelve la referencia".
 - Parity spec: `docs/paridad/` (local, git-excluded). Each ficha `NN-*.md` starts with a dated "Checks actuales" checklist, then: Resumen, Estado actual en brain, Cómo lo resuelve la referencia, Gap, Diseño propuesto para brain, Riesgos, Criterios de aceptación, Preguntas abiertas. Read the WHOLE ficha; acceptance criteria live in the historical part. `[x]` means the described check was observed for the stated base/scope; it does NOT certify the whole feature. Most boxes were marked by workers reading code: treat every box as a claim to verify.
-- Prior work: waves F0–F7 + remediation + Ola 2 + Lote 3 (`docs/paridad/ROADMAP.md`), `parity-post` (`odd/roadmaps/parity-post/ROADMAP.md`, `research/FICHA-CHECKLIST-TRIAGE.md`), `parity-close` (`odd/roadmaps/parity-close/ROADMAP.md`; PC-01..PC-09 integrated 2026-12-11). Known today: the live service started at 10:03 and lacks PC-07 (`43edd14`, `dialogs/adapters/claude.py`) until a restart.
+- Prior work: waves F0–F7 + remediation + Ola 2 + Lote 3 (`docs/paridad/ROADMAP.md`), `parity-post` (`odd/roadmaps/parity-post/ROADMAP.md`, `research/FICHA-CHECKLIST-TRIAGE.md`), `parity-close` (`odd/roadmaps/parity-close/ROADMAP.md`; PC-01..PC-09 integrated 2026-12-11). Known today: the live service started at 10:03 and lacks PC-07 (`1ed507c`, `dialogs/adapters/claude.py`) until a restart.
 - Use the `codegraph_explore` MCP tool first for code-structure questions (Read-equivalent); use grep/glob/read for docs, configs, tests and anything codegraph does not cover.
 
 ## Why this audit exists

@@ -1,6 +1,6 @@
 # Issue #1 — Retención de memoria del daemon (~1.5 GiB RSS)
 
-**Estado**: EN CURSO · **Rama**: `fix/engine-memory-retention` (base `80fbca9` sobre `main`)
+**Estado**: EN CURSO · **Rama**: `fix/engine-memory-retention` (base `3ddf1cf` sobre `main`)
 **Estrategia de entrega**: rama única, commits por work-unit (~400 líneas), sin push/PR sin autorización.
 **Runner**: `cd engine && uv run pytest` · Lint: `uv run ruff check src tests` (si aplica).
 
@@ -124,8 +124,8 @@ materializar PCM completo; (4) el replay de archivo suelta referencias transitor
   commit en `providers/kokoro.py` + `test_kokoro_provider.py` (chunking de textos
   largos): NO tocar ni commitear (restricción heredada de bloque 1.3).
 - **L3** (2026-11-16): commits por work-unit en `fix/engine-memory-retention`
-  (base `80fbca9`): `3e79f91` feat(chain) plan_chain (T1) · `3e89801` perf(daemon)
-  streaming+eviction+releases (T2, T3, T5) · `e40b450` perf(kokoro) arena off +
+  (base `3ddf1cf`): `0d83187` feat(chain) plan_chain (T1) · `fc4484a` perf(daemon)
+  streaming+eviction+releases (T2, T3, T5) · `3789f7f` perf(kokoro) arena off +
   evictable (T4, split del WIP paralelo: candidata = HEAD+feature, árbol = WIP+feature,
   diferencia verificada = solo hunks del WIP). Verificación: suite completa
   1482 passed / 13 skipped / 1 failed preexistente (`test_providers_not_rewritten`,

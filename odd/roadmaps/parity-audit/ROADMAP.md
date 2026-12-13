@@ -2,7 +2,7 @@
 
 - **Slug:** `parity-audit`
 - **Repo:** `/home/bruno/Code/personal/agent-tts`
-- **Rama base:** `main` (`684d16a`)
+- **Rama base:** `main` (`842c85a`)
 - **Fleet (`herdr-fleet`):** `parity-audit`
 - **Worktree root:** no aplica (hitos `research`, solo lectura sobre el checkout principal)
 - **Política de integración:** `manual-per-milestone` — los hitos son de investigación: no hay merge; el entregable son informes en `research/` y la auditoría consolidada en `docs/paridad/auditoria-2026-12-11/README.md`.
@@ -60,7 +60,7 @@
 - Resto en diseño (ficha 04): `preview-select`, selectores `/resume` de Codex/Muse, tarjeta `unread`, botones ←/→.
 - Pospuesto por el operador: launchers desde el móvil; Windows como host; canales stable/edge + rollback; POST-16 (UI de líneas enviadas).
 - Medido en vivo (PWA sin emparejar, 390×844): 34 errores 403 al arrancar y el polling sigue bloqueado; cabecera en «conectando…»; 403 reportados como «sin conexión»; botón «Emparejar» en y=890 con el footer tapando el aviso; `herdr-brain qr` no dibuja QR (`ops_cli.py:257-274`).
-- `herdr-brain.service` activo desde las 10:03: no incluye PC-07 (`43edd14`, 11:04) hasta reiniciar. `main` va 2 commits por delante de `origin`.
+- `herdr-brain.service` activo desde las 10:03: no incluye PC-07 (`1ed507c`, 11:04) hasta reiniciar. `main` va 2 commits por delante de `origin`.
 
 ---
 

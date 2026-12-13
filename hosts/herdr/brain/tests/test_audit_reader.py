@@ -112,7 +112,7 @@ def test_parse_entry_and_entry_matches_shapes():
 
 # ── PN-02 S4: lines the previous version wrote still read ────────────────────
 
-# The exact bytes the pre-PN-02 writer produced (base @ 5e4afa0): the
+# The exact bytes the pre-PN-02 writer produced (base @ 8908649): the
 # reader must parse and show them verbatim — masking is identity on a
 # clean line.
 PREVIOUS_LINES = (

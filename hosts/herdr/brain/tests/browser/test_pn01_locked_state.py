@@ -7,7 +7,7 @@ D1 — on a TRULY locked device (every polled read answers the pairing
 403) a locale change in Ajustes repainted the header to the hard-coded
 «sin agente»: renderHerd painted its fallback without any herd data and
 flipped the header state to ready, and the back-off then skipped the
-beat that would have corrected it (12.7 s observed at 11510ef).
+beat that would have corrected it (12.7 s observed at 64de488).
 
 D2 — the boot /devices answer renders the pairing card; landing AFTER
 the offer it rebuilt the card and detached the code input that had the

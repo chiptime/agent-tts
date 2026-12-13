@@ -1,6 +1,6 @@
 # W3-P1 — Streaming LLM and TTS Downlink (PRD-06)
 
-Branch: `feat/w3-p1-live-streaming`; base: `35a537a`; runner: pytest from `hosts/herdr/brain` (unit/API: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e`; browser and e2e in separate processes; JS: `node --test tests/js/`).
+Branch: `feat/w3-p1-live-streaming`; base: `00da1ea`; runner: pytest from `hosts/herdr/brain` (unit/API: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e`; browser and e2e in separate processes; JS: `node --test tests/js/`).
 
 ## Specs
 - S1: Streaming de tokens del LLM (GLM) en el backend durante la generación de respuesta en llamada en vivo (`live_call*` / `/ask`), aditivo sobre el contrato síncrono previo.
@@ -23,22 +23,22 @@ Branch: `feat/w3-p1-live-streaming`; base: `35a537a`; runner: pytest from `hosts
 - D4 (FR-06): falla el setup del stream o el provider ignora `stream=True` → ronda legacy whole-answer troceada al sink; muere con prefijo usable → el prefijo ES la respuesta; muere sin contenido → 1 reintento legacy.
 - D5: `StreamingSentenceSpeechProducer` (cola acotada `SPEECH_MAX_SEGMENTS`, worker propio, fases guardadas, `finish(closer)`, `abort()` sin fingir `complete`, timings FR-07). Respuesta: espera acotada `FIRST_SEGMENT_WAIT_S` por el segmento 0; `speech.{status, first_seq, first_is_final, first_sentence_ms, first_segment_ms}`.
 - D6 (cliente): `serverStreamsAsk` desde `applySharedContext`; arranque especulativo `segmentPlayer.start({first:null})` al despachar `/ask` SOLO si `inCall && speech id && !keepLiveCapture`; dedupe en la respuesta (no reinicia un player ya polleando); ramas no-delivering detienen un player especulativo.
-- D7 (S7 × audio temprano, corrección posterior a 7abc1eb): un dispatch de rejoin en vivo (`keepLiveCapture`) mantiene la captura armada durante thinking y su regla de eco exige captura abajo antes de cualquier audio → esos turnos NO reproducen temprano (D3 del PRD-06: "never cutting the speaker wins over speed"). Mientras un ask sigue generando detrás de su audio temprano, la llamada nunca rearma el micrófono: `earlyAskJob`; `ask()` rechaza un segundo turno; `onAudioEnded`/`stopAudio` devuelven la llamada a `thinking`; el finalizer del ask limpia y rearma.
+- D7 (S7 × audio temprano, corrección posterior a dbe415a): un dispatch de rejoin en vivo (`keepLiveCapture`) mantiene la captura armada durante thinking y su regla de eco exige captura abajo antes de cualquier audio → esos turnos NO reproducen temprano (D3 del PRD-06: "never cutting the speaker wins over speed"). Mientras un ask sigue generando detrás de su audio temprano, la llamada nunca rearma el micrófono: `earlyAskJob`; `ask()` rechaza un segundo turno; `onAudioEnded`/`stopAudio` devuelven la llamada a `thinking`; el finalizer del ask limpia y rearma.
 - D8 (FR-07): timings solo se guardan si el turno ya reporta timings (sin reporte nuevo para turnos que no lo tenían); el log WS (`call_stream.py`) añade `first_sentence_ms`/`first_segment_ms`.
 - Compatibilidad: dobles sin marker → ruta legacy intacta (`SentenceSpeechProducer`); `ask()` sin `sentence_sink` es byte-idéntico.
 
 ## Tasks
-- [x] T1 S1, S2 — `d98d219` (chunker), `a87d357` (llm stream), `05495f9` (producer + /ask + flag + timings), `6197fa7` (chunker: bloques blindados, C1). Route: inline.
-- [x] T2 S3, S4 — cubierto por tests en `a87d357`/`05495f9` (cancel mid-synthesis, gate + closer, disconnect, suites legacy verdes).
-- [x] T3 S5 (cliente) — `7abc1eb` (arranque especulativo, dedupe, timings, test AC1), `1cb5959` (pins `/call/context`), `e8908d9` (disciplina S7/micrófono + 2 tests browser, digest repineado).
+- [x] T1 S1, S2 — `0a1d562` (chunker), `5a86e82` (llm stream), `5765484` (producer + /ask + flag + timings), `2e3a47f` (chunker: bloques blindados, C1). Route: inline.
+- [x] T2 S3, S4 — cubierto por tests en `5a86e82`/`5765484` (cancel mid-synthesis, gate + closer, disconnect, suites legacy verdes).
+- [x] T3 S5 (cliente) — `dbe415a` (arranque especulativo, dedupe, timings, test AC1), `9b25207` (pins `/call/context`), `cd83390` (disciplina S7/micrófono + 2 tests browser, digest repineado).
 - [x] T4 — suites + reporte `done` al lead (m5). C5 verifier: pendiente de despacho del lead.
 
 ## Verification (evidence)
 - Unit: `test_live_sentence_chunker.py` 22/22; `test_live_llm_stream.py` 9/9; `test_live_streaming.py` 9/9 (×5 estable).
-- Python full suite (en 7abc1eb): 4792 pass, 2 fail = pins exactos de `/call/context` → corregidos en `1cb5959`; tras eso solo cambiaron app.js y tests → cubierto por lotes: 203 pass (`test_call_context`, `test_call_stream`, `test_live_*`, `pwa_assets`, `conversation_cancel`, `ask_split`, `speech_dispatch`) y 251 pass (chunker, llm, masking).
+- Python full suite (en dbe415a): 4792 pass, 2 fail = pins exactos de `/call/context` → corregidos en `9b25207`; tras eso solo cambiaron app.js y tests → cubierto por lotes: 203 pass (`test_call_context`, `test_call_stream`, `test_live_*`, `pwa_assets`, `conversation_cancel`, `ask_split`, `speech_dispatch`) y 251 pass (chunker, llm, masking).
 - JS: `node --test tests/js/` 812 pass.
 - Browser: karaoke fragments 50/50 (3 W3-P1: AC1 first-play antes de la respuesta; hueco entre segmentos no rearma micrófono; Detener conserva el turno y difiere el micrófono — RED observado antes del fix), harness 12/12 (digest), barge_in/desktop_call/final_handover_guard/call_turns/call_session_browser/live_handover_regression/handover_correction_interleaves/announcement_priority/glance_sentence_replay 138 pass, voice_dialog/independent_* 82 pass.
-- e2e real server + PWA (flag activo): `test_m2_stream.py` pass; `test_m4_fallback.py` 3 fail — idéntico en base `35a537a` (verificado en worktree scratch aislado; ese camino va sin llamada y es igual al de la base).
+- e2e real server + PWA (flag activo): `test_m2_stream.py` pass; `test_m4_fallback.py` 3 fail — idéntico en base `00da1ea` (verificado en worktree scratch aislado; ese camino va sin llamada y es igual al de la base).
 - `gentle-ai review mode status`: off (decidido por clone_local) → sin review nativa; assess informativo: medium, `review_due: false` (under_budget).
 
 ## Known limitations / escalated
@@ -55,5 +55,5 @@ Risk: item 3 (contratos aditivos que otros consumen: respuesta `/ask` conversati
 - L1: Hito **W3-P1 (Streaming LLM+TTS en llamada en vivo)** de Ola 3. Rama `feat/w3-p1-live-streaming` en worktree `../agent-tts-worktrees/w3-p1-live-streaming`.
 - L2 (2026-11-25): Kickoff fleet — task end-to-end en el tab. Specs S1-S5 + contratos C1-C5 según brief del lead. Design decisions registradas arriba.
 - L3 (2026-11-26): Lead confirma continuar. T1c evidence: 9/9 integración estable ×5; lote diferencial 333/333. Learned: el worker del producer marca cancelled al observar el cancel_event; el test de disconnect debe joinear el thread del producer antes de afirmar fase.
-- L4 (2026-11-26): Auditoría S3 del cliente reveló que el audio temprano rompía dos invariantes S7 (captura armada en rejoin; rearme de micrófono en el hueco entre segmentos con el ask en vuelo). Corregido en `e8908d9` con tests browser RED→GREEN. Learned: en el harness karaoke `#state-pill` queda oculto (drawer abierto) y su clase es obsoleta — usar `recognitions` y `#pause-btn` como sondas de estado. RDD off en este clone.
-- L5 (2026-11-26): Reporte `done` al lead (m5) con HEAD `e8908d9` y gaps G1-G4; luego hardening C1 del chunker (`6197fa7`) y sync de este doc.
+- L4 (2026-11-26): Auditoría S3 del cliente reveló que el audio temprano rompía dos invariantes S7 (captura armada en rejoin; rearme de micrófono en el hueco entre segmentos con el ask en vuelo). Corregido en `cd83390` con tests browser RED→GREEN. Learned: en el harness karaoke `#state-pill` queda oculto (drawer abierto) y su clase es obsoleta — usar `recognitions` y `#pause-btn` como sondas de estado. RDD off en este clone.
+- L5 (2026-11-26): Reporte `done` al lead (m5) con HEAD `cd83390` y gaps G1-G4; luego hardening C1 del chunker (`2e3a47f`) y sync de este doc.

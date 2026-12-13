@@ -1,6 +1,6 @@
 # AU-02 — Security audit: fichas 01 (auth/devices), 02 (audit log), 03 (destructive guard)
 
-Worker `au-sec` · 2026-12-11 · base `684d16a` (main) · READ-ONLY audit (C1). Contract C4: session model kept.
+Worker `au-sec` · 2026-12-11 · base `842c85a` (main) · READ-ONLY audit (C1). Contract C4: session model kept.
 
 Verification runs observed during this audit (all from `hosts/herdr/brain`, per _COMMON):
 
@@ -16,7 +16,7 @@ Verification runs observed during this audit (all from `hosts/herdr/brain`, per 
 | 2 | F01: corrupt registry fails closed (enforced, nobody authorized) | DONE | `pairing.py:276-291` (`enforced_from_registry`), `:634-640` (`enforced()`); `tests/test_access_gate.py` |
 | 3 | F01: corrupt-registry recovery O2 (backup before claim + `devices restore`) | DONE | `pairing.py:294-311,828-859,861-900`; `pairing_cli.py:321-376` (bare-name only, refuses path escape) |
 | 4 | F01: re-pair an expired device's label (PC-03) | DONE | `pairing.py:370-398` (`device_expired` + `add_device` ignores expired labels); commit `9305903` (+454 test lines) |
-| 5 | F01: push revoke + local purge (POST-11, ficha 14 box) | DONE | `pairing.py:409-507` (tombstones, TTL 30 d, cap 64); `pairing.js:146-223` (write-ahead mark, browser-local purge); commit `6ef9df0` |
+| 5 | F01: push revoke + local purge (POST-11, ficha 14 box) | DONE | `pairing.py:409-507` (tombstones, TTL 30 d, cap 64); `pairing.js:146-223` (write-ahead mark, browser-local purge); commit `455dc7b` |
 | 6 | F01: call routes classified as writes (unmarked box; PC-04/PC-04b) | DONE | `access.py:299-305` (`/call/start`, `/call/end`, `/calls/{id}/resume` in `_WRITE_RULES`); `tests/test_access.py:70-97` — 9 passed today |
 | 7 | F01: code hygiene (alphabet, labels, invalid expiries, 429 not audited by design) | DONE | `pairing.py:65` (alphabet), `:152-161` (`normalize_code`), `:314-323` (`normalize_label`), `:764` (expiry validation), `:72-76` (429-refusal comment) |
 | 8 | F01: real-device pairing + revocation validation | EXTERNAL | No repo evidence of a phone run; note: "pairing por QR" is a misnomer — pairing is code-entry; the PWA-URL QR verb prints no QR (`ops_cli.py:257-274`, matches the lead's live measurement) |

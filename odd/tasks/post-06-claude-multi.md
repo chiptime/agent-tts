@@ -3,7 +3,7 @@
 Objective: make `ClaudeAdapter` recognize the REAL Claude Code v2.1.328
 AskUserQuestion multiselect (today: `None`), feeding the existing
 multiselect answer choreography unchanged. Branch
-`feat/post-06-claude-multi` (base `main` @ `975c1ac`). Delivery:
+`feat/post-06-claude-multi` (base `main` @ `2651600`). Delivery:
 single work-unit commit on the branch (no push/PR/merge). Test runner:
 C4 (below).
 
@@ -71,7 +71,7 @@ C4 (below).
   non-browser brain suite regression green (4865 passed, 0 failed —
   the 14 documented env-dependent baseline failures pass in this
   worktree environment). Differential check: payloads compared for
-  all 21 claude fixtures, base `975c1ac` vs branch — only
+  all 21 claude fixtures, base `2651600` vs branch — only
   `claude-multi-v21328.txt` changes (None → multiselect); every
   legacy payload byte-identical. Route: inline. ✅
 - T5: independent verifier pass dispatched by the LEAD (odd-verifier);
@@ -123,7 +123,7 @@ C4 (below).
   docstrings updated). C4 suites: `231 passed`.
 - L5 (2026-11-26): T4: full non-browser brain suite `4865 passed,
   0 failed`. Differential (ODD): all 21 claude fixtures' payloads
-  compared base `975c1ac` vs branch — only the new fixture changes.
+  compared base `2651600` vs branch — only the new fixture changes.
   Committed as `eebda5f` (402+/16−, one work-unit commit).
 - L6 (2026-11-26): Verdicts — S1 ✅ (detect → multiselect, all fields
   asserted), S2 ✅ (fail-closed tests + 4 suites + full suite green),

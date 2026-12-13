@@ -1,6 +1,6 @@
 # AU-06 — Multiplexores, envíos, Stop y Steer (fichas 07 y 16)
 
-Audit 2026-12-11 · base `main` @ `684d16a` · worker `au-mux` · read-only (C1).
+Audit 2026-12-11 · base `main` @ `842c85a` · worker `au-mux` · read-only (C1).
 Scope: `docs/paridad/07-multiplexores-tmux-zellij.md`, `docs/paridad/16-envios-stop-y-steer.md`,
 `docs/paridad/ROADMAP.md` F7e T1 / F7f (L313-324), `docs/multiplexer-live-probes.md`,
 `odd/roadmaps/parity-close/research/PC-06c-t4-live.md`. One observed run:
@@ -18,13 +18,13 @@ Scope: `docs/paridad/07-multiplexores-tmux-zellij.md`, `docs/paridad/16-envios-s
 | 5 | 07 L11 trailing-`;` loss + focus fixed | DONE | `tmux.py:214-249` byte-exact path; live rev2 byte-level hex proof (`docs/multiplexer-live-probes.md:45-49`); `new-window -d -P -F` focus row (`:48`) |
 | 6 | 07 L12 guard <3.7 / pane_cwd / plugin panes / disconnects | DONE (guard deferred by D3) | pane_cwd + plugin filter + disconnects pinned by tests (PC-06b/PC-06c rows 14, 16); NO `<3.7`/`window-size` code anywhere (rg over `mux/`, `tools.py`, `server.py`: 0 hits); operator D3 (2026-12-11): fail-closed guard next roadmap → described in E1 |
 | 7 | 07 L13 runtime capabilities + watch | PARTIAL | Evidence-enforced matrix `mux/capabilities.py:49-62`; server-roundtrip probe `tmux.py:142-172`, `zellij.py:130-168`. Runtime exposure is only `{name, children}` on `/session/roots` (`server.py:1154-1175`, `:5043`) — NOT on `/state`, NOT capabilities; `probe()`/`probe_mux` never called at runtime (rg over server/watcher/tools: 0 hits); `watch()` absent from the port (`mux/protocol.py` — no def watch; only the tmux facts comment `tmux.py:134-137`). Decision still open |
-| 8 | 07 L21 `;`/focus contrast on old branch | OBSOLETE | Superseded by integrated fix (merge `653c278`); current adapter shape (`paste-buffer`, `-d` window) verified at `tmux.py:239-247` |
+| 8 | 07 L21 `;`/focus contrast on old branch | OBSOLETE | Superseded by integrated fix (merge `ced608c`); current adapter shape (`paste-buffer`, `-d` window) verified at `tmux.py:239-247` |
 | 9 | 07 L22 real zellij format (pane_cwd, is_plugin) | DONE (box unmarked) | PC-06c row 14: real `pane_cwd` lands on `AgentInfo.cwd`; plugin panes visible raw AND filtered by adapter |
 | 10 | 07 L23 `sent` deviation for shell panes | DONE | Operator decision 22-11-2026 (ficha L23); classifier: body-moved → `sent` (`send_receipts.py:277-279`) |
 | 11 | 07 L24 spaces selection validated isolated | DONE | `tests/js/spaces-switch.test.js`; switch rides the mux port, never raw sessions |
 | 12 | 07 L25 F7 final review | PARTIAL | Live half complete (PC-06c row 15); owner decisions: tmux guard → D3 (next roadmap), `watch` → open, formal closure untaken |
-| 13 | 07 L31 `;` integrity fix unit | DONE | Same as #5 (`3ed2f30`/`ae1fb25` lineage) |
-| 14 | 07 L32 focus fix unit | DONE | `ae1fb25`+`9b61acb`; live `tabs` row proves `window_active` untouched (`docs/multiplexer-live-probes.md:48`) |
+| 13 | 07 L31 `;` integrity fix unit | DONE | Same as #5 (`ed200da`/`38f4872` lineage) |
+| 14 | 07 L32 focus fix unit | DONE | `38f4872`+`9c5d84f`; live `tabs` row proves `window_active` untouched (`docs/multiplexer-live-probes.md:48`) |
 | 15 | 07 L33 zellij sim claims vs real | DONE (box unmarked) | PC-06c row 16: all three simulation-era claims contradicted live (cwd non-empty, plugins filtered, honest unknown/gone) |
 | 16 | 07 L34 decisions (guard, send_text, zellij 0.45.1) | PARTIAL | `send_text` admitted+implemented (`tmux.py:458-474`); zellij 0.45.1 validated live (PC-06c); guard decided (D3) but unbuilt → E1 |
 | 17 | 16 L9 receipts/tracker/PWA cards | DONE | Observed run: `test_send_receipts.py` 86 passed; `test_send_tracking.py` (56); browser `test_send_receipts_browser.py` (8 tests incl. typed Submit/Discard, double-tap, dialog_open toast, steer long-press), `test_send_tracking_card.py` (4) |

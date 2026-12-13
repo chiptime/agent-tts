@@ -4,7 +4,7 @@ Objective: fix two disjoint C4-hygiene bugs — a pre-existing failure in the
 C4 security suite (missing uvicorn `raw_path` in the synthetic scope) and the
 `hook_socket.stop` shutdown handler that FastAPI silently dropped when it
 removed `add_event_handler`.
-Branch: `fix/brain-c4-rawpath-shutdown` (base `faeb68a`). Delivery: single
+Branch: `fix/brain-c4-rawpath-shutdown` (base `5292ed0`). Delivery: single
 work-unit commits; no push/PR without explicit user instruction.
 Test runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest ...`
 (always via `python -m pytest` so `cwd` is on `sys.path`).
@@ -76,7 +76,7 @@ Test runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest ...`
 - L1 (verbatim user request): "Hito técnico **Pack 1 (Higiene C4 + FastAPI
   shutdown `9b475c84`)** en worktree
   `/home/bruno/Code/personal/agent-tts-worktrees/fix-brain-c4-rawpath-shutdown`,
-  rama `fix/brain-c4-rawpath-shutdown` (base `faeb68a`). Dos bugs acotados:
+  rama `fix/brain-c4-rawpath-shutdown` (base `5292ed0`). Dos bugs acotados:
   (1) `test_an_accepted_encoded_query_token_is_redacted` falla con
   `KeyError: 'raw_path'` dentro de `uvicorn/protocols/utils.py` porque el
   scope de la línea 77 solo pasa `{"path": "/events", "query_string": ...}`

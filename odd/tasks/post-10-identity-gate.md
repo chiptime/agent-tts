@@ -1,6 +1,6 @@
 # POST-10 — Identity gate
 
-Branch: `feat/post-10-identity-gate`; base: `a77e667`; delivery: local work-unit commits, no publication.
+Branch: `feat/post-10-identity-gate`; base: `847e5f5`; delivery: local work-unit commits, no publication.
 Runner: `uv run --extra dev python -m pytest` from `hosts/herdr/brain`.
 
 ## Specs
@@ -24,10 +24,10 @@ Runner: `uv run --extra dev python -m pytest` from `hosts/herdr/brain`.
 
 - L1: Original request: «Hito **POST-10 (Puerta de identidad JWT delante — Cloudflare Access / proxy confiable, doc 13 `#8`)**»; «investigate, decide in-scope details, and implement inside its scope»; «Tras aprobación del operador, documenta y sigue el flujo **ODD** del repo».
 - L2: Operator approval relayed by lead: «Aprobado por el operador: procede con el plan y defaults D1-D4; en D5 exige aud fail-closed cuando la puerta JWT este activada (salvo escape explicito de dev, siguiendo doc 13 §8). Crea odd/tasks/post-10-identity-gate.md, implementa con TDD/ODD y pasa el verificador independiente (odd-verifier) antes de reportar done.»
-- L3: Base worktree clean on `a77e667`. Reference documents are not tracked in this worktree; the lead-provided requirements are the operative scope.
+- L3: Base worktree clean on `847e5f5`. Reference documents are not tracked in this worktree; the lead-provided requirements are the operative scope.
 - L4: The direct proxy peer is checked against configured CIDRs; the production uvicorn entry point already disables forwarded proxy headers. JWKS stale keys are bounded to one additional TTL. No real identity provider or proxy was contacted.
 - L5: Initial RED: `pytest tests/test_identity_gate.py -q` failed for missing configuration and module. Focused check after implementation: 171 passed across identity, access, audit and audit-route tests. Additional claim and optional-escape probes were added afterward.
-- L6: Independent verifier (baseline `a77e667`): S1 unverified (not all gate interactions exercised), S2 unverified (no real proxy/provider integration), S3 failed (a signed identity claim containing an opaque credential leaked into audit), S4 met (no new dependencies), S5 unverified (development escape not independently exercised), S6 met (no prohibited paths), S7 unverified by verifier, S8 unmet at the time (verdicts not yet recorded). Verifier reproduced the uvicorn `raw_path` test failure both on base and candidate.
+- L6: Independent verifier (baseline `847e5f5`): S1 unverified (not all gate interactions exercised), S2 unverified (no real proxy/provider integration), S3 failed (a signed identity claim containing an opaque credential leaked into audit), S4 met (no new dependencies), S5 unverified (development escape not independently exercised), S6 met (no prohibited paths), S7 unverified by verifier, S8 unmet at the time (verdicts not yet recorded). Verifier reproduced the uvicorn `raw_path` test failure both on base and candidate.
 - L7: S3 correction: audit receives a stable SHA-256 fingerprint instead of raw email/sub, to avoid persisting arbitrary opaque credentials. The verifier's targeted recheck passed for both bearer and paired-device-token claims (2 passed). This changes the previously approved readable-identity choice and requires operator confirmation; an unsalted hash is pseudonymous, not encryption, and low-entropy identities can be guessed.
 - L8: Full suite after correction: 5149 passed, 1 failed (`test_an_accepted_encoded_query_token_is_redacted`, `KeyError: raw_path`, independently reproduced on base), 9 errors (`test_mux_zellij_live.py`, zellij setup timeout; causality not established). Previous run: 5157 passed, same `raw_path` failure and no zellij errors. `uvx --offline ruff check src/ tests/` reports 2932 findings across the repository; focused check on new identity module and test passes. RDD clone-local mode is off.
 - L9: Pending: operator decision on fingerprint versus readable attribution; further verification of S1/S2/S5, final audit of JWKS transport/cache behavior, final suite evidence and local work-unit commit(s). No done report has been sent.

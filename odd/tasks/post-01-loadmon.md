@@ -1,6 +1,6 @@
 # POST-01 — Monitorización de carga de máquinas (loadmon)
 
-Branch: `feat/post-01-loadmon`; base: `975c1ac`; runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest` (unit/API; sin `.venv` en el worktree: `PYTHONPATH=<wt>/hosts/herdr/brain/src /home/bruno/Code/personal/agent-tts/hosts/herdr/brain/.venv/bin/python -m pytest`). Diseño: `docs/paridad/13-fases-posteriores.md` §2 y `docs/paridad/fases-posteriores/02-carga-maquinas.md`. Delivery: commits en la feature branch (merge/push/PR prohibidos por el brief).
+Branch: `feat/post-01-loadmon`; base: `2651600`; runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest` (unit/API; sin `.venv` en el worktree: `PYTHONPATH=<wt>/hosts/herdr/brain/src /home/bruno/Code/personal/agent-tts/hosts/herdr/brain/.venv/bin/python -m pytest`). Diseño: `docs/paridad/13-fases-posteriores.md` §2 y `docs/paridad/fases-posteriores/02-carga-maquinas.md`. Delivery: commits en la feature branch (merge/push/PR prohibidos por el brief).
 
 ## Specs
 - S1: Módulo `src/herdr_brain/loadmon.py` con stdlib (`/proc/stat`, `/proc/meminfo`, `shutil.disk_usage`, `/proc/net/dev`), muestreo por minuto y ventana de 24 h en `load-history.jsonl` con rotación. (Texto del diseño, doc 13 §2.)

@@ -16,7 +16,7 @@ confirmed the server was gone. Two methodology facts learned the hard
 way: the scratch server MUST start with `-f /dev/null` (tmux loads
 `~/.tmux.conf` by default, which changes base-index and pane behavior
 and would invalidate the shapes), and classification reads must cover
-the whole grid, not a tail slice (fixed in `51d50f7`).
+the whole grid, not a tail slice (fixed in `7938fa4`).
 
 | Cell | Live result (tmux 3.8) |
 |---|---|
@@ -38,7 +38,7 @@ HOME/TMPDIR/TMUX_TMPDIR in scratch, `cat` target pane so nothing executes,
 `tests/test_mux_tmux_live.py` — the adapter runs behind a wrapper binary that
 logs its argv, so the probes additionally prove the sent text never rides
 argv and no `herdr-paste-*` buffer survives. Recorded first as failures
-against `6d33868` (RED: trailing `;` vanished on screen with rc 0 and a
+against `22354d8` (RED: trailing `;` vanished on screen with rc 0 and a
 `sent` receipt; active window moved from `@0` to the new window), then as
 passes after the fix.
 

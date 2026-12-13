@@ -8,7 +8,7 @@ tap), the submit rides the existing `{choices}` choreography, and the
 unnumbered Submit walk-row stops looking like a checkbox. Roadmap row
 (verbatim): «Fix multiselect Claude Code v2.1.328 en PWA *(clic en
 opción + sincronizar `[✔]` desde agente, `app.js:3952`)*». Branch
-`fix/post-06b-claude-multi-ui` (base `main` @ `3db4e48`). Delivery:
+`fix/post-06b-claude-multi-ui` (base `main` @ `9b6be4f`). Delivery:
 work-unit commits on the branch (no push/PR/merge). Test runner: C4 —
 JS `node --test tests/js/`; browser `uv run --extra dev python -m
 pytest tests/browser`; procesos separados desde `hosts/herdr/brain/`.
@@ -72,7 +72,7 @@ pytest tests/browser`; procesos separados desde `hosts/herdr/brain/`.
   920 + 3 new). Browser in 6 chunks → **514 passed, 1 pre-existing
   environmental failure**
   (`test_live_engine.py::test_socket_failure_falls_back_to_servidor_with_banner`
-  — verified failing IDENTICALLY on base `3db4e48` in a scratch
+  — verified failing IDENTICALLY on base `9b6be4f` in a scratch
   worktree; socket/env-dependent, follow-up out of this milestone's
   scope). No brain-side ruff (ruff is engine tooling). Route: inline.
   Commit: `be4876c`. ✅
@@ -96,7 +96,7 @@ pytest tests/browser`; procesos separados desde `hosts/herdr/brain/`.
 - L2 (2026-12-08): investigation findings — RC1: the plain card
   repaints only when `paneId|fingerprint` changes
   (`static/app.js:4103-4110`; `app.js:3952` on 2026-11-29 was exactly
-  this gate, `git show 073cdb3`), but the v2.1.328 fingerprint is
+  this gate, `git show d67d448`), but the v2.1.328 fingerprint is
   invariant under box flips by design (POST-06 S6,
   `test_the_fingerprint_ignores_its_own_choreography`) → the marks
   never re-sync. RC2: there is NO server toggle-only endpoint
@@ -117,7 +117,7 @@ pytest tests/browser`; procesos separados desde `hosts/herdr/brain/`.
   WU2 `e7807f8` (disabled walk-row RED→GREEN + tap/submit guards with
   bite mutant). WU3: digests re-pinned; JS 923/923; browser 514/515
   with ONE pre-existing env failure proven identical on base
-  `3db4e48` (test_live_engine socket fallback; scratch worktree
+  `9b6be4f` (test_live_engine socket fallback; scratch worktree
   differential). Worktree left clean on
   `fix/post-06b-claude-multi-ui`; no push/PR/merge; ROADMAP.md
    untouched; backend untouched (Plan A held). Reported `blocker`
@@ -155,7 +155,7 @@ Verdict del verificador independiente (read-only sobre `be4876c`):
 - S9 PASS - doc S9 documents per-box-merge assumption; code matches
   (sync skips edited; settle only on ok, app.js:4579)
 - BASE FAILURE: confirmed pre-existing (same test/assertion
-  test_live_engine.py:73 fails on base 3db4e48 in detached scratch
+  test_live_engine.py:73 fails on base 9b6be4f in detached scratch
   worktree)
 - DIGESTS: 23/23 match | PROBES: 8/8 held
 - SUITES: js 923/0; browser separate processes: 515 passed,

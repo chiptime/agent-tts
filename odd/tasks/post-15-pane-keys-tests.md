@@ -6,7 +6,7 @@ Objetivo: los 4 tests de `tests/browser/test_pane_keys.py` y
 `/view` (hoy `#mirror-screen`, en la pestaña «Terminal»), sin debilitar
 las aserciones de los invariantes que protegen.
 
-Branch: `fix/post-15-pane-keys-tests` (base `main` @ `0d597fd`) · Delivery:
+Branch: `fix/post-15-pane-keys-tests` (base `main` @ `1818784`) · Delivery:
 work-unit commits locales, sin push/PR · Runner (C4): desde
 `hosts/herdr/brain/`, `uv run --extra dev python -m pytest tests/browser/test_pane_keys.py tests/browser/test_pane_keys_races.py -q`
 
@@ -54,7 +54,7 @@ work-unit commits locales, sin push/PR · Runner (C4): desde
   preexistentes en test_pane_keys.py y test_pane_keys_races.py (esperan
   locator #view-screen eliminado en el rediseño de 2 pestañas)». Dossier:
   `/home/bruno/.local/state/herdr-fleet/parity-post/dossiers/panekeys.md`.
-- L2 — RED observado (worktree propio, 2026-12-08, sobre `0d597fd`):
+- L2 — RED observado (worktree propio, 2026-12-08, sobre `1818784`):
   `uv run --extra dev python -m pytest tests/browser/test_pane_keys.py
   tests/browser/test_pane_keys_races.py -q` → `4 failed, 7 passed in
   34.34s`. Error común: `Expect "to_contain_text"/"to_have_text"

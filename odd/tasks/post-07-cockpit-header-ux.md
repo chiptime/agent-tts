@@ -5,7 +5,7 @@ Reorganiza la zona composer+tabs del cockpit PWA: tabs Vista/Terminal/Ficheros +
 único de dos filas; arriba queda solo el header. Prioridad del operador: minimizar altura
 vertical para lectura limpia en móvil (360-412px) y desktop.
 
-- Branch: `feat/post-07-cockpit-header-ux` (base `main` @ 8c16668, incluye #tab-model-tag)
+- Branch: `feat/post-07-cockpit-header-ux` (base `main` @ 02693c3, incluye #tab-model-tag)
 - Delivery: single commit on feature branch; push/PR = decisión del usuario
 - Runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest tests/browser <target>`
   (browser tests en proceso separado de unit/API)

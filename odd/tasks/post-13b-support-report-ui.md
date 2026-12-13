@@ -1,7 +1,7 @@
 # POST-13B — Fase B: contador de fallos de envío + tarjeta «¿Preparar informe?» (PWA)
 
 Objetivo: contador volátil por pane de envíos fallidos consecutivos; al 3er fallo, tarjeta que ofrece preparar el informe de soporte local (`GET /support/report` solo on-demand), modal con `report_md` enmascarado + botón Copiar sin red.
-Branch: `feat/post-13b-support-report-ui` (base `faeb68a`). Entrega: work-unit commits en la rama; push/PR/merge decisión del lead.
+Branch: `feat/post-13b-support-report-ui` (base `5292ed0`). Entrega: work-unit commits en la rama; push/PR/merge decisión del lead.
 Test runner: `node --test tests/js/` · `pytest tests/browser` · `pytest tests/ --ignore=tests/browser --ignore=tests/e2e` — siempre en procesos separados, desde `hosts/herdr/brain`.
 
 ## Specs
@@ -28,7 +28,7 @@ Test runner: `node --test tests/js/` · `pytest tests/browser` · `pytest tests/
 ## Log
 
 - **L1** (2026-12-08) — Pedido original (despacho herdr-fleet `parity-post -> reportui`), verbatim:
-  > Hito **POST-13 Fase B (PWA: contador de 3 envíos fallidos + tarjeta "¿Preparar informe?" sobre `GET /support/report`, doc 13 `#12`)** en worktree `/home/bruno/Code/personal/agent-tts-worktrees/post-13b-support-report-ui`, rama `feat/post-13b-support-report-ui` (base `faeb68a`). Tu report token de flota es `c2014e81d506306339a9f1b9` (reporta con `herdr-fleet report parity-post reportui --token c2014e81d506306339a9f1b9 --kind note|question|blocker|done "<resumen>"`).
+  > Hito **POST-13 Fase B (PWA: contador de 3 envíos fallidos + tarjeta "¿Preparar informe?" sobre `GET /support/report`, doc 13 `#12`)** en worktree `/home/bruno/Code/personal/agent-tts-worktrees/post-13b-support-report-ui`, rama `feat/post-13b-support-report-ui` (base `5292ed0`). Tu report token de flota es `c2014e81d506306339a9f1b9` (reporta con `herdr-fleet report parity-post reportui --token c2014e81d506306339a9f1b9 --kind note|question|blocker|done "<resumen>"`).
   >
   > Contexto y Contratos:
   > - Fase A (`support_report.py` + `GET /support/report?pane_id=`) ya está en `main`, devolviendo `{pane_id, build, generated_at, platform, masking_active, herd, pane: {receipts, audit_events}, report_md}` todo enmascarado con `secrets_mask`. (Nota de Fase A: `pane_id` JSON devuelve el param crudo, `report_md` lo enmascara — renderiza siempre con `textContent`/`.value`, jamás `innerHTML`).
@@ -42,7 +42,7 @@ Test runner: `node --test tests/js/` · `pytest tests/browser` · `pytest tests/
 - **L4** (2026-12-08) — Verificación final (commits **242f49f** + **9e04738**, árbol limpio):
   - TDD: T1 RED (6/6 `createFailureStreaks is not a function`) → GREEN 6/6. T2/T5 browser RED (snapshot sin tarjeta) → GREEN 5/5. Fix de test durante GREEN: dos carreras deterministas (leer `textContent` con `evaluate` antes de que llegue la respuesta mock) resueltas con `to_contain_text` (retry).
   - C4 separado (procesos distintos, desde `hosts/herdr/brain`): `node --test tests/js/` **881/881** · `pytest tests/browser` **498 passed, 6 skipped, 5 failed** · `pytest tests/ --ignore=tests/browser --ignore=tests/e2e` **5289 passed, 1 failed**.
-  - Diferencial contra base: los 6 fallos se reprodujeron **idénticos en `faeb68a` limpio** (scratch `git worktree` en `/tmp/opencode`, removido después): 5 browser (`test_live_engine::test_socket_failure_falls_back_to_servidor_with_banner`, `test_pane_keys::test_a_focus_poll_cannot_answer_a_different_visible_dialog`, `test_pane_keys_races` ×3 — coincide con la tarea pendiente `3ad4afb8` del rediseño de 2 pestañas) y 1 unit (`test_an_accepted_encoded_query_token_is_redacted`, KeyError `raw_path` de uvicorn — ya anotado en Fase A, pendiente decisión del lead: fix o documentar en AGENTS.md). **Cero regresiones del cambio.**
+  - Diferencial contra base: los 6 fallos se reprodujeron **idénticos en `5292ed0` limpio** (scratch `git worktree` en `/tmp/opencode`, removido después): 5 browser (`test_live_engine::test_socket_failure_falls_back_to_servidor_with_banner`, `test_pane_keys::test_a_focus_poll_cannot_answer_a_different_visible_dialog`, `test_pane_keys_races` ×3 — coincide con la tarea pendiente `3ad4afb8` del rediseño de 2 pestañas) y 1 unit (`test_an_accepted_encoded_query_token_is_redacted`, KeyError `raw_path` de uvicorn — ya anotado en Fase A, pendiente decisión del lead: fix o documentar en AGENTS.md). **Cero regresiones del cambio.**
   - C3: `test_three_consecutive_failures_offer_support_report` aserte que no existe ningún request a `/support/report` antes del click; el fail-closed de `blocked_requests` del conftest respalda toda la suite verde.
   - C1: el modal pinta `report_md` por `textContent` (test: `evaluate("el => el.textContent")` == contenido exacto) y verifica que el eco crudo de `pane_id` nunca aparece en el modal.
   - Riesgo: none — sin datos persistentes nuevos, sin auth/credenciales, sin contratos públicos rotos; el código compartido tocado (composer, i18n, send-track) queda cubierto por las suites existentes en verde (receipts/tracking/i18n parity).

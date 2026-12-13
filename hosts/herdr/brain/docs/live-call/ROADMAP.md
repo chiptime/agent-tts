@@ -227,7 +227,7 @@ Closed with the operator before implementation. Owner "operator" = product decis
 | D13 | Whisper on the GPU sharing VRAM with Qwen; degrade to `small` with a notice when VRAM is short; headroom measured | operator |
 | D14 | Milestone 1 = PRD-03 + PRD-04 + PRD-05; milestone 2 = PRD-06 + PRD-07 | operator |
 | D15 | Third opt-in engine "Dictado: En vivo"; default only after Pixel acceptance | operator |
-| D16 | The two Browser-dictation fixes ship separately (commit 8749e73) | operator |
+| D16 | The two Browser-dictation fixes ship separately (commit 693f916) | operator |
 | D17 | Branch `feat/live-call-streaming`, work-unit commits; `main` only after the Pixel acceptance | operator |
 | D18 | The local turn detector MAY take raw audio instead of partial transcripts; adoption still requires the FR-03/FR-04 no-cut evidence (local-only, no user audio/text leaves the machine) | operator |
 

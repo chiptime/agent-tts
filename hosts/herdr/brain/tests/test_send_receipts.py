@@ -741,7 +741,7 @@ def test_stop_draft_evidence_never_invents_a_verdict():
 
 
 def test_regression_blocker1_a_dialog_after_the_interrupt_is_never_a_stopped_claim():
-    """REG1 (independent verification of e4b93e5): the pane was working,
+    """REG1 (independent verification of 1b9156e): the pane was working,
     ``agent wait`` expired and the fallback state read says ``blocked``.
     A dialog opening does NOT prove the turn ended — a mid-turn
     permission dialog PAUSES the turn and the agent resumes when
