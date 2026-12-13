@@ -357,6 +357,23 @@ test("the launch hold clears on success, on a parsed refusal and on sheet close 
     "a closed sheet ends the launch operation: the next tap mints fresh");
 });
 
+test("a harness that vanished from the offer retires the stale selection (PN-17 S2)", () => {
+  /* The picker renders exactly the server's offer; when a refresh
+   * drops the picked harness (opencode unstartable on this host), the
+   * stale choice must not survive — the gate re-evaluates so the
+   * Launch button can never ride a harness the sheet no longer
+   * offers. Mirrors renderNewResumeHarnesses. */
+  const win = appSrc.slice(
+    appSrc.indexOf("function renderNewHarnesses"),
+    appSrc.indexOf("function folderButton")
+  );
+  assert.ok(win.length > 0, "renderNewHarnesses must exist");
+  assert.match(win, /newSessionState\.harness = ""/,
+    "a vanished harness must retire the stale selection");
+  assert.match(win, /updateNewLaunchGate\(\)/,
+    "the gate must re-evaluate after the retirement");
+});
+
 test("the destructive guard reuses the composer's confirm copy", () => {
   assert.ok(appSrc.includes('t("reply.destructive_confirm"'),
     "the sheet must reuse the composer's destructive confirm key");

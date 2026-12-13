@@ -11291,7 +11291,19 @@
       option.textContent = name;
       newHarnessSel.appendChild(option);
     }
+    /* PN-17 S2: a selection that vanished from the offer (opencode
+     * unstartable on this host) must not survive as a stale choice —
+     * the gate re-evaluates against what the sheet actually offers. */
+    var still = false;
+    for (var j = 0; j < newHarnessSel.options.length; j++) {
+      if (newHarnessSel.options[j].value === newSessionState.harness) {
+        still = true;
+        break;
+      }
+    }
+    if (!still) newSessionState.harness = "";
     newHarnessSel.value = newSessionState.harness || "";
+    updateNewLaunchGate();
   }
 
   function folderButton(entry) {

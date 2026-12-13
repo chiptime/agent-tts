@@ -18,10 +18,11 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 import herdr_brain.server as server_module
-from herdr_brain import access, pairing
+from herdr_brain import access, pairing, session_launcher
 from herdr_brain.config import Settings
 from herdr_brain.dialogs import recognize
 from herdr_brain.herdr import AgentInfo, HerdrError, PaneInfo, WorkspaceInfo
@@ -212,6 +213,30 @@ def audit_lines(tmp_path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+def pin_opencode_probe(monkeypatch, answer: bool) -> None:
+    """Inject the PN-17 availability answer deterministically.
+
+    No test may depend on whether the operator's real shell defines
+    ``oa``: everything that reads the offer pins this first. The cached
+    list is cleared on the way in AND on the way out so no injected
+    answer leaks into another test through ``lru_cache``.
+    """
+    monkeypatch.setattr(
+        session_launcher, "opencode_shell_launchable", lambda: answer
+    )
+    session_launcher.launchable_harnesses.cache_clear()
+
+
+@pytest.fixture
+def opencode_probe(monkeypatch):
+    """Fixture shape of :func:`pin_opencode_probe` (yield setter)."""
+    def set_answer(answer: bool) -> None:
+        pin_opencode_probe(monkeypatch, answer)
+
+    yield set_answer
+    session_launcher.launchable_harnesses.cache_clear()
+
+
 def herd_entry(cwd, age_s=10.0, pane_id="w1:p1"):
     return {"pane_id": pane_id, "cwd": str(cwd), "last_turn_age_s": age_s}
 
@@ -228,7 +253,12 @@ def pair_device(client: TestClient, state_dir: Path, label="phone") -> str:
 
 
 class TestSessionRootsRoute:
-    def test_serves_roots_harnesses_and_recents(self, tmp_path, monkeypatch):
+    def test_serves_roots_harnesses_and_recents(
+        self, tmp_path, monkeypatch, opencode_probe
+    ):
+        # The offer is pinned available, so the published list stays the
+        # CLOSED registry list (PN-17: the offer, not acceptance, moves).
+        opencode_probe(True)
         root_a = (tmp_path / "work").resolve()
         root_b = (tmp_path / "code").resolve()
         client, _ = make_client(tmp_path, monkeypatch)
@@ -243,7 +273,10 @@ class TestSessionRootsRoute:
         assert body["harnesses"] == default_registry().harnesses()
         assert body["recents"] == []
 
-    def test_unconfigured_degrades_to_empty_lists(self, tmp_path, monkeypatch):
+    def test_unconfigured_degrades_to_empty_lists(
+        self, tmp_path, monkeypatch, opencode_probe
+    ):
+        opencode_probe(True)
         client, _ = make_client(tmp_path, monkeypatch, with_roots=False)
         body = client.get("/session/roots").json()
         assert body["roots"] == []
