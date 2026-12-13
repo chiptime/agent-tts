@@ -12,6 +12,7 @@ or without a push service attached.
 from __future__ import annotations
 
 import json
+import re
 import time
 
 import pytest
@@ -163,7 +164,6 @@ def _propose(app, text="corre los tests"):
 
 def _audit_lines(path):
     import os
-    import re
 
     if not os.path.exists(path):
         return []
@@ -172,8 +172,9 @@ def _audit_lines(path):
         for line in handle:
             entry = json.loads(line)
             entry.pop("ts", None)  # wall-clock stamp is the one volatile field
-            # Gate ids are per-flow uuids: normalize to compare shapes.
-            lines.append(re.sub(r"\b[0-9a-f]{12}\b", "<gate-id>", json.dumps(entry)))
+            # Per-flow ids (gates, audio files, speech jobs): the SHAPES
+            # must match, so hex runs collapse to one placeholder.
+            lines.append(re.sub(r"[0-9a-f]{8,}", "<id>", json.dumps(entry)))
     return lines
 
 
@@ -546,14 +547,64 @@ class TestPayloadContract:
         assert payload["tool"] == "create_session"
 
 
+class _FakeCrewGateway:
+    """Duck-typed CrewGateway with only what boot and the gate forward
+    path touch: a remote gate id forwards to its owner, local ids fall
+    through (None) so the caller's local handling continues."""
+
+    def __init__(self, remote_gate_id="g-remote-000000", owner="host-b"):
+        self.remote_gate_id = remote_gate_id
+        self.owner = owner
+        self.forwarded = []
+
+    def route_pane(self, pane_id):
+        return None
+
+    def roster(self):
+        return None
+
+    def client_for(self, peer):
+        return None
+
+    def forward_gate(self, gate_id, decision):
+        if gate_id == self.remote_gate_id:
+            self.forwarded.append((gate_id, decision))
+            return type(
+                "Forwarded",
+                (),
+                {"owner": self.owner, "status": 200, "payload": {"state": "approved"}},
+            )()
+        return None
+
+
 class TestRoutesUnchanged:
-    """S4: routes, audit lines and gate semantics are identical with or
-    without a push service attached; push failures change nothing."""
+    """S4: routes, audit lines and gate semantics are identical with the
+    push service soft-off (the real production condition) and with it
+    armed; push failures change nothing. The production 'no push' state
+    is NOT a missing service: create_app always builds its own
+    WebPushService, and it boots SOFT-OFF when the VAPID key file cannot
+    be created (no env keys, key creation refused) — service attached,
+    ``enabled`` False, sender None, nothing ever sends."""
 
     @staticmethod
-    def _run_flow(settings, audio_dir, monkeypatch, service, audit_path):
+    def _canonical(resp):
+        body = resp.json()
+        if isinstance(body.get("approval"), dict):
+            body["approval"].pop("expires_in_s", None)  # wall-clock countdown
+        # Random per-run ids (gate uuids, audio files, speech jobs): the
+        # SHAPES must match, so hex runs collapse to one placeholder.
+        return {
+            "status": resp.status_code,
+            "body": re.sub(r"[0-9a-f]{8,}", "<id>", json.dumps(body, sort_keys=True)),
+        }
+
+    @classmethod
+    def _run_flow(cls, settings, audio_dir, monkeypatch, service, audit_path, approval_token=None):
         tools_cls = make_replay_tools()
-        cfg = Settings(**{**settings.__dict__, "audio_dir": str(audio_dir)})
+        overrides = {"audio_dir": str(audio_dir)}
+        if approval_token is not None:
+            overrides["approval_token"] = approval_token
+        cfg = Settings(**{**settings.__dict__, **overrides})
         monkeypatch.setattr(server_module, "BrainTools", tools_cls)
         app = server_module.create_app(
             settings=cfg,
@@ -563,48 +614,167 @@ class TestRoutesUnchanged:
         )
         client = TestClient(app)
         audit_before = len(_audit_lines(audit_path))  # the file is shared per flow
-        gate = _propose(app, "corre los tests")
-        approve = client.post(f"/approval/{gate.gate_id}/approve")
-        gate2 = _propose(app, "segundo")
-        reject = client.post(f"/approval/{gate2.gate_id}/reject")
-        gate3 = _propose(app, "tercero")
-        action = client.post(f"/approval/{gate3.gate_id}/action", content=b"approve")
+        headers = (
+            {"Authorization": f"Bearer {approval_token}"} if approval_token else {}
+        )
 
-        def normalize(resp):
-            body = resp.json()
-            if isinstance(body.get("approval"), dict):
-                body["approval"].pop("expires_in_s")  # wall-clock countdown
-            if "audio_url" in body:
-                body["audio_url"] = "<nonce>"  # random per TTS render
-            return {"status": resp.status_code, "body": body}
+        g1 = _propose(app, "corre los tests")
+        approve = client.post(f"/approval/{g1.gate_id}/approve")
+        g2 = _propose(app, "segundo")
+        reject = client.post(f"/approval/{g2.gate_id}/reject")
+        g3 = _propose(app, "tercero")
+        action = client.post(
+            f"/approval/{g3.gate_id}/action", content=b"approve", headers=headers
+        )
+        g4 = _propose(app, "cuarto")
+        resolve_reject = client.post(
+            f"/approval/{g4.gate_id}/resolve", json={"utterance": "no"}
+        )
+        g5 = _propose(app, "quinto")
+        resolve_reprompt = client.post(
+            f"/approval/{g5.gate_id}/resolve", json={"utterance": "que?"}
+        )
+        resolve_clarify = client.post(
+            f"/approval/{g5.gate_id}/resolve",
+            json={"utterance": "si", "speech_request_id": None},
+        )
+        patch = client.patch(f"/approval/{g5.gate_id}", json={"text": "texto editado"})
 
         return {
-            "approve": normalize(approve),
-            "reject": normalize(reject),
-            "action": normalize(action),
+            "approve": cls._canonical(approve),
+            "reject": cls._canonical(reject),
+            "action": cls._canonical(action),
+            "resolve_reject": cls._canonical(resolve_reject),
+            "resolve_reprompt": cls._canonical(resolve_reprompt),
+            "resolve_clarify": cls._canonical(resolve_clarify),
+            "patch": cls._canonical(patch),
             "audit": _audit_lines(audit_path)[audit_before:],
             "dispatches": len(tools_cls.created[0].dispatches)
             if tools_cls.created
             else 0,
         }
 
-    def test_responses_and_audit_lines_identical_with_and_without_push(
-        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    def test_every_approval_route_identical_soft_off_vs_armed(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock
     ):
+        """Production soft-off: create_app builds its OWN service from
+        cfg.state_dir; with no env keys and the VAPID key file refused
+        (the read-only key state) it boots with ``enabled`` False and no
+        sender. Every approval route — approve, reject, the ntfy action
+        route, the voice resolve routes (reject / reprompt / clarify)
+        and the PATCH — answers the same status, body and audit lines
+        as with the push armed on a fake transport."""
+        from herdr_brain.webpush import vapid
+
+        for var in (
+            "HERDR_BRAIN_VAPID_PUBLIC",
+            "HERDR_BRAIN_VAPID_PRIVATE",
+            "HERDR_BRAIN_VAPID_SUBJECT",
+        ):
+            monkeypatch.delenv(var, raising=False)
+
+        def refuse(*args, **kwargs):
+            raise OSError("read-only file system")
+
+        monkeypatch.setattr(vapid, "_create_key_file", refuse)
+
         import os
 
-        state_dir = str(settings.__dict__["state_dir"])
-        audit_path = os.path.join(state_dir, "audit.log")
+        audit_path = os.path.join(str(settings.__dict__["state_dir"]), "audit.log")
+        transport = FakeTransport()
+        armed = _service(tmp_path, transport, clock)
+        _subscribe(armed)
+
+        soft_off = self._run_flow(settings, audio_dir, monkeypatch, None, audit_path)
+        on = self._run_flow(settings, audio_dir, monkeypatch, armed, audit_path)
+        for route in (
+            "approve",
+            "reject",
+            "action",
+            "resolve_reject",
+            "resolve_reprompt",
+            "resolve_clarify",
+            "patch",
+        ):
+            assert soft_off[route] == on[route], f"{route} differs"
+        assert soft_off["audit"] == on["audit"]
+        assert soft_off["dispatches"] == on["dispatches"] == 2
+        assert transport.requests == []  # soft-off queued, never sent
+
+    def test_ntfy_on_and_off_the_action_route_behaves_the_same(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    ):
+        TOKEN = "s3cret-Token_0.9~x"
+
+        def build(token, label):
+            transport = FakeTransport()
+            service = _service(tmp_path / f"state-{label}", transport, clock)
+            _subscribe(service, endpoint=f"https://push.example/ntfy-{label}/1")
+            overrides = {"audio_dir": str(audio_dir)}
+            if token is not None:
+                overrides["approval_token"] = token
+            cfg = Settings(**{**settings.__dict__, **overrides})
+            monkeypatch.setattr(server_module, "BrainTools", make_replay_tools())
+            app = server_module.create_app(
+                settings=cfg,
+                llm_factory=lambda _c, _t: FakeLLM(),
+                tts_renderer=FakeTTS(),
+                push_service=service,
+            )
+            return app, transport
+
+        on_app, on_transport = build(TOKEN, "on")
+        off_app, off_transport = build(None, "off")
+        for app, auth in (
+            (on_app, {"Authorization": f"Bearer {TOKEN}"}),
+            (off_app, {}),
+        ):
+            gate = _propose(app, "corre los tests")
+            app.state.herd_notifier.tick()
+            resp = TestClient(app).post(
+                f"/approval/{gate.gate_id}/action", content=b"approve", headers=auth
+            )
+            assert resp.status_code == 200
+            assert resp.json() == {"ok": True, "decision": "approve", "state": "approved"}
+            app.state.herd_notifier.tick()
+            assert app.state.approval_store.get(gate.gate_id).state == APPROVED
+        # Identical push behavior in both states: one proposed and one
+        # retraction, both on the SAME per-gate collapse slot.
+        for transport in (on_transport, off_transport):
+            assert len(transport.requests) == 2
+            topics = {r["headers"]["Topic"] for r in transport.requests}
+            assert len(topics) == 1  # proposed + cleared share the gate slot
+
+    def test_remote_crew_gate_produces_no_push_on_the_lead(
+        self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
+    ):
         transport = FakeTransport()
         service = _service(tmp_path, transport, clock)
         _subscribe(service)
-        without = self._run_flow(settings, audio_dir, monkeypatch, None, audit_path)
-        with_push = self._run_flow(settings, audio_dir, monkeypatch, service, audit_path)
-        assert without["approve"] == with_push["approve"]
-        assert without["reject"] == with_push["reject"]
-        assert without["action"] == with_push["action"]
-        assert without["audit"] == with_push["audit"]
-        assert without["dispatches"] == with_push["dispatches"] == 2
+        gateway = _FakeCrewGateway()
+        cfg = Settings(**{**settings.__dict__, "audio_dir": str(audio_dir)})
+        monkeypatch.setattr(server_module, "BrainTools", make_replay_tools())
+        app = server_module.create_app(
+            settings=cfg,
+            llm_factory=lambda _c, _t: FakeLLM(),
+            tts_renderer=FakeTTS(),
+            push_service=service,
+            crew=gateway,
+        )
+        # A gate owned by another host: the proxy ONLY forwards — the
+        # owner replays and its host is the one that pushes.
+        resp = TestClient(app).post("/approval/g-remote-000000/approve")
+        assert resp.status_code == 200
+        assert resp.json()["decision"] == "approve"
+        assert gateway.forwarded == [("g-remote-000000", "approve")]
+        assert transport.requests == []  # no push left this host
+        # A LOCAL gate in the same app still pushes normally.
+        local = _propose(app, "gate local")
+        app.state.herd_notifier.tick()
+        assert len(transport.requests) == 1
+        assert (
+            transport.requests[0]["headers"]["Topic"] == gate_tag(local.gate_id)
+        )
 
     def test_push_failure_leaves_gate_state_and_responses_untouched(
         self, settings, audio_dir, monkeypatch, tmp_path, clock, keys_env
