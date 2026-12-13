@@ -62,6 +62,46 @@ _METHOD_NOT_ALLOWED = (405, {"detail": "method not allowed"})
 _BAD_REQUEST = (400, {"detail": "bad request"})
 _HANDLER_ERROR = (500, {"detail": "error"})
 
+#: The crew wire protocol version (PN-11a S3): version 1 IS the protocol
+#: as it is today. Requests and responses carry
+#: ``x-crew-protocol-version``; an ABSENT header means version 1 (the
+#: lead ruling for mixed-version fleets), while a PRESENT header naming
+#: anything else is refused with one typed 400 that names both versions
+#: — before any route runs, enrolment included. The header is not a
+#: credential: the bearer, the mTLS pin and the crew secret are
+#: untouched by it.
+CREW_PROTOCOL_VERSION = 1
+PROTOCOL_VERSION_HEADER = "x-crew-protocol-version"
+
+
+def protocol_refusal(headers_get) -> Optional[tuple]:
+    """The typed refusal for a request presenting a DIFFERENT crew
+    protocol version, or None when the request may proceed. Absent or
+    blank means version 1; a present but unparsable value is not
+    version 1 and is refused with the raw value as ``received``."""
+    raw = headers_get(PROTOCOL_VERSION_HEADER)
+    if raw is None or not str(raw).strip():
+        return None
+    text = str(raw).strip()
+    try:
+        theirs: object = int(text)
+    except ValueError:
+        theirs = text[:64]
+    if theirs == CREW_PROTOCOL_VERSION:
+        return None
+    return (
+        400,
+        {
+            "error": "crew_protocol_mismatch",
+            "detail": (
+                f"peer speaks crew protocol {theirs}, this host speaks "
+                f"{CREW_PROTOCOL_VERSION}"
+            ),
+            "expected": CREW_PROTOCOL_VERSION,
+            "received": theirs,
+        },
+    )
+
 
 def _routes() -> dict:
     """(method, template) → (handler key, kwargs kind). Templates use
@@ -125,6 +165,13 @@ class CrewService:
         headers_get = headers_get or (lambda name: None)
         query = query or {}
         body = body if isinstance(body, dict) else {}
+
+        # The protocol version gate (PN-11a S3) runs FIRST: a peer that
+        # declares an incompatible version is refused before routing,
+        # before auth and before enrolment can burn a token.
+        refusal = protocol_refusal(headers_get)
+        if refusal is not None:
+            return refusal
 
         match = self._match(method, path)
         if isinstance(match, tuple) and match[0] == "enrol":

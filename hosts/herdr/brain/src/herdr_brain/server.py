@@ -60,7 +60,7 @@ from .audit import AuditLog
 from .config import Settings
 from .consult import ConsultService
 from .crew.aggregate import split_pane_id
-from .crew.client import CrewRemoteRefused, CrewUnreachable
+from .crew.client import CrewProtocolMismatch, CrewRemoteRefused, CrewUnreachable
 from .crew_runtime import CrewGateway, create_crew_app, load_roster as load_crew_roster
 from .herdr import MAX_SEND_KEYS, SEND_KEY_ALLOWLIST, HerdrError
 from .history import HistoryStore, default_history_path
@@ -1783,6 +1783,11 @@ def create_app(
             )
         try:
             return call(client)
+        except CrewProtocolMismatch as exc:
+            # PN-11a S3: the peer speaks another crew protocol version.
+            # Legible, typed, naming both versions — never a generic 500.
+            _audit_crew_call_failure(peer, op, "refused", None, str(exc))
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
         except CrewRemoteRefused as exc:
             detail = (
                 exc.body.get("detail") if isinstance(exc.body, dict) else None

@@ -42,7 +42,7 @@ from .crew.aggregate import (
     merge_herds,
     split_pane_id,
 )
-from .crew.client import CrewClient, CrewRemoteRefused, CrewUnreachable
+from .crew.client import CrewClient, CrewProtocolMismatch, CrewRemoteRefused, CrewUnreachable
 from .crew.gates import GateIndex, GateRouter
 from .crew.roster import (
     CREW_FILENAME,
@@ -51,7 +51,11 @@ from .crew.roster import (
     CrewRoster,
     CrewRosterCorrupt,
 )
-from .crew.service import CrewService
+from .crew.service import (
+    CREW_PROTOCOL_VERSION,
+    PROTOCOL_VERSION_HEADER,
+    CrewService,
+)
 from .crew.tls import ensure_host_certificate
 
 logger = logging.getLogger("herdr_brain.crew_runtime")
@@ -253,6 +257,13 @@ class CrewGateway:
             if client is not None and client.health.should_try(now):
                 try:
                     herd = client.herd(timeout_s=CREW_SWEEP_TIMEOUT_S)
+                except CrewProtocolMismatch as exc:
+                    # An incompatible peer is an HONEST unreachable for
+                    # the herd: reachable, but it cannot contribute.
+                    logger.warning(
+                        "crew herd sweep: peer %s protocol mismatch: %s",
+                        name, exc,
+                    )
                 except (CrewUnreachable, CrewRemoteRefused) as exc:
                     logger.warning(
                         "crew herd sweep: peer %s unreachable: %s", name, exc
@@ -426,7 +437,14 @@ def create_crew_app(
             request.headers.get,
             peer_cert_der(request.scope),
         )
-        return JSONResponse(payload, status_code=status)
+        # PN-11a S3: every /crew/v1/* answer declares the protocol
+        # version this host speaks — same-version traffic is unchanged
+        # apart from the added header.
+        return JSONResponse(
+            payload,
+            status_code=status,
+            headers={PROTOCOL_VERSION_HEADER: str(CREW_PROTOCOL_VERSION)},
+        )
 
     return app
 

@@ -720,6 +720,7 @@ class TestRemoteSteerAndReceipts:
 
         class _Response:
             status = 200
+            headers = {}  # PN-11a S3: the transport now reads answer headers
 
             def __enter__(self):
                 return self
