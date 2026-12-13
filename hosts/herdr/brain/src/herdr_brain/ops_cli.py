@@ -458,6 +458,24 @@ def cmd_config(args, environ: dict) -> int:
     return EXIT_FAIL if any_issue else EXIT_OK
 
 
+def _plugin_config_path(environ: dict) -> Optional[Path]:
+    """The tts-plugin's managed settings file (read-only use): the
+    plugin's own HERDR_TTS_CONFIG_FILE override, else
+    ``~/.config/herdr-tts/config.env``. ``None`` when no home is
+    discoverable."""
+    override = str(environ.get("HERDR_TTS_CONFIG_FILE", "") or "").strip()
+    if override:
+        return Path(override)
+    config_home = str(environ.get("XDG_CONFIG_HOME", "") or "").strip()
+    base = Path(config_home).expanduser() if config_home else (
+        Path(environ.get("HOME", "")).expanduser() / ".config"
+        if str(environ.get("HOME", "")).strip() else None
+    )
+    if base is None:
+        return None
+    return base / "herdr-tts" / "config.env"
+
+
 def cmd_doctor(args, environ: dict) -> int:
     from . import doctor
 
@@ -470,11 +488,23 @@ def cmd_doctor(args, environ: dict) -> int:
         serve_status = _read_serve_status(status_value)
         if serve_status is None:
             return EXIT_FAIL
+    # PN-16 S4: the cutover rows read the plugin's two public URLs.
+    # The env carries the plugin's own precedence (env > config.env).
+    plugin_path = _plugin_config_path(environ)
+    plugin_values = None
+    if plugin_path is not None:
+        plugin_values = doctor.read_plugin_config(plugin_path)
+        for key in doctor.PLUGIN_CONFIG_KEYS:
+            env_value = str(environ.get(key, "") or "").strip()
+            if env_value:
+                plugin_values[key] = env_value
     rows = doctor.run_all(
         state,
         int(port) if port.isdigit() else 8741,
         int(crew_port) if crew_port.isdigit() else 8747,
         serve_status_text=serve_status,
+        plugin_values=plugin_values,
+        brain_url=_remote_url(environ, serve_status),
     )
     return doctor.report(rows)
 

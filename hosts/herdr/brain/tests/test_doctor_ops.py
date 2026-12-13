@@ -231,6 +231,189 @@ class TestOperatorConfigRow:
         assert "config check" in row.hint
 
 
+# ── cutover rows: the two public URLs (PN-16 S4) ───────────────────────────
+
+
+class TestPluginConfigLoad:
+    def test_reads_only_the_two_cutover_keys(self, tmp_path):
+        cfg = tmp_path / "config.env"
+        cfg.write_text(
+            "# managed by herdr-tts\n"
+            'NTFY_APPROVAL_URL="https://brain.tail.ts.net"\n'
+            "WEB_URL=https://other.example/panes/{pane_id}\n"
+            "TTS_PROVIDER=edge\n",
+            encoding="utf-8",
+        )
+        values = doctor.read_plugin_config(cfg)
+        assert values == {
+            "NTFY_APPROVAL_URL": "https://brain.tail.ts.net",
+            "WEB_URL": "https://other.example/panes/{pane_id}",
+        }
+
+    def test_a_missing_file_is_an_empty_value_set(self, tmp_path):
+        assert doctor.read_plugin_config(tmp_path / "nope.env") == {}
+
+
+class TestApprovalUrlRow:
+    def test_a_configured_url_that_answers_is_ok(self):
+        row = doctor.check_approval_url(
+            "https://brain.tail.ts.net",
+            probe=lambda url: (True, "answers (HTTP 200)"),
+        )
+        assert row.name == "approval-url"
+        assert row.ok is True
+
+    def test_the_injected_probe_receives_the_configured_url_verbatim(self):
+        seen = {}
+
+        def probe(url):
+            seen["url"] = url
+            return True, "answers (HTTP 200)"
+
+        doctor.check_approval_url("https://brain.tail.ts.net/", probe=probe)
+        assert seen["url"] == "https://brain.tail.ts.net/"
+
+    def test_the_default_probe_hits_the_health_endpoint(self, monkeypatch):
+        seen = {}
+
+        class _Resp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(url, timeout):
+            seen["url"] = url
+            seen["timeout"] = timeout
+            return _Resp()
+
+        monkeypatch.setattr(doctor.urllib.request, "urlopen", fake_urlopen)
+        doctor._default_url_probe("https://brain.tail.ts.net/")
+        assert seen["url"] == "https://brain.tail.ts.net/health"
+        assert seen["timeout"] <= 1.5  # a bounded probe
+
+    def test_a_failing_probe_fails_with_the_reason(self):
+        row = doctor.check_approval_url(
+            "https://brain.tail.ts.net", probe=lambda url: (False, "timed out")
+        )
+        assert row.ok is False
+        assert "timed out" in row.detail
+        assert row.hint  # the row names its repair
+
+    def test_nothing_configured_is_not_a_failure(self):
+        row = doctor.check_approval_url("")
+        assert row.ok is True
+        assert "no ntfy approval URL" in row.detail
+
+    def test_the_default_probe_accepts_any_http_answer(self, monkeypatch):
+        class _Resp:
+            def __init__(self, status):
+                self.status = status
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        monkeypatch.setattr(
+            doctor.urllib.request, "urlopen",
+            lambda url, timeout: _Resp(200),
+        )
+        ok, reason = doctor._default_url_probe("https://brain.tail.ts.net")
+        assert ok is True and "HTTP 200" in reason
+
+    def test_the_default_probe_fails_with_the_transport_reason(self, monkeypatch):
+        def refuse(url, timeout):
+            raise OSError("connection refused")
+
+        monkeypatch.setattr(doctor.urllib.request, "urlopen", refuse)
+        ok, reason = doctor._default_url_probe("https://brain.tail.ts.net")
+        assert ok is False and "refused" in reason
+
+
+class TestWebUrlRow:
+    def test_a_matching_host_is_ok(self):
+        row = doctor.check_web_url(
+            "https://dash.example/panes/{pane_id}", "https://dash.example:8443"
+        )
+        assert row.name == "web-url"
+        assert row.ok is True
+
+    def test_a_drifted_host_fails_naming_both(self):
+        row = doctor.check_web_url(
+            "https://other.example", "https://brain.tail.ts.net"
+        )
+        assert row.ok is False
+        assert "other.example" in row.detail
+        assert "brain.tail.ts.net" in row.detail
+
+    def test_no_web_url_is_not_a_failure(self):
+        row = doctor.check_web_url("", "https://brain.tail.ts.net")
+        assert row.ok is True
+        assert "no WEB_URL" in row.detail
+
+    def test_web_url_with_no_brain_url_fails(self):
+        row = doctor.check_web_url("https://other.example", "")
+        assert row.ok is False
+        assert "other.example" in row.detail
+
+
+class TestRunAllCutoverRows:
+    def test_the_rows_appear_when_the_caller_supplies_plugin_values(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(
+            doctor, "_default_url_probe", lambda url: (True, "answers (HTTP 200)")
+        )
+        rows = doctor.run_all(
+            tmp_path, 8741, 8747,
+            port_probe=lambda _: False,
+            plugin_values={
+                "NTFY_APPROVAL_URL": "https://brain.tail.ts.net",
+                "WEB_URL": "https://brain.tail.ts.net/panes/{pane_id}",
+            },
+            brain_url="https://brain.tail.ts.net",
+        )
+        by_name = {r.name: r for r in rows}
+        assert by_name["approval-url"].ok is True
+        assert by_name["web-url"].ok is True
+
+    def test_unconfigured_rows_are_ok_and_report_it(self, tmp_path):
+        rows = doctor.run_all(
+            tmp_path, 8741, 8747,
+            port_probe=lambda _: False,
+            plugin_values={},
+            brain_url="",
+        )
+        by_name = {r.name: r for r in rows}
+        assert by_name["approval-url"].ok is True
+        assert by_name["web-url"].ok is True
+
+    def test_the_rows_sit_between_the_root_and_push_rows(self, tmp_path):
+        rows = doctor.run_all(
+            tmp_path, 8741, 8747,
+            port_probe=lambda _: False,
+            plugin_values={},
+            brain_url="",
+        )
+        names = [r.name for r in rows]
+        assert names.index("approval-url") < names.index("vapid")
+        assert names.index("web-url") < names.index("vapid")
+
+    def test_legacy_run_all_keeps_the_exact_legacy_rows(self, tmp_path):
+        # PN-16 S5: callers that do not know the cutover rows keep
+        # today's exact row set.
+        rows = doctor.run_all(tmp_path, 8741, 8747, port_probe=lambda _: False)
+        assert [r.name for r in rows] == [
+            "port-brain", "port-crew", "vapid", "push-store", "crew",
+            "operator-config",
+        ]
+
+
 # ── the report ──────────────────────────────────────────────────────────────
 
 

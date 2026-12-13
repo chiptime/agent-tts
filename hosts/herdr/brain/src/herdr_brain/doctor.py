@@ -27,10 +27,12 @@ from __future__ import annotations
 
 import json
 import socket
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -307,6 +309,110 @@ def check_operator_config(config_dir=None) -> CheckResult:
     )
 
 
+# ── cutover rows: the two public URLs (PN-16 S4) ────────────────────────────
+
+# The tts-plugin's managed config keys the doctor cares about. Both
+# name phone-reachable URLs; neither is a secret.
+PLUGIN_CONFIG_KEYS = ("NTFY_APPROVAL_URL", "WEB_URL")
+
+
+def read_plugin_config(path) -> dict:
+    """The tts-plugin's managed settings (``config.env``), read-only:
+    only the two cutover keys, ``#`` comments and optional quotes
+    stripped — the plugin's own managed-file format. A missing file is
+    an empty value set (nothing configured), never an error."""
+    values: dict[str, str] = {}
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return values
+    for line in lines:
+        stripped = line.split("#", 1)[0].strip()
+        for key in PLUGIN_CONFIG_KEYS:
+            prefix = f"{key}="
+            if stripped.startswith(prefix):
+                raw = stripped[len(prefix):].strip()
+                if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+                    raw = raw[1:-1]
+                values[key] = raw
+    return values
+
+
+def _default_url_probe(url: str) -> tuple[bool, str]:
+    """One bounded GET of the URL's ``/health``: any HTTP answer means
+    the host answers (even a non-200 proves reachability); transport
+    errors and timeouts name their reason. Read-only, tiny timeout,
+    no state touched."""
+    base = url.rstrip("/")
+    try:
+        with urllib.request.urlopen(f"{base}/health", timeout=1.0) as resp:
+            return True, f"answers (HTTP {resp.status})"
+    except urllib.error.HTTPError as exc:
+        return True, f"answers (HTTP {exc.code})"
+    except (OSError, ValueError) as exc:
+        return False, f"{exc}"
+
+
+def check_approval_url(
+    url, probe: Optional[Callable[[str], tuple]] = None,
+) -> CheckResult:
+    """Whether the configured ntfy approval URL answers (PN-16 S4).
+    Nothing configured is not a failure — the ntfy action buttons are
+    simply off."""
+    url = str(url or "").strip()
+    if not url:
+        return CheckResult(
+            "approval-url", True,
+            "no ntfy approval URL configured (the phone's action buttons are off)",
+        )
+    ok, reason = (probe or _default_url_probe)(url)
+    if ok:
+        return CheckResult(
+            "approval-url", True, f"approval URL answers ({url}; {reason})",
+        )
+    return CheckResult(
+        "approval-url", False,
+        f"the configured ntfy approval URL does not answer: {reason} ({url})",
+        "check NTFY_APPROVAL_URL in the tts-plugin config.env and the "
+        "brain's public serve mapping",
+    )
+
+
+def check_web_url(web_url, brain_url) -> CheckResult:
+    """Whether the plugin's configured ``WEB_URL`` host is the brain's
+    remote host as ``qr`` resolves it (PN-16 S4). Hosts compare, never
+    full URLs (the template ``{pane_id}`` lives in the path). Nothing
+    configured is not a failure; a drift names both hosts."""
+    web_url = str(web_url or "").strip()
+    if not web_url:
+        return CheckResult(
+            "web-url", True,
+            "no WEB_URL configured (the plugin's web redirect is off)",
+        )
+    web_host = urlsplit(web_url).hostname
+    brain_host = urlsplit(str(brain_url or "").strip()).hostname
+    if not brain_host:
+        return CheckResult(
+            "web-url", False,
+            f"WEB_URL points at {web_host} but the brain has no resolved "
+            "remote URL",
+            "publish with `herdr-brain serve` or persist "
+            "HERDR_BRAIN_REMOTE_URL (config.env), then fix WEB_URL below",
+        )
+    if web_host == brain_host:
+        return CheckResult(
+            "web-url", True,
+            f"WEB_URL host matches the brain's remote host ({brain_host})",
+        )
+    return CheckResult(
+        "web-url", False,
+        f"WEB_URL points at {web_host} but the brain's remote host is "
+        f"{brain_host}",
+        "update WEB_URL in the tts-plugin config.env to the brain's "
+        "public URL (`herdr-brain qr` prints it)",
+    )
+
+
 # ── the report ──────────────────────────────────────────────────────────────
 
 
@@ -334,12 +440,19 @@ def run_all(
     crew_port: int,
     serve_status_text: Optional[str] = None,
     port_probe: Optional[Callable[[int], bool]] = None,
+    plugin_values: Optional[dict] = None,
+    brain_url: str = "",
 ) -> list[CheckResult]:
-    """Every brain-side row in report order."""
+    """Every brain-side row in report order. ``plugin_values`` opts the
+    caller into the cutover rows (PN-16 S4): callers that do not supply
+    it keep the exact legacy row set."""
     probe = port_probe or _default_port_probe
     rows = list(check_ports(probe, brain_port, crew_port, is_self=_default_self_probe))
     if serve_status_text is not None:
         rows.append(check_root_443(serve_status_text, brain_port))
+    if plugin_values is not None:
+        rows.append(check_approval_url(plugin_values.get("NTFY_APPROVAL_URL")))
+        rows.append(check_web_url(plugin_values.get("WEB_URL"), brain_url))
     rows.extend(check_push(state_dir))
     rows.append(check_crew(state_dir))
     rows.append(check_operator_config())
