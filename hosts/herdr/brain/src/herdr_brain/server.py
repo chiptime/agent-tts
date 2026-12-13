@@ -1980,6 +1980,10 @@ def create_app(
         watcher.attach_cycle_job(
             lambda: mux_state_cache.refresh(lambda: _mux_state_snapshot(tools))
         )
+    # The crew herd sweep (PN-11a S2) joins the SAME serial cycle — only
+    # when this host declared a crew (solo starts nothing, zero tax).
+    if crew_gateway is not None and hasattr(watcher, "attach_cycle_job"):
+        watcher.attach_cycle_job(crew_gateway.sweep_herd)
 
     # Consulting-state events (FR-18 seam): consult start/end rides the
     # SAME SSE announcement hub as agent transitions; the PWA renders
@@ -2819,11 +2823,13 @@ def create_app(
     def herd() -> object:
         """All agent panes with status and their latest transcript turn.
 
-        In a crew (S7) the LEAD merges its peers: remote panes carry
-        their ``host`` tag, local panes keep the single-host shape, and
-        a peer that cannot be reached appears explicitly under
-        ``peers`` instead of vanishing. Solo keeps the exact list shape
-        every installed PWA already consumes."""
+        In a crew (S7) the LEAD merges its peers from the watcher
+        cycle's latest sweep (PN-11a S2): the route NEVER probes a peer
+        — remote panes carry their ``host`` tag from the cache, a peer
+        that cannot be reached appears explicitly under ``peers`` with
+        the sweep's age, and a peer not yet swept is reported
+        ``pending`` instead of blocking the phone. Solo keeps the exact
+        list shape every installed PWA already consumes."""
         try:
             local = tools.herd()
         except Exception:  # noqa: BLE001 — the herd endpoint never 500s
@@ -2831,7 +2837,7 @@ def create_app(
         if crew_gateway is None:
             return local
         try:
-            return crew_gateway.merged_herd(local)
+            return crew_gateway.cached_herd(local)
         except Exception:  # noqa: BLE001 — a broken crew never 500s the herd
             logger.warning("crew herd merge failed — serving the local herd",
                            exc_info=True)

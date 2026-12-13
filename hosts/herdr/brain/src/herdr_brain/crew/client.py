@@ -217,16 +217,18 @@ class CrewClient:
         *,
         query: Optional[dict] = None,
         json_body: Optional[object] = None,
+        timeout_s: Optional[float] = None,
     ) -> CrewHttpResponse:
         url = f"{self.url}{path}{_encode_query(query)}"
         headers = {"authorization": f"Bearer {self._secret()}"}
+        ceiling = self._timeout_s if timeout_s is None else timeout_s
         try:
             response = self._transport.request(
                 method,
                 url,
                 headers=headers,
                 json_body=json_body,
-                timeout_s=self._timeout_s,
+                timeout_s=ceiling,
             )
         except CrewUnreachable:
             raise
@@ -236,10 +238,12 @@ class CrewClient:
         self.health.record_success(self._now())
         return response
 
-    def _call(self, method: str, path: str, **kwargs) -> object:
+    def _call(self, method: str, path: str, *, timeout_s: Optional[float] = None, **kwargs) -> object:
         """A convenience call: 2xx returns the parsed body, anything
-        else raises ``CrewRemoteRefused``."""
-        response = self._request(method, path, **kwargs)
+        else raises ``CrewRemoteRefused``. ``timeout_s`` narrows this
+        one call's ceiling (the watcher sweep's short per-peer bound);
+        the default stays the client's own."""
+        response = self._request(method, path, timeout_s=timeout_s, **kwargs)
         if response.status >= 400:
             raise CrewRemoteRefused(self.name, response.status, response.body)
         return response.body
@@ -256,8 +260,8 @@ class CrewClient:
             raise ValueError("unknown brain-message operation")
         return self._call("POST", f"/crew/v1/msg/{operation}", json_body=payload)
 
-    def herd(self) -> object:
-        return self._call("GET", "/crew/v1/herd")
+    def herd(self, timeout_s: Optional[float] = None) -> object:
+        return self._call("GET", "/crew/v1/herd", timeout_s=timeout_s)
 
     def view(self, pane_id: str) -> object:
         return self._call("GET", "/crew/v1/view", query={"pane_id": pane_id})
