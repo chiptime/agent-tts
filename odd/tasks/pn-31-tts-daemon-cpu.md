@@ -15,15 +15,25 @@ Verbatim from `odd/roadmaps/parity-next/briefs/PN-31.md`:
 
 ## Tasks
 
-- T1 (S1): thread-cap env knob in the kokoro session factory + factory test — inline
-- T2 (S2): vectorized `_floats_to_wav` + golden byte-identity test + bounded perf test — inline
-- T3 (S3): ProviderCache sweep from main loop + injected-clock tests (sweep with zero requests; idle exit fires with cached provider) — inline
-- T4 (S4): idle-exit explicit marker (engine) + supervisor relaunch rule (plugin) + on-demand start path test — inline
-- T5 (S5): full verification battery + both READMEs — inline
-- T6 (S6): diff audit (no speech/announcement/brain/protocol change) — inline
+- T1 (S1): thread-cap env knob in the kokoro session factory + factory test — inline — DONE, commit ef01cf3
+- T2 (S2): vectorized `_floats_to_wav` + golden byte-identity test + bounded perf test — inline — DONE, commit 27ec152
+- T3 (S3): ProviderCache sweep from main loop + injected-clock tests (sweep with zero requests; idle exit fires with cached provider) — inline — DONE, commit 4249f10
+- T4 (S4): idle-exit explicit marker (engine) + supervisor relaunch rule (plugin) + on-demand start path test — inline — DONE, commit e1ef433
+- T5 (S5): full verification battery + both READMEs — inline — DONE, commit 4a87429
+- T6 (S6): diff audit (no speech/announcement/brain/protocol change) — inline — DONE (11 files, all inside the allowed surfaces)
 
 ## Log
 
 - L1 (2026-12-13, operator kickoff via fleet dossier): "Implement PN-31, an engine and TTS-plugin fix: the TTS daemon burns every CPU core on each synthesis, never releases its model when idle, and its idle exit is undone by the plugin's supervisor. Work ONLY in your worktree /home/bruno/Code/personal/agent-tts-worktrees/pn-31-tts-daemon-cpu on branch fix/pn-31-tts-daemon-cpu (base main @ 6a671da). Deliver on that branch with commits; do NOT merge, do NOT push, do NOT touch the main checkout, do NOT stop or restart anything. The operator approved the roadmap; start now."
 - L2: Investigation notes (2026-12-13): the live Python daemon (PID ~3112149, PPID 1425) is NOT a child of the bash `_daemon-supervised` (PID ~6536 → child 6647 = the bash `_daemon` pane watcher). The plugin never spawns the Python daemon; the engine's `ensure_daemon()` (`daemon.py:1714`) transparently auto-starts it on the next request (probe unreachable → `_spawn_daemon` → wait pong) — the on-demand path required by S4 exists and is testable in isolation. Supervisor change per spec: relaunch only non-zero/crash deaths; rc=0 without the stop flag = deliberate (idle exit shape), no relaunch. Engine idle exit: orderly rc=0 + explicit stderr marker (lands in daemon log); a non-zero idle code would fight the rc-based rule and the documented systemd `Restart=on-failure` pattern.
 - L3: `engine/README.md` never existed in git history although `engine/pyproject.toml` points `readme` at it; the daemon lifecycle docs live in the ROOT README.md (outside the allowed surface). S5 therefore creates `engine/README.md` (explicitly allowed surface) documenting the thread knob, the idle exit marker and the supervisor rule.
+- L4: S1 measurement (2026-12-13, this machine, 32 logical cores, one synthesis at a time; scratch `/tmp/pn31/measure_s1.py`): same render uncapped wall 2.01 s / 46.42 CPU-s / peak 57 threads; cap 8: wall 1.61 s / 14.72 CPU-s / peak 41; cap 6: 1.78 s / 12.79 CPU-s / peak 39; cap 4: 2.01 s / 10.41 CPU-s / peak 37. Default 8 (renders as fast as uncapped; pool and CPU stop scaling with cores). Residual: `import onnxruntime` (1.32.0) parks ~1 thread/core (33 threads) once per process — no documented cap, idle, near-zero CPU; documented in the code comment and engine README.
+- L5: S2 perf: 4M-sample render conversion 1.02 s (old loop, RED observed) → ~0.03 s (vectorized); golden byte-identity against the historical algorithm incl. NaN (mapped to 1.0 by the old min/max chain), ±inf, ±0, subnormals, truncation boundaries.
+- L6: Verification battery (2026-12-13, isolation HOME/TMPDIR/XDG_* → `/tmp/pn31/scratch-RyYQ5r`):
+  - Engine: `uv run --extra dev --extra kokoro python -m pytest` → **1574 passed, 2 skipped** (powershell env-gated) in 174.98 s. `uv run --extra dev ruff check src/ tests/` → clean.
+  - Plugin Bash: `bash hosts/herdr/tts-plugin/tests/all_bash_harnesses.sh` → **219 CASE OK, 1 FAIL** — `radio_stop_cancels_playback`, pre-existing timing flake: fails identically on base (verified with the diff stashed; stop latency ~0.96 s vs the 0.3 s budget; also locale-sensitive comma-decimal parsing can vacuous-pass its timing awk). Not touched by this diff (S6).
+  - Plugin Python: `engine/.venv/bin/python -m pytest tests/` (from `hosts/herdr/tts-plugin`) → **198 passed**.
+  - Plugin ruff: pre-existing findings only (F841/F401 in `test_pending_queue.py`), identical on base, in files this diff never touches; engine ruff (the required command) is clean.
+- L7: S4 evidence: engine marker RED (`assert 'idle exit after 500s without requests' in ''` on base) → GREEN; on-demand path GREEN (`test_ensure_daemon_brings_the_backend_back_after_an_idle_exit` — characterization of existing ensure_daemon behavior, found first per the brief); plugin cases RED on base rule (stop_flag + honors_idle_exit FAIL) → GREEN after the rule; supervisor crash-relaunch (`critical_daemon_supervisor_relaunch`, rc=3) and TERM-forwarding cases still GREEN; lifecycle pin updated to the new rule.
+- L8: Verifier: no independent verifier was spawned inside this tab (single-worker fleet session without a dedicated verify worker); the lead dispatches verification per the dossier ("do NOT spawn gentle-ai-verify yourself"). Verifier status: **pending (lead-owned)**.
+- L9: Rollout order recommendation: (1) merge engine commits — safe anytime, the live Python daemon keeps old code until it dies and the next auto-start picks the new deployed engine (operator updates the deployed engine in `~/.local/share/herdr-tts/venv`); (2) `bin/herdr-tts` MUST roll out as stop supervisor (PID ~6536) → merge → start supervisor again — bash reads the script incrementally and the live supervisor executes the main checkout's copy (PN-29 research, lead-checked). Operator authorization required for the supervisor restart; nothing was stopped or restarted in this task.
