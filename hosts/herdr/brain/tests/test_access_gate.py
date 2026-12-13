@@ -495,10 +495,57 @@ def test_pair_without_origin_from_non_loopback_host_is_rejected():
         ("HEAD", "/i18n/es.js", False),
         # `$` would accept one trailing newline; the exemption must not.
         ("GET", "/i18n/es.js\n", False),
+        # PN-34: the tts-plugin's notification «Abrir Web» link is
+        # GET /pane/<pane_id> — a pure redirect to the shell (the same
+        # 302 whether or not the pane exists) — and a notification tap
+        # is a top-level navigation that carries no device bearer.
+        # Exactly one shape joins the exemption, derived from the
+        # deep-link route's own validation (server.py pane_deep_link):
+        # one segment, 1..MAX_SESSION_ID_CHARS characters, no CR/LF,
+        # GET only.
+        ("GET", "/pane/w11:p3D", True),
+        ("GET", "/pane/3", True),
+        ("GET", "/pane/" + "a" * 128, True),
+        # ...and nothing widens: the sibling mirror read, the three
+        # fixed single-segment reads the router captures BEFORE the
+        # deep link (its wildcard only sees what those leave behind),
+        # the length bound, and every shape that is not exactly one
+        # legal segment or one GET. An encoded slash does not widen
+        # anything either: the path the middleware gates on arrives
+        # percent-DECODED (uvicorn and the test client both unquote
+        # the ASGI scope path), so "%2F" IS the two-segment shape. And
+        # a query string never reaches this classification at all: the
+        # middleware passes the scope path ALONE (uvicorn splits the
+        # query into scope["query_string"]), so a "?..." string is not
+        # a gate input — the app-level tests pin the real requests.
+        ("GET", "/pane/w11:p3D/mirror", False),
+        ("GET", "/pane/receipts", False),
+        ("GET", "/pane/models", False),
+        ("GET", "/pane/permission", False),
+        ("GET", "/pane/" + "a" * 129, False),
+        ("GET", "/pane/", False),
+        ("GET", "/pane", False),
+        ("GET", "/pane/w11:p3D/", False),
+        ("GET", "/pane/a/b", False),
+        ("GET", "/pane/w11:p3D\n", False),
+        ("GET", "/other/w11:p3D", False),
+        ("POST", "/pane/w11:p3D", False),
+        ("PUT", "/pane/w11:p3D", False),
+        ("PATCH", "/pane/w11:p3D", False),
+        ("DELETE", "/pane/w11:p3D", False),
+        ("HEAD", "/pane/w11:p3D", False),
     ],
 )
 def test_device_exemption_matrix(method, path, exempt):
     assert access.is_device_exempt(method, path) is exempt
+
+
+def test_the_deep_link_is_never_a_query_token_route():
+    """S2 (PN-34): the deep link is exempt outright, so it needs no
+    credential — and it does not become a query-token transport either:
+    a device_token parameter on it stays inert, like everywhere outside
+    /events and /audio/{name}."""
+    assert access.query_token_allowed("GET", "/pane/w11:p3D") is False
 
 
 @pytest.mark.parametrize(

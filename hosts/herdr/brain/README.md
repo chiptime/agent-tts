@@ -1018,8 +1018,18 @@ that device's bearer token (S11) — except the surfaces that must answer
 before any credential can exist: `/health`, the PWA shell and its static
 assets (`/`, `*.js`, `*.css`, icons, the manifest, the service worker),
 `POST /pair` (the bootstrap itself), `POST /approval/{id}/action` (keeps
-`HERDR_BRAIN_APPROVAL_TOKEN`, because ntfy cannot attach a device bearer)
-and the `/speech/{id}/*` transport (job-token bound, unchanged):
+`HERDR_BRAIN_APPROVAL_TOKEN`, because ntfy cannot attach a device bearer),
+the `/speech/{id}/*` transport (job-token bound, unchanged) and the
+tts-plugin notification deep link `GET /pane/<pane_id>` (PN-34): a
+notification tap is a top-level navigation that carries no device bearer
+(the PWA keeps its token in `localStorage` and the service worker passes
+`/pane/` to the network), and the route is a pure redirect to this same
+shell — the same 302 whether or not the pane exists — so it reveals
+nothing the shell would not answer anyway. The exemption is bound to the
+route's own validation: one path segment, at most 128 characters, no
+CR/LF, GET only; every other read under `/pane/` (`/pane/receipts`,
+`/pane/models`, `/pane/permission`, `GET /pane/<id>/mirror`) and every
+non-GET method on `/pane/<id>` keep demanding the credential:
 
 - **Host allowlist (always on)** — the request's `Host` must be a loopback
   form, any `*.ts.net` name (so the phone's
