@@ -1956,7 +1956,7 @@
     if (ts) turn.setAttribute("data-ts", ts);
     var who = document.createElement("span");
     who.className = "who";
-    who.textContent = role === "user" ? "tú" : "brain";
+    who.textContent = role === "user" ? t("reader.you") : t("reader.brain");
     var body = document.createElement("span");
     body.textContent = text;
     turn.appendChild(who);
@@ -2193,7 +2193,7 @@
     bubble.className = "turn brain thinking";
     var who = document.createElement("span");
     who.className = "who";
-    who.textContent = "brain";
+    who.textContent = t("reader.brain");
     var content = document.createElement("span");
     content.className = "thinking-label";
     content.textContent = t("strip.thinking");
@@ -2298,7 +2298,7 @@
     body.textContent = text || "";
     turn.appendChild(who);
     turn.appendChild(body);
-    attachReplay(turn, function () { return text; }, label || "agente");
+    attachReplay(turn, function () { return text; }, label || t("reader.agent"));
     conv.appendChild(turn);
     conv.scrollTop = conv.scrollHeight;
   }
@@ -2417,7 +2417,7 @@
                * announcements elsewhere never had it). Guarded module
                * lookup: a missing Toast falls back to one full window. */
               enqueueAudio(data.audio_url, {
-                label: label || "agente",
+                label: label || t("reader.agent"),
                 text: plan.piece,
                 chunks: plan.chunks,
                 chunkOffset: plan.offset
@@ -2679,6 +2679,12 @@
         var subEl = document.createElement("span");
         subEl.className = "cr-sub";
         mainEl.appendChild(subEl);
+        /* PN-05 S3: the phone has no `title` — a working or blocked row
+         * paints its last turn IN the row (clipped; title keeps the
+         * full text for desktop pointers). */
+        var lastEl = document.createElement("span");
+        lastEl.className = "cr-last hidden";
+        mainEl.appendChild(lastEl);
         var harnessEl = document.createElement("span");
         harnessEl.className = "cr-harness";
         mainEl.appendChild(harnessEl);
@@ -2710,6 +2716,7 @@
       var nameNode = mainNode.firstChild;
       var subNode = nameNode.nextSibling;
       var harnessNode = mainNode.querySelector(".cr-harness");
+      var lastNode = mainNode.querySelector(".cr-last");
       if (!harnessNode) {
         harnessNode = document.createElement("span");
         harnessNode.className = "cr-harness";
@@ -2732,6 +2739,13 @@
       if (harnessNode.textContent !== harnessText) harnessNode.textContent = harnessText;
       harnessNode.setAttribute("data-harness", ((agent && agent.agent) || "").toLowerCase().trim());
       harnessNode.classList.toggle("hidden", !harnessText);
+      /* PN-05 S3: the in-row context — verbatim last-turn text on
+       * working and blocked rows only; every other state hides it. */
+      var lastText = agent.last_turn && typeof agent.last_turn.text === "string"
+        ? agent.last_turn.text : "";
+      var showLast = (status === "working" || status === "blocked") && !!lastText;
+      if (lastNode.textContent !== lastText) lastNode.textContent = lastText;
+      lastNode.classList.toggle("hidden", !showLast);
       if (hostNode && hostNode.textContent !== hostText) hostNode.textContent = hostText;
       if (hostNode) hostNode.classList.toggle("hidden", !hostText);
       if (statusNode.className !== pillCls) statusNode.className = pillCls;
@@ -3133,12 +3147,18 @@
              * composer text would duplicate it. */
             replyInput.value = "";
             var receipt = body && body.receipt;
-            if (receipt && window.Receipts) {
-              paintReceipt(receipt);
+            if (receipt && window.Receipts) paintReceipt(receipt);
+            else hideReceipt();
+            if (steer) {
+              /* PN-05 S1: a successful Steer confirms ITSELF — the brief
+               * steer-specific line, AFTER the send landed (the injected
+               * text is not a fresh reply to speak over). The receipt
+               * card above still carries the terminal's outcome. */
+              showToast(t("reply.steered"), 3000);
+            } else if (receipt && window.Receipts) {
               showToast(window.Receipts.outcomeLabel(receipt.outcome), 4000);
               window.Receipts.speakOutcome(receipt.outcome);
             } else {
-              hideReceipt();
               showToast(t("reply.sent"), 3000);
             }
             /* parity-f7g S5: a tracked outcome (sent/effective/unknown)
@@ -3180,13 +3200,19 @@
       .then(function () { replySend.disabled = false; });
   }
 
-  /* Steer (S12): a deliberate secondary action, NEVER the default. The
-   * regular tap submits through the form; only pressing and HOLDING the
-   * Enviar button (~600 ms) injects into the running turn. There is no
-   * visible steer control — the long-press is the whole surface. */
+  /* Steer (S12, PN-05 S1): a deliberate secondary action, NEVER the
+   * default. The regular tap submits through the form; only pressing and
+   * HOLDING the Enviar button (~600 ms) injects into the running turn.
+   * The composer names the gesture (the #steer-hint line), and the hold
+   * fires only while the pointer STAYS PUT on the button: sliding beyond
+   * a small radius, leaving the button, a pointercancel or a release
+   * before the delay ends never steers — the release submits normally. */
   var steerHoldTimer = null;
   var steerJustSent = false;
   var STEER_HOLD_MS = 600;
+  var STEER_MOVE_RADIUS_PX = 12;  /* a small radius: a precise hold, not a drift */
+  var steerHoldX = 0;
+  var steerHoldY = 0;
 
   function cancelSteerHold() {
     if (steerHoldTimer !== null) {
@@ -3195,13 +3221,26 @@
     }
   }
 
-  replySend.addEventListener("pointerdown", function () {
+  replySend.addEventListener("pointerdown", function (event) {
     cancelSteerHold();
+    steerHoldX = event.clientX;
+    steerHoldY = event.clientY;
     steerHoldTimer = setTimeout(function () {
       steerHoldTimer = null;
       steerJustSent = true;
       sendComposerReply(true);
     }, STEER_HOLD_MS);
+  });
+  /* The radius guard: a pointer that drifts beyond the small radius
+   * mid-hold is a lost gesture (touch pointers keep firing pointermove
+   * under their implicit capture, mice drift before pointerleave). */
+  replySend.addEventListener("pointermove", function (event) {
+    if (steerHoldTimer === null) return;
+    var dx = event.clientX - steerHoldX;
+    var dy = event.clientY - steerHoldY;
+    if (dx * dx + dy * dy > STEER_MOVE_RADIUS_PX * STEER_MOVE_RADIUS_PX) {
+      cancelSteerHold();
+    }
   });
   ["pointerup", "pointercancel", "pointerleave"].forEach(function (type) {
     replySend.addEventListener(type, cancelSteerHold);
@@ -3584,7 +3623,7 @@
       held: t("msg.held"),
       waiting_in_inbox: t("msg.inbox")
     };
-    var line = lines[message.state] || t("msg.generic", { state: message.state || "enviado" });
+    var line = lines[message.state] || t("msg.generic", { state: message.state || t("msg.state_fallback") });
     if (message.state === "refused" && message.reason) line = t("msg.refused", { reason: message.reason });
     showToast(line, 5000);
   }
@@ -3631,8 +3670,7 @@
             function () { return null; }
           ).then(function (detail) {
             showToast(
-              "No se pudo enviar el mensaje: " +
-              (typeof detail === "string" ? detail : "error " + resp.status),
+              t("msg.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
               6000
             );
           });
@@ -5194,8 +5232,8 @@
     }
     if (filesSearchInput) {
       filesSearchInput.placeholder = mode === "filename"
-        ? "Buscar por nombre (ej: app.js)..."
-        : "Buscar texto en archivos (ej: list_tree)...";
+        ? t("files.search_placeholder")
+        : t("files.search_content_placeholder");
       if (filesSearchInput.value.trim()) {
         triggerSearch();
       }
@@ -5268,12 +5306,12 @@
     var results = payload.results || [];
     var q = payload.query || "";
     if (!results.length) {
-      setFilesStatus("Sin coincidencias para «" + q + "»");
+      setFilesStatus(t("files.no_matches", { query: q }));
       return;
     }
     setFilesStatus(
-      results.length + " coincidencia" + (results.length > 1 ? "s" : "") +
-      (payload.truncated ? " (límite alcanzado)" : "")
+      (results.length === 1 ? t("files.match_one") : t("files.match_many", { count: results.length })) +
+      (payload.truncated ? " " + t("files.limit_reached") : "")
     );
 
     for (var i = 0; i < results.length; i++) {
@@ -5652,13 +5690,13 @@
     var viewingRef = body.ref || null;
 
     if (viewingRef) {
-      if (filesDiffTitle) filesDiffTitle.textContent = "Commit " + viewingRef.slice(0, 7);
+      if (filesDiffTitle) filesDiffTitle.textContent = t("files.commit_ref", { ref: viewingRef.slice(0, 7) });
       if (filesDiffSummary) {
         var cmtObj = body.commits && body.commits.find(function (c) { return c.sha.startsWith(viewingRef) || viewingRef.startsWith(c.sha); });
         filesDiffSummary.textContent = cmtObj ? (cmtObj.message + " (" + cmtObj.time + ")") : "";
       }
     } else {
-      if (filesDiffTitle) filesDiffTitle.textContent = hasWorkingChanges ? "Cambios sin confirmar" : "Workspace limpio (sin cambios pendientes)";
+      if (filesDiffTitle) filesDiffTitle.textContent = hasWorkingChanges ? t("files.diff_title") : t("files.diff_clean");
       if (filesDiffSummary) filesDiffSummary.textContent = window.FilesExplorer.statusSummary(body.entries);
     }
 
@@ -5668,7 +5706,7 @@
       var workChip = document.createElement("button");
       workChip.type = "button";
       workChip.className = "files-commit-chip" + (!viewingRef ? " active" : "");
-      workChip.textContent = "⎇ " + (hasWorkingChanges ? "Cambios (" + body.entries.length + ")" : "Árbol limpio");
+      workChip.textContent = hasWorkingChanges ? t("files.changes_chip", { count: body.entries.length }) : t("files.clean_chip");
       workChip.addEventListener("click", function () {
         openWorkspaceChanges();
       });
@@ -5698,14 +5736,14 @@
     if (!chunks.length) {
       if (!viewingRef && !hasWorkingChanges && body.commits && body.commits.length) {
         // Auto-load latest commit when tree is clean so user immediately sees what changed
-        setFilesStatus("Árbol limpio: mostrando último commit " + body.commits[0].sha);
+        setFilesStatus(t("files.clean_showing_commit", { sha: body.commits[0].sha }));
         fetchWorkspaceJson("/workspace/changes" + workspaceFilesQuery({ ref: body.commits[0].sha }), paintWorkspaceDiff);
         return;
       }
       if (body.diff && body.diff.trim()) {
         var fallbackLines = parseFallbackDiffLines(body.diff);
         paintDiffChip({
-          file: viewingRef ? ("Commit " + viewingRef.slice(0, 7)) : "diff",
+          file: viewingRef ? t("files.commit_ref", { ref: viewingRef.slice(0, 7) }) : "diff",
           body: body.diff,
           parsedLines: fallbackLines,
           additions: fallbackLines.filter(function (l) { return l.kind === "add"; }).length,
@@ -5950,7 +5988,7 @@
     el.className = "hturn " + (turn.role === "user" ? "user" : "assistant");
     var roleEl = document.createElement("span");
     roleEl.className = "ht-role";
-    roleEl.textContent = turn.role === "user" ? "tú" : "agente";
+    roleEl.textContent = turn.role === "user" ? t("reader.you") : t("reader.agent");
     var textEl = document.createElement("span");
     textEl.className = "ht-text";
     /* textContent only: transcript text is data to read, never markup. */
@@ -6257,7 +6295,7 @@
     el.setAttribute("data-role", role);
     var roleEl = document.createElement("span");
     roleEl.className = "gt-role";
-    roleEl.textContent = role === "user" ? "tú" : "agente";
+    roleEl.textContent = role === "user" ? t("reader.you") : t("reader.agent");
     var textEl = document.createElement("span");
     textEl.className = "gt-text";
     textEl.textContent = text;
@@ -6400,7 +6438,7 @@
       if (!gnode.querySelector(".replay-btn")) {
         attachReplay(gnode, (function (node) {
           return function () { return node.querySelector(".gt-text").textContent; };
-        })(gnode), "agente");
+        })(gnode), t("reader.agent"));
       }
     }
 
@@ -6774,7 +6812,7 @@
       }
       if (!karaokePopup || karaokePopup.generation !== snapshot.generation || karaokePopup.index !== snapshot.activeGlobalIndex) {
         var keepHidden = karaokePopup && karaokePopup.generation === snapshot.generation && toastEl.classList.contains("hidden");
-        showToast(t("announce.toast", { label: external ? t("announce.agent") : "brain", text: snapshot.chunk.popupText }));
+        showToast(t("announce.toast", { label: external ? t("announce.agent") : t("reader.brain"), text: snapshot.chunk.popupText }));
         if (keepHidden) toastEl.classList.add("hidden");
         karaokePopup = { generation: snapshot.generation, index: snapshot.activeGlobalIndex };
       }
@@ -7250,6 +7288,14 @@
     if (diagTimer) { clearInterval(diagTimer); diagTimer = null; }
   });
 
+  /* PN-05 S5: Ajustes reaches the voice diagnostics — the idle-only
+   * long-press on 📞 stays, and this sheet row opens the SAME panel.
+   * Ajustes closes first: one layer, never stacked sheets. */
+  $("diag-open").addEventListener("click", function () {
+    closeSettings();
+    openDiag();
+  });
+
   /* Diagnostics entry point (FR12): idle-only long-press (>= 800ms) on
    * the call button; NEVER fires during a call. */
   var pressTimer = null;
@@ -7638,7 +7684,7 @@
       var rec = snap.records[i];
       seen[rec.id] = true;
       var row = pendingRows[rec.id] || buildPendingRow(rec.id);
-      row.labelEl.textContent = rec.label || rec.agent || rec.pane_id || "agente";
+      row.labelEl.textContent = rec.label || rec.agent || rec.pane_id || t("reader.agent");
       row.stateEl.textContent = PENDING_STATE_LABELS[rec.state] || rec.state;
       row.repeatEl.textContent = "×" + rec.repeat_count;
       row.repeatEl.classList.toggle("hidden", rec.repeat_count <= 1);
@@ -7892,7 +7938,7 @@
       // Approve replay: SAME render path as a normal /ask answer. The
       // gate is already finished here — drop the card now (with audio
       // the queue owns the next state, so no setState would fire).
-      addTurn("brain", answer.answer || "(respuesta vacía)");
+      addTurn("brain", answer.answer || t("reader.empty_answer"));
       if (answer.audio_url) enqueueAudio(answer.audio_url, null);
       renderApprovalCard();
       // An approved create_session built a NEW panel: refresh the herd
@@ -8084,7 +8130,7 @@
     var bits = [];
     if (g.agent) bits.push(g.agent);
     if (g.pane_id) bits.push("panel " + g.pane_id);
-    return bits.join(" · ") || "agente";
+    return bits.join(" · ") || t("reader.agent");
   }
 
   function apButton(cls, label) {
@@ -8494,7 +8540,7 @@
           endRejoin();
           removeThinkingBubble();
           if (data.switch_pane) applyVoiceSwitch(data.switch_pane);
-          addTurn("brain", data.answer || "(respuesta vacía)");
+          addTurn("brain", data.answer || t("reader.empty_answer"));
           // A chunk tap may have cancelled this identity while /ask was in
           // flight. Keep its answer, but never revive the retired audio job.
           if (!speech.speech_request_id || speechCtl.activeId() === speech.speech_request_id) {
@@ -10634,9 +10680,9 @@
       if (!inCall) {
         startCall();
       }
-      showToast("⚡ Disparando pregunta de prueba para streaming...", { duration: 3000 });
+      showToast(t("call.test_stream_toast"), 3000);
       setTimeout(function () {
-        ask("Explícame brevemente en tres frases cortas por qué el cielo es azul.");
+        ask(t("call.test_stream_prompt"));
       }, 300);
     });
   }
@@ -10865,7 +10911,21 @@
         return null;
       }
       maybeOfferPairing(resp);
-      return resp.json().then(function () { return null; }, function () { return null; });
+      /* PN-05 S2: no failure is swallowed — the switch answers with the
+       * same honesty as a failed reply (the seam above): the 403 keeps
+       * its pairing offer AND names the lock, every other status toasts
+       * its real detail. */
+      return resp.json().then(
+        function (body) { return body && body.detail; },
+        function () { return null; }
+      ).then(function (detail) {
+        showToast(
+          resp.status === 403
+            ? t("reply.fail_locked")
+            : t("reply.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
+          6000
+        );
+      });
     }).catch(function () {
       showToast(t("reply.fail_offline"), 6000);
     });

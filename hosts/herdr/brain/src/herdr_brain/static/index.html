@@ -572,6 +572,15 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    /* PN-05 S3: the in-row last-turn excerpt — same clip discipline as
+     * .cr-sub; the full text stays on the row's title for pointers. */
+    .cr-last {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .cr-harness {
       align-self: flex-start;
       font-size: 10px;
@@ -711,10 +720,22 @@
      * header; the cockpit's own border-top is the header separator. */
     #pane-reply {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       padding: 2px var(--sp-3);
       align-items: center;
       background: var(--panel);
+    }
+    #steer-hint {
+      /* PN-05 S1: a full-width line under the input/send row — visible
+       * whenever the composer is, hidden with it. Compact line-height:
+       * the mobile compact-zone pins budget for exactly this line. */
+      flex: 1 1 100%;
+      font-size: 11px;
+      line-height: 1.3;
+      color: var(--muted);
+      text-align: center;
+      user-select: none;
     }
     #pane-reply.hidden { display: none; }
     #pane-reply input {
@@ -1248,7 +1269,9 @@
     .tab-tool-btn, .tab-search-btn {
       flex: 0 0 auto;
       padding: 0 10px;
-      min-height: 32px;
+      /* PN-05 S4: the 44px touch floor on secondary controls. */
+      min-height: 44px;
+      min-width: 44px;
       border: 1px solid var(--line);
       border-radius: 8px;
       background: transparent;
@@ -1280,7 +1303,7 @@
       border-bottom: 1px solid var(--line);
     }
     .history-find-bar.hidden { display: none !important; }
-    .history-find-bar input, .history-find-bar button {
+    .history-find-bar input {
       height: 32px;
       padding: 2px 8px;
       color: var(--text);
@@ -1290,7 +1313,18 @@
       font-size: var(--fs-xs);
     }
     .history-find-bar input { flex: 1 1 auto; min-width: 0; }
-    .history-find-bar button { min-width: 32px; cursor: pointer; }
+    /* PN-05 S4: the find buttons ride the 44px touch floor. */
+    .history-find-bar button {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 2px 8px;
+      color: var(--text);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      font-size: var(--fs-xs);
+      cursor: pointer;
+    }
     .history-find-bar button:disabled { opacity: 0.45; cursor: default; }
     #history-find-count { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
     .ht-text mark { color: #211b09; background: #ffe299; }
@@ -1830,7 +1864,8 @@
     @media (max-width: 480px) {
       .mermaid-modal { inset: 6px; }
       .mm-head { padding: 8px 10px; }
-      .mm-btn { min-width: 30px; height: 30px; padding: 0 6px; font-size: 12px; }
+      /* PN-05 S4: narrow screens hit the same 44px floor. */
+      .mm-btn { min-width: 44px; min-height: 44px; height: auto; padding: 0 6px; font-size: 12px; }
       .mm-title { font-size: 13.5px; }
     }
     /* Support report modal (POST-13B): same shell as the mermaid
@@ -1943,7 +1978,9 @@
       font-size: 11px;
       font-weight: 600;
       padding: 2px 8px;
-      min-height: 24px;
+      /* PN-05 S4: the 44px touch floor. */
+      min-height: 44px;
+      min-width: 44px;
       border: 1px solid var(--line);
       border-radius: 6px;
       background: var(--panel);
@@ -2003,7 +2040,8 @@
       padding: 3px 6px;
       border-radius: 6px;
       cursor: pointer;
-      min-height: 24px;
+      /* PN-05 S4: the 44px touch floor. */
+      min-height: 44px;
     }
     .files-row:hover, .files-row:focus-visible {
       background: var(--chip-bg);
@@ -2075,6 +2113,9 @@
       color: var(--muted);
       cursor: pointer;
       font-size: 12px;
+      /* PN-05 S4: the glyph stays small; the hit area does not. */
+      min-height: 44px;
+      min-width: 44px;
       padding: 0 2px;
       flex-shrink: 0;
     }
@@ -2094,7 +2135,9 @@
       color: var(--muted);
       font: inherit;
       font-size: 11px;
-      padding: 2px 8px;
+      /* PN-05 S4: the 44px touch floor. */
+      min-height: 44px;
+      padding: 2px 12px;
       border-radius: 4px;
       cursor: pointer;
       transition: background 0.15s ease, color 0.15s ease;
@@ -2131,7 +2174,8 @@
       padding: 5px 8px;
       border-radius: 6px;
       cursor: pointer;
-      min-height: 28px;
+      /* PN-05 S4: the 44px touch floor. */
+      min-height: 44px;
       gap: 2px;
     }
     .files-result-item:hover, .files-result-item:focus-visible {
@@ -2238,6 +2282,10 @@
       flex-shrink: 0;
     }
     .files-pager-btn {
+      /* PN-05 S4: the 44px touch floor (consistency; no painted
+       * instances today). */
+      min-height: 44px;
+      min-width: 44px;
       padding: 3px 8px;
       font-size: 11px;
       border-radius: 4px;
@@ -2273,8 +2321,9 @@
       background: var(--panel);
       color: var(--muted);
       cursor: pointer;
-      min-height: 24px;
-      min-width: 24px;
+      /* PN-05 S4: the 44px touch floor. */
+      min-height: 44px;
+      min-width: 44px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -2374,7 +2423,8 @@
     .files-diff-chip {
       font-size: 11px;
       padding: 2px 8px;
-      min-height: 24px;
+      /* PN-05 S4: the 44px touch floor. */
+      min-height: 44px;
       border: 1px solid var(--line);
       border-radius: 999px;
       background: var(--panel);
@@ -2402,6 +2452,8 @@
     .files-commit-chip {
       flex: 0 0 auto;
       font-size: 11px;
+      /* PN-05 S4: the 44px touch floor. */
+      min-height: 44px;
       padding: 2px 8px;
       border: 1px solid var(--line);
       border-radius: 6px;
@@ -3963,6 +4015,9 @@
            the first tap arms for ~3 s, the second sends POST /pane/stop. -->
       <button id="pane-stop" class="hidden" type="button" data-i18n="call.stop">■ Detener</button>
       <button id="pane-reply-send" type="submit" data-i18n="common.send">Enviar</button>
+      <!-- PN-05 S1: the Steer gesture is no longer an invisible secret —
+           the composer names it, in the page language, under the send row. -->
+      <span id="steer-hint" data-i18n="reply.steer_hint">Mantén pulsado Enviar para dirigir el turno en curso</span>
     </form>
     <!-- Verified send receipt (S12): what the terminal actually did with
          the reply. Submit/Discard only while a draft sits typed and
@@ -4054,7 +4109,7 @@
       <button id="tab-terminal" class="agent-tab" type="button" role="tab" aria-selected="false" aria-controls="terminal-panel" tabindex="-1" data-i18n="tabs.terminal">Terminal</button>
       <button id="tab-files" class="agent-tab" type="button" role="tab" aria-selected="false" aria-controls="files-panel" tabindex="-1" data-i18n="tabs.files">Ficheros</button>
       <div class="tab-actions">
-        <span id="tab-model-tag" class="tab-model-tag hidden" title="Modelo del agente activo"></span>
+        <span id="tab-model-tag" class="tab-model-tag hidden" title="Modelo del agente activo" data-i18n-title="tabs.model_tag_title"></span>
         <button id="history-find-toggle" type="button" class="tab-tool-btn tab-search-btn" title="Buscar en la conversación" aria-label="Buscar en la conversación" data-i18n-title="history.find" data-i18n-aria-label="history.find">🔍</button>
         <button id="cockpit-fullscreen-toggle" type="button" class="tab-tool-btn tab-fullscreen-btn" title="Pantalla completa" aria-label="Pantalla completa" data-i18n-title="tabs.fullscreen" data-i18n-aria-label="tabs.fullscreen">⛶</button>
       </div>
@@ -4065,7 +4120,7 @@
         <span id="history-find-count" role="status" aria-atomic="true"></span>
         <button id="history-find-prev" type="button" aria-label="Coincidencia anterior" data-i18n-aria-label="history.find_prev" disabled>↑</button>
         <button id="history-find-next" type="button" aria-label="Coincidencia siguiente" data-i18n-aria-label="history.find_next" disabled>↓</button>
-        <button id="history-find-close" type="button" aria-label="Cerrar búsqueda">✕</button>
+        <button id="history-find-close" type="button" aria-label="Cerrar búsqueda" data-i18n-aria-label="history.find_close">✕</button>
       </div>
       <button id="history-more" class="hidden" type="button" data-i18n="history.more">Cargar más</button>
       <div id="history-turns" class="hidden" aria-label="Historial completo del agente" data-i18n-aria-label="history.aria"></div>
@@ -4080,8 +4135,8 @@
         <div class="terminal-toolbar">
           <span class="terminal-badge"><span class="terminal-dot"></span><span class="glabel" data-i18n="panel.terminal">terminal en vivo</span></span>
           <div class="terminal-tools">
-            <button id="terminal-wrap-toggle" type="button" class="term-tool-btn" title="Ajuste de línea" aria-label="Ajuste de línea">↩ wrap</button>
-            <button id="terminal-scroll-bottom" type="button" class="term-tool-btn" title="Ir al final" aria-label="Ir al final">↓ fin</button>
+            <button id="terminal-wrap-toggle" type="button" class="term-tool-btn" title="Ajuste de línea" aria-label="Ajuste de línea" data-i18n-title="terminal.wrap_title" data-i18n-aria-label="terminal.wrap_title">↩ wrap</button>
+            <button id="terminal-scroll-bottom" type="button" class="term-tool-btn" title="Ir al final" aria-label="Ir al final" data-i18n-title="terminal.end_title" data-i18n-aria-label="terminal.end_title">↓ fin</button>
           </div>
         </div>
         <pre id="mirror-screen" class="view-screen" aria-label="Espejo de la terminal del agente" data-i18n-aria-label="panel.mirror_aria"></pre>
@@ -4102,16 +4157,16 @@
       <div class="files-search-box">
         <div class="files-search-input-wrap">
           <span class="files-search-icon">🔍</span>
-          <input id="files-search-input" type="search" placeholder="Buscar por nombre (ej: app.js)..." autocomplete="off" spellcheck="false">
-          <button id="files-search-clear" type="button" class="files-search-clear hidden" title="Limpiar búsqueda">✕</button>
+          <input id="files-search-input" type="search" placeholder="Buscar por nombre (ej: app.js)..." data-i18n-placeholder="files.search_placeholder" autocomplete="off" spellcheck="false">
+          <button id="files-search-clear" type="button" class="files-search-clear hidden" title="Limpiar búsqueda" data-i18n-title="files.search_clear_title">✕</button>
         </div>
-        <div class="files-search-modes" role="radiogroup" aria-label="Modo de búsqueda">
-          <button id="files-mode-filename" type="button" class="files-mode-chip active" role="radio" aria-checked="true" title="Buscar por nombre de archivo (estilo Ctrl+P)">📁 Nombre</button>
-          <button id="files-mode-content" type="button" class="files-mode-chip" role="radio" aria-checked="false" title="Buscar texto en el contenido (estilo Ctrl+Shift+F)">🔤 Contenido</button>
+        <div class="files-search-modes" role="radiogroup" aria-label="Modo de búsqueda" data-i18n-aria-label="files.search_modes_aria">
+          <button id="files-mode-filename" type="button" class="files-mode-chip active" role="radio" aria-checked="true" title="Buscar por nombre de archivo (estilo Ctrl+P)" data-i18n="files.mode_filename" data-i18n-title="files.mode_filename_title">📁 Nombre</button>
+          <button id="files-mode-content" type="button" class="files-mode-chip" role="radio" aria-checked="false" title="Buscar texto en el contenido (estilo Ctrl+Shift+F)" data-i18n="files.mode_content" data-i18n-title="files.mode_content_title">🔤 Contenido</button>
         </div>
       </div>
       <div id="files-status" class="hidden" role="status" aria-atomic="true"></div>
-      <div id="files-search-results" class="files-search-results hidden" role="listbox" aria-label="Resultados de búsqueda"></div>
+      <div id="files-search-results" class="files-search-results hidden" role="listbox" aria-label="Resultados de búsqueda" data-i18n-aria-label="files.results_aria"></div>
       <div id="files-tree" aria-label="Ficheros del workspace" data-i18n-aria-label="files.tree_aria"></div>
       <div id="files-empty" class="hidden" data-i18n="files.empty">Sin ficheros que mostrar</div>
       <div id="files-viewer" class="hidden">
@@ -4130,7 +4185,7 @@
           <button id="files-diff-fullscreen" type="button" class="files-tool-btn" title="Pantalla completa" aria-label="Pantalla completa" data-i18n-title="tabs.fullscreen" data-i18n-aria-label="tabs.fullscreen">⛶</button>
           <button id="files-diff-close" type="button" aria-label="Cerrar cambios" data-i18n-aria-label="files.close">✕</button>
         </div>
-        <div id="files-commit-bar" class="files-commit-bar hidden" role="tablist" aria-label="Historial de commits"></div>
+        <div id="files-commit-bar" class="files-commit-bar hidden" role="tablist" aria-label="Historial de commits" data-i18n-aria-label="files.commits_aria"></div>
         <div id="files-diff-files" role="listbox" aria-label="Ficheros cambiados" data-i18n-aria-label="files.diff_files_aria"></div>
         <pre id="files-diff-content" class="view-screen files-pre"></pre>
       </div>
@@ -4148,7 +4203,7 @@
     <div id="mic-note" class="hidden"></div>
     <div class="controls">
       <button id="pause-btn" class="side-btn hidden" data-i18n="call.pause">⏸ Pausa</button>
-      <button id="call-test-stream" class="side-btn" title="Probar streaming de voz sin usar el micrófono" aria-label="Probar streaming de voz">⚡ Probar voz</button>
+      <button id="call-test-stream" class="side-btn" title="Probar streaming de voz sin usar el micrófono" aria-label="Probar streaming de voz" data-i18n="call.test_stream" data-i18n-title="call.test_stream_title" data-i18n-aria-label="call.test_stream_aria">⚡ Probar voz</button>
       <button id="call-btn" data-i18n="call.start">📞 Llamar</button>
       <button id="stop-audio" class="side-btn hidden" data-i18n="call.stop_audio">■ Parar audio</button>
     </div>
@@ -4244,6 +4299,13 @@
             the browser suite fails closed on undeclared boot traffic. -->
       <div id="quotas-box" class="pairing-box" aria-live="polite"></div>
       <div id="load-box" class="pairing-box" aria-live="polite"></div>
+      <!-- PN-05 S5: the voice diagnostics stop hiding behind the 📞
+           long-press — a visible Ajustes entry opens the same panel
+           (wired in app.js; the gesture keeps working). -->
+      <div class="s-row">
+        <span class="s-label" data-i18n="settings.voice_diag">Diagnóstico de voz</span>
+        <button id="diag-open" type="button" data-i18n="settings.voice_diag_open">Abrir</button>
+      </div>
       <!-- Themes (POST-04B): the selector/importer/exporter card
             settings.js builds inside #themes-box. The catalog (GET
             /themes) is fetched ONLY when the sheet opens (same seam as
