@@ -16,7 +16,7 @@ Allowed edit surfaces (brief): `hosts/herdr/brain/tests/test_workspace_symlink_r
 - T1 — S1 — inline — new `tests/test_workspace_symlink_routes.py`, 6 pins: file-symlink read refused and symlinked-dir escape refused (`GET /workspace/file`); symlinked dir listed-not-descended and subpath escape refused (`GET /workspace/tree`); path-shaped `workspace_id` fail-closed 422 plus an OpenAPI surface pin for the write/focus class (`POST /workspace/focus`). GREEN vs the real guard: 6 passed. Commit: `4be50d5`
 - T2 — S2 — inline — no probe found an escape: no `xfail(strict=True)` entry, no security finding (evidence: the GREEN run of T1 against the real guard). No diff.
 - T3 — S3 — inline — RED-A (scratch `/tmp/pn30-red-ySQd/pkg`: `workspace.py` realpath containment neutralized, `is_dir` made to follow symlinks plus descent guard dropped, `server.py` unknown-id fail-close fail-open): **5 failed, 1 passed**; RED-B (scratch `/tmp/pn30-redb-9ksE/pkg`: `WorkspaceFocusRequest` grows a `path` field): **1 failed, 5 passed**. Every test has an observed RED condition. No diff.
-- T4 — S4 — inline — `git diff --stat main...HEAD` lists only the test file and this doc, nothing under `src/`; focused 4-file suite 67 passed; unit/API suite 5871 passed, 2 skipped, 0 failed. Commit: `<doc-sha>`
+- T4 — S4 — inline — `git diff --stat main...HEAD` lists only the test file and this doc, nothing under `src/`; focused 4-file suite 67 passed; unit/API suite 5871 passed, 2 skipped, 0 failed. Commit: `4be50d5` (test evidence); doc commit: `15b52b0`.
 - V — independent verifier — pending: the lead dispatches verification (no dedicated verifier in this tab; self-checks are recorded in L4 but are NOT the independent verdict).
 
 ## Log
