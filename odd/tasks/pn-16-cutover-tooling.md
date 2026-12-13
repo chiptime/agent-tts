@@ -16,11 +16,23 @@ Test runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest` (focu
 
 | ID | Spec | Route | Status | Commit |
 |----|------|-------|--------|--------|
-| T1 | S1 | inline | pending | — |
-| T2 | S2 | inline | pending | — |
-| T3 | S3 | inline | pending | — |
-| T4 | S4 | inline | pending | — |
-| T5 | S5 | inline | pending | — |
+| T1 | S1 | inline | done (RED→GREEN) | 956c525 |
+| T2 | S2 | inline | done (RED→GREEN) | 6bed7a0 |
+| T3 | S3 | inline | done (RED→GREEN) | 85afd75 |
+| T4 | S4 | inline | done (RED→GREEN) | e85c0ce |
+| T5 | S5 | inline | done (RED for help/docs pins, then GREEN) | 1849029 |
+
+## Verification (commands and observed results)
+
+Runner: `hosts/herdr/brain`, always `python -m pytest`.
+
+- Focused (`uv run --extra dev python -m pytest tests/test_cutover.py tests/test_doctor_ops.py tests/test_front_door.py tests/test_ops_qr.py -q`): **219 → 106 per stage, final combined 106 passed** (cutover 55, doctor_ops 40 incl. 16 new, front_door 11, ops_qr untouched green).
+- Unit/API suite once (`uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e -q`): run 1 **5737 passed, 1 warning, 9 ERRORS at setup in `test_mux_zellij_live.py`** (live zellij session creation, unrelated to this diff); run 2 **5746 passed, 1 warning, 189.51 s — fully green** (the same 9 tests pass; transient session-setup contention, not reproducible). Baseline on main was 5466 — the suite grew from sibling merges; no failures.
+- JS once (`node --test tests/js/`): **959 pass, 0 fail, ~3.1 s**.
+- Browser: **not needed** (no `static/` change, C1 respected).
+- CLI smoke (scratch `mktemp -d /tmp/opencode/pn16-smoke-…`, removed after): `serve` prints + writes `front-door.json` (0600, exact non-secret fields); `unserve --serve-status` with a foreign mapping → `exit=1` naming `http://127.0.0.1:8787`; matching mapping → `exit=0` "ownership verified"; without record → today's output + "ownership cannot be proven"; `doctor` shows `approval-url`/`web-url` reading the plugin config (fail rows name reason/both hosts).
+- Verifier: **pending** — the lead dispatches it (no self-spawned verifier per the dossier).
+- EXT-3: the real-Mac launchd run is the operator's validation session — **not claimed here**.
 
 ## Log
 
@@ -28,7 +40,9 @@ Test runner: `cd hosts/herdr/brain && uv run --extra dev python -m pytest` (focu
 - Route declaration: all five tasks inline (small, understood units; no writer reason — no parallel units, context healthy). Risk: item 5 (delivery/installer) → one commit per spec, independent verifier pending (lead-owned).
 - Design decisions (in-scope):
   - S1: launchd has no `EnvironmentFile` equivalent, so the plist carries the env file's PATH (`HERDR_BRAIN_ENV_FILE` in `EnvironmentVariables`) and `ProgramArguments` becomes `/bin/sh -c 'set -a; . "$HERDR_BRAIN_ENV_FILE"; exec @PYTHON@ -m herdr_brain.server'`. Secret values stay in the operator's 600 env file; the plist never holds them.
-  - S2: new `front_door.py` owns the record (atomic 0600 write, non-secret fields only: version, target, target_port, port, root, url, ts, command). `_remote_url` gains an optional `probe_tailscale` kwarg (default True, unchanged behavior) so `serve` never triggers a tailscale lookup.
-  - S3: `unserve` gains `--serve-status`; live-mapping lookup lives in `front_door.py` following the same Web/Handlers/Proxy shape `ops_cli._tailscale_serve_url` already parses (no second parser of the root-443 ownership question; `check_root_443` reused untouched).
-  - S4: `run_all` grows optional `plugin_values` + `brain_remote_url` params; rows appear only when the caller passes `plugin_values` (existing direct `run_all` callers keep the exact legacy rows). `cmd_doctor` reads the tts-plugin `config.env` (path from `HERDR_TTS_CONFIG_FILE` or `~/.config/herdr-tts/config.env`, env vars take precedence, mirroring the plugin's own precedence) and passes `_remote_url(environ, serve_status)`. `approval-url` probes `{base}/health` (bounded GET, ~1 s); any HTTP answer counts as answering.
+  - S2: new `front_door.py` owns the record (atomic 0600 write, non-secret fields only: version, target, target_port, port, root, url, ts, command). `_remote_url` gains an optional `probe_tailscale` kwarg (default True, unchanged behavior) so `serve` never triggers a tailscale binary lookup; a RECORDED status text is still parsed (it runs nothing).
+  - S3: `unserve` gains `--serve-status`; live-mapping lookup lives in `front_door.py` following the same Web/Handlers/Proxy shape `ops_cli._tailscale_serve_url` already parses (no second parser of the root-443 ownership question; `check_root_443` reused untouched). Refusal prints no off command. Nothing-live-on-port → today's command + already-off note.
+  - S4: `run_all` grows optional `plugin_values` + `brain_url` params; rows appear only when the caller passes `plugin_values` (existing direct `run_all` callers keep the exact legacy rows — pinned by test). `cmd_doctor` reads the tts-plugin `config.env` (path from `HERDR_TTS_CONFIG_FILE` or `~/.config/herdr-tts/config.env`, env vars take precedence, mirroring the plugin's own precedence) and passes `_remote_url(environ, serve_status)`. `approval-url` probes `{base}/health` (bounded GET, 1 s); any HTTP answer counts as answering.
   - EXT-3: real-Mac validation is the operator's; not claimed here.
+- 2026-12-13 — T1..T5 done, commits 956c525 / 6bed7a0 / 85afd75 / e85c0ce / 1849029; full verification battery observed (see above); worktree left clean except this document, committed at close.
+- Gaps: none known in-scope. Out of scope (recorded in the brief): the onboarding-doctor-led output ordering and `--no-first-run doctor` quirk; real-Mac launchd validation (EXT-3).
