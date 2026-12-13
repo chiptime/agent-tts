@@ -620,6 +620,48 @@ def test_transcript_is_hint_capture_natural_prompt_unit():
     assert not transcript_is_hint_capture("", es_hint)
     assert not transcript_is_hint_capture("PR rama", None)  # no hint in play
 
+    # With the vocabulary anchor (the production rule), template-only
+    # fragments stop being captures: real speech like a language
+    # directive passes even though every word is in the sentence.
+    es_anchor = "commit, push, PR, rama, herdr, opencode"
+    assert transcript_is_hint_capture(es_hint, es_hint, es_anchor)
+    assert transcript_is_hint_capture("pr rama herdr opencode", es_hint, es_anchor)
+    assert not transcript_is_hint_capture("en español", es_hint, es_anchor)
+    assert not transcript_is_hint_capture(
+        "conversación técnica en español", es_hint, es_anchor
+    )
+    en_anchor = es_anchor
+    assert transcript_is_hint_capture(en_hint, en_hint, en_anchor)
+    assert not transcript_is_hint_capture("in English", en_hint, en_anchor)
+    assert not transcript_is_hint_capture(
+        "technical conversation in english", en_hint, en_anchor
+    )
+
+
+@pytest.mark.parametrize("locale,style,text", [
+    ("es", None, "en español"),
+    ("en", None, "in English"),
+    ("en", "legacy", "push and commit"),
+    ("es", "legacy", "rama y commit"),
+])
+def test_real_short_utterances_are_not_hint_echoes(monkeypatch, locale, style, text):
+    """PN-32 S2 (verifier regression): short real utterances built from
+    prompt template words (or template glue in legacy style) must reach
+    the model — the capture rule needs the prompt's own words IN ORDER
+    and at least one vocabulary term, not mere token membership."""
+    from herdr_brain.call_stream import resolve_turn_transcript
+    from herdr_brain.stt import live_vocabulary_hint
+
+    monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_VOCABULARY", raising=False)
+    if style is None:
+        monkeypatch.delenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", raising=False)
+    else:
+        monkeypatch.setenv("HERDR_BRAIN_LIVE_STT_PROMPT_STYLE", style)
+
+    prompt = live_vocabulary_hint(locale)
+    anchor = live_vocabulary_hint()
+    assert resolve_turn_transcript(text, "", prompt, anchor) == text
+
 
 def test_hub_backend_with_smart_turn_enabled_advertises_it(tmp_path, monkeypatch):
     """2026-11-17 gate regression: stt_backend='hub' + Smart Turn
