@@ -2,6 +2,8 @@
 
 Objective: isolate every test that runs the server entrypoint from the operator's real state dir, add a repair-and-fail-loud guard, and document the isolation rule. Branch `fix/pn-23-test-state-isolation` @ worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-23-test-state-isolation`, based on `main` @ `ffacbe6`. Delivery: work-unit commits on the branch (one per spec, C6); no push, no merge. Test runner: `uv run --extra dev python -m pytest` from `hosts/herdr/brain/` with HOME/TMPDIR/HERDR_BRAIN_STATE_DIR/XDG_CONFIG_HOME/XDG_STATE_HOME exported to a short `mktemp -d` outside the worktree (rule of `briefs/_COMMON.md`).
 
+Risk: none (tests and documentation only, per the brief). An independent verifier is still required before acceptance; it is pending with the lead.
+
 ## Specs (verbatim from `odd/roadmaps/parity-next/briefs/PN-23.md`)
 
 - **S1 — The leaking test isolates its state.** `test_server_entrypoint_uses_resolved_persisted_port` points the state directory at a temporary directory, and asserts that the PID file was written under that directory. Running that test file alone with the operator's real `HOME` leaves `~/.local/state/herdr-brain/daemon.pid` byte-identical (prove it with a hash before and after).
@@ -14,10 +16,10 @@ Objective: isolate every test that runs the server entrypoint from the operator'
 | ID | Spec | Route | Status | Commit / evidence |
 |----|------|-------|--------|-------------------|
 | T1 | S1 | inline | done | RED→GREEN in `tests/test_resolve.py`; commit `3125f03` |
-| T2 | S2 | inline | done | audit table in `## Log` (L2); only leak = T1, already fixed; commit `6e73f9a` |
-| T3 | S3 | inline | pending | guard in `tests/conftest.py` + `tests/test_state_isolation_guard.py` |
-| T4 | S4 | inline | pending | README "Tests and smoke" isolation note |
-| T5 | all | inline | pending | verification commands + report; verifier pending |
+| T2 | S2 | inline | done | audit table in `## Log` (L2); only leak = T1, already fixed; commit `ceb742c` |
+| T3 | S3 | inline | done | guard in `tests/conftest.py` + `tests/test_state_isolation_guard.py`; RED (ImportError)→GREEN 7/7; commit `32413c6` |
+| T4 | S4 | inline | done | README "Tests and smoke" isolation note; commit `8046d47` |
+| T5 | all | inline | done | unit/API suite 5806 passed / 2 skipped / 0 failed; JS 966 pass / 0 fail; focused 61 passed; S1 hash byte-identical; verifier pending |
 
 ## Log
 
@@ -32,6 +34,12 @@ Objective: isolate every test that runs the server entrypoint from the operator'
   | `tests/test_consult.py`, `tests/test_read_token_gate.py`, `tests/test_security_access_regressions.py` | NO — patched uvicorn/records/kwargs only | n/a | no leak |
   All other unit/API files import `create_app`/symbols; `create_app` has no pidfile write. E2e's engine subprocesses write engine state, never the brain pidfile.
 - **L3** (2026-12-13, T1 evidence): RED observed faithfully against the ORIGINAL test (stashed edit, fake home `/tmp/pn23/s1/hashhome` holding sentinel pidfile `424242\n`, no `HERDR_BRAIN_STATE_DIR`): the original test PASSED while overwriting the simulated operator pidfile — sha256 `92fb72da…` → `abbc5d76…`, content `424242` → `1389852` (the pytest pid). Exactly the 2026-12-13 incident shape: green test, corrupted live state. GREEN after pinning `HERDR_BRAIN_STATE_DIR`: whole `tests/test_resolve.py` (35 tests) passed and the sentinel stayed byte-identical (`92fb72da…`, content `424242`).
-- **L4** (2026-12-13, T3 evidence): guard RED (ImportError) → GREEN; pytester subprocess integration proves exit 1 + guard-named stderr on leak, restore of content+mtime, and inert behavior when the pidfile did not exist at session start (a service starting mid-run is legitimate — the guard must never damage live state).
-- **L5** (2026-12-13, T5 verification): PENDING — to run at close: unit/API suite, JS suite, with isolated env; results recorded verbatim below when observed. Verifier: **pending** (lead dispatches per `_COMMON.md`; brief forbids spawning one myself).
+- **L4** (2026-12-13, T3 evidence): guard RED (ImportError: `RealStatePidGuard`) → GREEN 7/7 (`4 unit + 3 subprocess-integration`). Manual observation of the loud failure: nested session rewrote the fake-home pidfile → `exit=1`, stderr `Exit: test-state-isolation-guard: the real state pid file …/daemon.pid changed during this test session (now '123456\\n') and was restored; suspected leak: a test ran the server entrypoint without HERDR_BRAIN_STATE_DIR/HOME isolation (PN-23)`, and the pid file was restored to `1021947` with its original mtime. Clean nested session: exit 0, stderr free of the guard, bytes+mtime untouched. Absent-at-start: exit 0, guard inert, created file left alone (may be the live service starting — never damage live state).
+- **L5** (2026-12-13, T5 verification, all commands with `HOME/TMPDIR/HERDR_BRAIN_STATE_DIR/XDG_CONFIG_HOME/XDG_STATE_HOME` exported to `/tmp/pn23/s*`, from `hosts/herdr/brain/`):
+  - `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e --ignore=tests/test_mux_tmux_live.py --ignore=tests/test_mux_zellij_live.py`: **5806 passed, 2 skipped, 0 failed** in 196.46 s. (The AGENTS.md baseline of 5365 was measured on 2026-12-10; this branch's base `ffacbe6` already carries the PN-16 + PN-11a merges of 2026-12-13, which grew the suite. My diff adds exactly the 7 guard tests; the guard did not fire → no hidden pidfile leak under the fake HOME.) The 1 warning is the pre-existing GetPassWarning.
+  - `node --test tests/js/`: **966 pass, 0 fail**.
+  - Focused: `pytest tests/test_resolve.py tests/test_state_isolation_guard.py tests/test_port_policy.py`: **61 passed**.
+  - S1 hash proof at delivered state: sentinel pidfile `424242\n` in fake home, whole `tests/test_resolve.py` alone → sha256 `92fb72da…` **byte-identical** before/after, 35 passed.
+  - No browser suite run: `tests/browser/conftest.py` was audited (no leak) but NOT edited.
+  - Verifier: **pending** (lead dispatches per `_COMMON.md`; the brief forbids spawning one myself).
 - **L6** (2026-12-13, S4 report note): root `AGENTS.md` was NOT edited (out of scope per brief); its test section should carry the same isolation note as `hosts/herdr/brain/README.md` §"Tests and smoke".
