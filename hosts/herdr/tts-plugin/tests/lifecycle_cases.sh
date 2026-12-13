@@ -84,21 +84,27 @@ case__daemon_supervisor_respects_stop_flag() {
   sandbox_setup supervisor_flag
   local flag="$SANDBOX/state/herdr-tts/daemon-supervisor.stop"
 
-  # 1. No flag -> should relaunch (rc 0)
+  # 1. No flag, unplanned death (rc!=0) -> should relaunch
   rm -f "$flag"
-  in_host 'daemon_supervisor_should_relaunch 0' || return 1
+  in_host 'daemon_supervisor_should_relaunch 3' || return 1
 
   # 2. Flag present -> should NOT relaunch (rc 1)
   touch "$flag"
   local rc=0
-  in_host 'daemon_supervisor_should_relaunch 0' || rc=$?
+  in_host 'daemon_supervisor_should_relaunch 3' || rc=$?
   [[ $rc -eq 1 ]] || return 1
 
   # Flag was consumed (one-shot)
   [[ ! -f "$flag" ]] || return 1
 
-  # 3. Subsequent call -> back to relaunch (rc 0)
-  in_host 'daemon_supervisor_should_relaunch 0' || return 1
+  # 3. Subsequent call, clean exit (rc 0, e.g. the engine daemon's idle
+  #    exit, PN-31 S4) -> deliberate, NO relaunch
+  rc=0
+  in_host 'daemon_supervisor_should_relaunch 0' || rc=$?
+  [[ $rc -eq 1 ]] || return 1
+
+  # 4. And an unplanned death still relaunches afterwards
+  in_host 'daemon_supervisor_should_relaunch 3' || return 1
 }
 
 case__daemon_audio_prune_throttled() {
