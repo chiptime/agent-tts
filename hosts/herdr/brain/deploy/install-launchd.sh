@@ -20,13 +20,22 @@ DEST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 # The six tokens the template carries. HERDR_BIN/HERDR_TTS_HOME come
 # from the environment the installer is run in (the systemd unit bakes
-# in the same two); ENV_FILE is the operator's private 600 env file.
+# in the same two); ENV_FILE is the operator's private env file — its
+# PATH is baked into the plist (the wrapper sources it at start), its
+# VALUES never are (PN-16 S1: launchd has no EnvironmentFile key).
 HERDR_BIN="${HERDR_BIN:-$(command -v herdr || echo herdr)}"
 HERDR_TTS_HOME="${HERDR_TTS_HOME:-$(cd "$INSTALL_DIR/.." && pwd)/tts-plugin}"
 PORT="${HERDR_BRAIN_PORT:-8741}"
 ENV_FILE="${HERDR_BRAIN_ENV_FILE:-$HOME/.config/herdr-brain/env}"
 
 mkdir -p "$HOME/Library/LaunchAgents" "$PLIST_DEST"
+
+if [[ -f "$ENV_FILE" ]]; then
+  chmod 600 "$ENV_FILE"
+else
+  echo "WARNING: env file $ENV_FILE does not exist — the agent would start" \
+       "without it and crash-loop on the missing source; create it first." >&2
+fi
 
 render() {
   local src="$HERE/herdr-brain.plist.template" out="$DEST"
@@ -39,6 +48,7 @@ render() {
     -e "s|@ENV_FILE@|$ENV_FILE|g" \
     -e "s|@STATE_DIR@|$PLIST_DEST|g" \
     "$src" > "$out"
+  chmod 0644 "$out"
   echo "wrote $out"
 }
 

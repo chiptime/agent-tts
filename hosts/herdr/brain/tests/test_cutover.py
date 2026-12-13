@@ -21,6 +21,8 @@ operator's; this unit pins the code halves:
 
 from __future__ import annotations
 
+import json
+import os
 import plistlib
 import subprocess
 import sys
@@ -29,6 +31,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from herdr_brain import front_door
 from herdr_brain import ops_cli
 from herdr_brain.config import Settings
 from herdr_brain.server import create_app
@@ -95,13 +98,19 @@ class TestPaneDeepLink:
 
 class TestServeVerbs:
     def test_serve_prints_the_coexistence_command(self, tmp_path, capsys):
-        exit_code = ops_cli.main(["serve"], env={"HERDR_BRAIN_PORT": "8741"})
+        exit_code = ops_cli.main(
+            ["serve"],
+            env={"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
         out = capsys.readouterr().out
         assert exit_code == 0
         assert "tailscale serve --bg --https=8443 http://127.0.0.1:8741" in out
 
     def test_serve_root_prints_the_root_command(self, tmp_path, capsys):
-        exit_code = ops_cli.main(["serve", "--root"], env={"HERDR_BRAIN_PORT": "8741"})
+        exit_code = ops_cli.main(
+            ["serve", "--root"],
+            env={"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
         out = capsys.readouterr().out
         assert exit_code == 0
         assert "tailscale serve --bg http://127.0.0.1:8741" in out
@@ -114,7 +123,10 @@ class TestServeVerbs:
         )
         exit_code = ops_cli.main(
             ["serve", "--root", "--serve-status", str(status)],
-            env={"HERDR_BRAIN_PORT": "8741"},
+            env={
+                "HERDR_BRAIN_PORT": "8741",
+                "HERDR_BRAIN_STATE_DIR": str(tmp_path),
+            },
         )
         captured = capsys.readouterr()
         assert exit_code == 0
@@ -128,17 +140,21 @@ class TestServeVerbs:
         )
         exit_code = ops_cli.main(
             ["serve", "--root", "--serve-status", str(status)],
-            env={"HERDR_BRAIN_PORT": "8741"},
+            env={
+                "HERDR_BRAIN_PORT": "8741",
+                "HERDR_BRAIN_STATE_DIR": str(tmp_path),
+            },
         )
         out = capsys.readouterr().out
         assert exit_code == 0
         assert "already points at this brain" in out
 
     def test_unserve_prints_the_exact_unset_commands(self, tmp_path, capsys):
-        assert ops_cli.main(["unserve"], env={}) == 0
+        env = {"HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        assert ops_cli.main(["unserve"], env=env) == 0
         out = capsys.readouterr().out
         assert "tailscale serve --https=8443 off" in out
-        assert ops_cli.main(["unserve", "--root"], env={}) == 0
+        assert ops_cli.main(["unserve", "--root"], env=env) == 0
         out = capsys.readouterr().out
         assert "tailscale serve --https=443 off" in out
         assert "(this unsets only the root HTTPS 443 mapping for the brain)" in out
@@ -146,9 +162,322 @@ class TestServeVerbs:
     def test_serve_never_executes_anything(self, tmp_path, monkeypatch):
         calls = []
         monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
-        ops_cli.main(["serve"], env={})
-        ops_cli.main(["unserve", "--root"], env={})
+        env = {"HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        ops_cli.main(["serve"], env=env)
+        ops_cli.main(["unserve", "--root"], env=env)
         assert calls == []
+
+
+# ── serve records what it published (PN-16 S2) ──────────────────────────────
+
+
+class TestServeRecord:
+    def test_serve_writes_the_front_door_record_after_printing(
+        self, tmp_path, capsys
+    ):
+        env = {"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        exit_code = ops_cli.main(["serve"], env=env)
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "tailscale serve --bg --https=8443 http://127.0.0.1:8741" in out
+        record_path = tmp_path / "front-door.json"
+        assert record_path.is_file()
+        assert record_path.stat().st_mode & 0o777 == 0o600
+        entry = json.loads(record_path.read_text(encoding="utf-8"))
+        assert entry["command"] == (
+            "tailscale serve --bg --https=8443 http://127.0.0.1:8741"
+        )
+        assert entry["target"] == "http://127.0.0.1:8741"
+        assert entry["target_port"] == 8741
+        assert entry["port"] == 8443
+        assert entry["root"] is False
+        assert entry["url"] == ""  # nothing configured, nothing probed
+        assert entry["ts"]  # a timestamp is present
+        assert set(entry) == set(front_door.RECORD_FIELDS)  # non-secret facts only
+
+    def test_serve_root_record_carries_the_root_port(self, tmp_path, capsys):
+        env = {"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        assert ops_cli.main(["serve", "--root"], env=env) == 0
+        entry = json.loads(
+            (tmp_path / "front-door.json").read_text(encoding="utf-8")
+        )
+        assert entry["root"] is True
+        assert entry["port"] == 443
+        assert entry["command"] == "tailscale serve --bg http://127.0.0.1:8741"
+
+    def test_a_later_serve_replaces_the_record(self, tmp_path):
+        env = {"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        assert ops_cli.main(["serve"], env=env) == 0
+        assert ops_cli.main(["serve", "--https=9999"], env=env) == 0
+        entry = json.loads(
+            (tmp_path / "front-door.json").read_text(encoding="utf-8")
+        )
+        assert entry["port"] == 9999
+        assert len(list(tmp_path.glob("*"))) == 1  # no temp litter
+
+    def test_serve_records_the_url_resolved_from_a_serve_status(
+        self, tmp_path, capsys
+    ):
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"Web": {"node.tail.ts.net:443": {"Handlers": '
+            '{"/": {"Proxy": "http://127.0.0.1:8741"}}}}}'
+        )
+        env = {"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        assert ops_cli.main(["serve", "--serve-status", str(status)], env=env) == 0
+        entry = json.loads(
+            (tmp_path / "front-door.json").read_text(encoding="utf-8")
+        )
+        assert entry["url"] == "https://node.tail.ts.net"
+
+    def test_serve_still_exits_0_when_the_record_cannot_be_written(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        def boom(_state_dir, _entry):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(front_door, "save", boom)
+        env = {"HERDR_BRAIN_PORT": "8741", "HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        exit_code = ops_cli.main(["serve"], env=env)
+        captured = capsys.readouterr()
+        assert exit_code == 0
+        assert "could not record" in captured.err
+        assert "tailscale serve --bg --https=8443" in captured.out
+
+
+# ── unserve only removes what is yours (PN-16 S3) ───────────────────────────
+
+
+class TestUnserveOwnership:
+    def _record(self, tmp_path, target="http://127.0.0.1:8741", port=8443,
+                root=False):
+        front_door.save(tmp_path, {
+            "version": 1,
+            "target": target,
+            "target_port": 8741,
+            "port": port,
+            "root": root,
+            "url": "",
+            "ts": "2026-12-13T09:00:00+00:00",
+            "command": f"tailscale serve --bg --https={port} {target}",
+        })
+
+    @staticmethod
+    def _status(tmp_path, host_port, proxy):
+        status = tmp_path / "status.json"
+        status.write_text(json.dumps({
+            "Web": {host_port: {"Handlers": {"/": {"Proxy": proxy}}}}
+        }))
+        return str(status)
+
+    def test_matching_mapping_prints_the_off_command_as_today(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path)
+        status = self._status(tmp_path, "node.tail.ts.net:8443",
+                              "http://127.0.0.1:8741")
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", status],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "tailscale serve --https=8443 off" in out
+        assert "ownership verified" in out
+
+    def test_a_foreign_mapping_is_refused_naming_it(self, tmp_path, capsys):
+        self._record(tmp_path)
+        status = self._status(tmp_path, "node.tail.ts.net:8443",
+                              "http://127.0.0.1:8787")
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", status],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "http://127.0.0.1:8787" in captured.err
+        assert "refus" in captured.err
+        assert "tailscale serve --https=8443 off" not in captured.out
+
+    def test_root_compares_the_443_mapping(self, tmp_path, capsys):
+        self._record(tmp_path, port=443, root=True)
+        status = self._status(tmp_path, "node.tail.ts.net:443",
+                              "http://127.0.0.1:8787")
+        exit_code = ops_cli.main(
+            ["unserve", "--root", "--serve-status", status],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "http://127.0.0.1:8787" in captured.err
+
+    def test_with_status_but_no_record_it_states_ownership_cannot_be_proven(
+        self, tmp_path, capsys
+    ):
+        status = self._status(tmp_path, "node.tail.ts.net:8443",
+                              "http://127.0.0.1:8741")
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", status],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "tailscale serve --https=8443 off" in out  # today's output
+        assert "ownership cannot be proven" in out
+
+    def test_without_status_it_behaves_as_today_plus_the_statement(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path)  # a record alone proves nothing
+        exit_code = ops_cli.main(
+            ["unserve"], env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)}
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "tailscale serve --https=8443 off" in out
+        assert "ownership cannot be proven" in out
+
+    def test_nothing_live_on_the_port_still_prints_the_command(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path)
+        status = self._status(tmp_path, "node.tail.ts.net:9999",
+                              "http://127.0.0.1:8741")
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", status],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "tailscale serve --https=8443 off" in out
+        assert "no live mapping on port 8443" in out
+
+    def test_an_unreadable_serve_status_file_fails(self, tmp_path, capsys):
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", str(tmp_path / "missing.json")],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "cannot read the serve status file" in captured.err
+
+    # ── fail-closed shapes (lead correction, S3): an entry the tool
+    #    cannot read must never earn the off command. ──
+
+    def test_an_unreadable_target_shape_refuses_root(self, tmp_path, capsys):
+        self._record(tmp_path, port=443, root=True)
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"Web":{"other.ts.net:443":{"Proxy":"http://127.0.0.1:9999"}}}'
+        )
+        exit_code = ops_cli.main(
+            ["unserve", "--root", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "cannot be read" in captured.err
+        assert "ownership cannot be proven" in captured.err
+        assert "tailscale serve --https=443 off" not in captured.out
+
+    def test_an_unreadable_target_shape_refuses_https(self, tmp_path, capsys):
+        self._record(tmp_path)
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"Web":{"other.ts.net:8443":{"Proxy":"http://127.0.0.1:9999"}}}'
+        )
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "cannot be read" in captured.err
+        assert "tailscale serve --https=8443 off" not in captured.out
+
+    def test_an_entry_without_a_readable_target_refuses_root(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path, port=443, root=True)
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"TCP":{"443":{"HTTPS":true}},'
+            '"Web":{"other.ts.net:443":{"HTTPS":true}}}'
+        )
+        exit_code = ops_cli.main(
+            ["unserve", "--root", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "a mapping exists on port 443" in captured.err
+        assert "ownership cannot be proven" in captured.err
+        assert "tailscale serve --https=443 off" not in captured.out
+
+    def test_an_entry_without_a_readable_target_refuses_https(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path)
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"TCP":{"8443":{"HTTPS":true}},'
+            '"Web":{"other.ts.net:8443":{"HTTPS":true}}}'
+        )
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "a mapping exists on port 8443" in captured.err
+        assert "tailscale serve --https=8443 off" not in captured.out
+
+    def test_an_unparseable_status_refuses_root(self, tmp_path, capsys):
+        self._record(tmp_path, port=443, root=True)
+        status = tmp_path / "status.json"
+        status.write_text("not json")
+        exit_code = ops_cli.main(
+            ["unserve", "--root", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "could not read the recorded" in captured.err
+        assert "ownership cannot be proven" in captured.err
+        assert "tailscale serve status --json" in captured.err  # the re-run hint
+        assert "tailscale serve --https=443 off" not in captured.out
+
+    def test_an_unparseable_status_refuses_https(self, tmp_path, capsys):
+        self._record(tmp_path)
+        status = tmp_path / "status.json"
+        status.write_text("not json")
+        exit_code = ops_cli.main(
+            ["unserve", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "could not read the recorded" in captured.err
+        assert "tailscale serve --https=8443 off" not in captured.out
+
+    def test_the_real_wire_shape_with_a_readable_target_still_verifies_root(
+        self, tmp_path, capsys
+    ):
+        self._record(tmp_path, port=443, root=True)
+        status = tmp_path / "status.json"
+        status.write_text(
+            '{"TCP":{"443":{"HTTPS":true}},'
+            '"Web":{"node.ts.net:443":{"Handlers":'
+            '{"/":{"Proxy":"http://127.0.0.1:8741"}}}}}'
+        )
+        exit_code = ops_cli.main(
+            ["unserve", "--root", "--serve-status", str(status)],
+            env={"HERDR_BRAIN_STATE_DIR": str(tmp_path)},
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "ownership verified" in out
+        assert "tailscale serve --https=443 off" in out
 
 
 # ── qr ──────────────────────────────────────────────────────────────────────
@@ -339,24 +668,158 @@ class TestLogsVerb:
 # ── deploy: the launchd template (never executed) ───────────────────────────
 
 
+# Documented launchd top-level keys (Apple launchd.plist(5)). Anything
+# outside this set is silently ignored by launchd — the bug PN-16 S1
+# fixes (`EnvironmentVariablesFile` is not a launchd key).
+LAUNCHD_DOCUMENTED_KEYS = {
+    "Label",
+    "ProgramArguments",
+    "WorkingDirectory",
+    "EnvironmentVariables",
+    "RunAtLoad",
+    "KeepAlive",
+    "ThrottleInterval",
+    "StandardOutPath",
+    "StandardErrorPath",
+}
+
+
 class TestLaunchdDeploy:
-    def test_plist_template_parses_and_mirrors_the_systemd_unit(self):
-        template = Path(__file__).resolve().parents[1] / "deploy" / "herdr-brain.plist.template"
-        text = template.read_text(encoding="utf-8")
-        rendered = text.replace("@INSTALL_DIR@", "/opt/brain").replace(
-            "@PYTHON@", "/opt/brain/.venv/bin/python"
-        ).replace("@PORT@", "8741").replace("@HERDR_BIN@", "/usr/bin/herdr").replace(
-            "@TTS_HOME@", "/opt/tts"
+    TEMPLATE = Path(__file__).resolve().parents[1] / "deploy" / "herdr-brain.plist.template"
+
+    @staticmethod
+    def _render(
+        text: str,
+        env_file: str = "/Users/op/.config/herdr-brain/env",
+        python: str = "/opt/brain/.venv/bin/python",
+        state_dir: str = "/Users/op/.local/state/herdr-brain",
+    ) -> str:
+        return (
+            text.replace("@INSTALL_DIR@", "/opt/brain")
+            .replace("@PYTHON@", python)
+            .replace("@PORT@", "8741")
+            .replace("@HERDR_BIN@", "/usr/bin/herdr")
+            .replace("@TTS_HOME@", "/opt/tts")
+            .replace("@ENV_FILE@", env_file)
+            .replace("@STATE_DIR@", state_dir)
         )
+
+    def test_plist_template_parses_and_mirrors_the_systemd_unit(self):
+        rendered = self._render(self.TEMPLATE.read_text(encoding="utf-8"))
         plist = plistlib.loads(rendered.encode("utf-8"))
         assert plist["KeepAlive"] is True
         assert plist["RunAtLoad"] is True
-        assert plist["ProgramArguments"][:2] == [
-            "/opt/brain/.venv/bin/python", "-m", "herdr_brain.server",
-        ][:2]
+        # The env-file sourcing wrapper (PN-16 S1): sh -c '...; exec
+        # <python> -m herdr_brain.server'.
+        argv = plist["ProgramArguments"]
+        assert argv[0].endswith("sh") and "-c" in argv
+        command = argv[argv.index("-c") + 1]
+        assert "exec /opt/brain/.venv/bin/python -m herdr_brain.server" in command
         env = plist["EnvironmentVariables"]
         assert env["HERDR_BRAIN_PORT"] == "8741"
         assert env["HERDR_BIN"] == "/usr/bin/herdr"
+
+    def test_plist_uses_only_documented_launchd_keys(self):
+        rendered = self._render(self.TEMPLATE.read_text(encoding="utf-8"))
+        plist = plistlib.loads(rendered.encode("utf-8"))
+        assert "EnvironmentVariablesFile" not in plist  # the launchd-unknown key
+        assert set(plist) <= LAUNCHD_DOCUMENTED_KEYS
+
+    def test_the_env_file_path_travels_inside_environment_variables(self):
+        rendered = self._render(self.TEMPLATE.read_text(encoding="utf-8"))
+        plist = plistlib.loads(rendered.encode("utf-8"))
+        assert (
+            plist["EnvironmentVariables"]["HERDR_BRAIN_ENV_FILE"]
+            == "/Users/op/.config/herdr-brain/env"
+        )
+
+    def test_wrapper_passes_env_file_variables_to_the_started_process(
+        self, tmp_path
+    ):
+        env_file = tmp_path / "env"
+        env_file.write_text("PN16_MARKER=visible\n", encoding="utf-8")
+        fake_python = tmp_path / "fake-python"
+        fake_python.write_text(
+            '#!/bin/sh\nprintf \'%s\' "$PN16_MARKER"\n', encoding="utf-8"
+        )
+        fake_python.chmod(0o755)
+        rendered = self._render(
+            self.TEMPLATE.read_text(encoding="utf-8"),
+            env_file=str(env_file),
+            python=str(fake_python),
+        )
+        plist = plistlib.loads(rendered.encode("utf-8"))
+        argv = plist["ProgramArguments"]
+        assert argv[0].endswith("sh") and "-c" in argv  # the sourcing wrapper
+        proc = subprocess.run(
+            argv,
+            env=dict(plist["EnvironmentVariables"]),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        assert proc.stdout == "visible"
+
+    def test_plist_carries_no_secret_value(self, tmp_path):
+        secret = "sk-super-secret-model-key-value"
+        env_file = tmp_path / "env"
+        env_file.write_text(
+            f"HERDR_BRAIN_MODEL_KEY={secret}\n", encoding="utf-8"
+        )
+        rendered = self._render(
+            self.TEMPLATE.read_text(encoding="utf-8"), env_file=str(env_file)
+        )
+        assert secret not in rendered  # only the env file PATH is rendered
+        plist = plistlib.loads(rendered.encode("utf-8"))
+        assert secret not in str(plist)
+
+    def test_install_script_enforces_env_file_and_plist_permissions(
+        self, tmp_path
+    ):
+        script = Path(__file__).resolve().parents[1] / "deploy" / "install-launchd.sh"
+        home = tmp_path / "home"
+        state = tmp_path / "state"
+        env_file = tmp_path / "operator-env"
+        env_file.write_text("HERDR_BRAIN_PORT=8741\n", encoding="utf-8")
+        env_file.chmod(0o644)  # wrong on purpose: the installer must fix it
+        proc = subprocess.run(
+            ["bash", str(script)],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "HOME": str(home),
+                "XDG_STATE_HOME": str(state),
+                "HERDR_BRAIN_ENV_FILE": str(env_file),
+            },
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr
+        plist = home / "Library" / "LaunchAgents" / "dev.herdr.brain.plist"
+        assert plist.is_file()
+        assert (plist.stat().st_mode & 0o777) == 0o644  # set explicitly
+        assert (env_file.stat().st_mode & 0o777) == 0o600  # kept private
+
+    def test_install_script_warns_when_the_env_file_is_missing(self, tmp_path):
+        script = Path(__file__).resolve().parents[1] / "deploy" / "install-launchd.sh"
+        home = tmp_path / "home"
+        state = tmp_path / "state"
+        missing = tmp_path / "no-such-env"
+        proc = subprocess.run(
+            ["bash", str(script)],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "HOME": str(home),
+                "XDG_STATE_HOME": str(state),
+                "HERDR_BRAIN_ENV_FILE": str(missing),
+            },
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert "does not exist" in proc.stderr + proc.stdout
 
     def test_install_script_is_bash_clean_and_never_runs_here(self):
         script = Path(__file__).resolve().parents[1] / "deploy" / "install-launchd.sh"
@@ -364,6 +827,38 @@ class TestLaunchdDeploy:
             ["bash", "-n", str(script)], capture_output=True, text=True
         )
         assert result.returncode == 0, result.stderr
+
+
+# ── help text and docs describe the new behavior (PN-16 S5) ─────────────────
+
+
+class TestCutoverHelpAndDocs:
+    ROOT = Path(__file__).parent.parent  # hosts/herdr/brain
+
+    def test_usage_describes_the_record_and_the_ownership_check(self):
+        assert "front-door.json" in ops_cli.USAGE
+        assert "refuses" in ops_cli.USAGE  # unserve's ownership rule
+
+    def test_the_unserve_usage_shows_the_serve_status_flag(self):
+        line = next(
+            text for text in ops_cli.USAGE.splitlines()
+            if text.strip().startswith("unserve")
+        )
+        assert "--serve-status" in line
+
+    def test_launcher_help_describes_the_record_and_ownership(self):
+        text = (self.ROOT / "bin" / "herdr-brain").read_text(encoding="utf-8")
+        assert "front-door.json" in text
+        unserve_line = next(
+            line for line in text.splitlines() if '"  unserve' in line
+        )
+        assert "own" in unserve_line or "ownership" in unserve_line
+
+    def test_readme_cli_block_describes_the_record_and_ownership(self):
+        text = (self.ROOT / "README.md").read_text(encoding="utf-8")
+        assert "front-door.json" in text
+        assert "refuses" in text  # the unserve ownership rule
+        assert "approval-url" in text and "web-url" in text  # doctor rows
 
 
 # ── PN-02 S3: `herdr-brain audit tail` ───────────────────────────────────────

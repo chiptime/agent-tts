@@ -1,7 +1,7 @@
-"""Operations CLI (S8, doc 11 fase 2 + S3 config check):
+"""Operations CLI (S8, doc 11 fase 2 + S3 config check; PN-16 cutover):
 
     herdr-brain serve [--root|--https=PORT] [--serve-status FILE|-]
-    herdr-brain unserve [--root]
+    herdr-brain unserve [--root] [--serve-status FILE|-]
     herdr-brain qr [--serve-status FILE|-]
     herdr-brain logs [-n N] [-f]
     herdr-brain audit tail [--action X] [--device Y] [-n N]
@@ -12,11 +12,14 @@ The terminal half of the cutover. One hard rule shapes ``serve`` and
 ``unserve``: the brain NEVER runs tailscale (L4) — the verbs PRINT the
 exact commands for the operator to run, with an honest warning when
 the recorded ``tailscale serve status --json`` shows another service
-on the HTTPS root. ``qr`` prints the PWA URL and, under it, a QR code
-of exactly that URL — encoded by the standard library alone
-(``ops_qr``) and drawn with half-height blocks, forced black on white
-on a terminal. Exit contract mirrors the other CLIs: 0 did the job,
-1 failure, 2 usage.
+on the HTTPS root. ``serve`` also records what it published in
+``<state_dir>/front-door.json`` (0600, non-secret facts only), and
+``unserve`` compares the live mapping against that record and refuses
+to retire a mapping it did not publish. ``qr`` prints the PWA URL
+and, under it, a QR code of exactly that URL — encoded by the standard
+library alone (``ops_qr``) and drawn with half-height blocks, forced
+black on white on a terminal. Exit contract mirrors the other CLIs:
+0 did the job, 1 failure, 2 usage.
 """
 
 from __future__ import annotations
@@ -78,8 +81,14 @@ USAGE = """usage: herdr-brain <verb> [args]
                      PRINT the tailscale serve command for the brain
                      (8443 by default; --root prints the post-cutover
                      root 443 form) with a warning when the recorded
-                     status shows another service on 443
-  unserve [--root]  PRINT the tailscale serve unset command
+                     status shows another service on 443, and record
+                     the published mapping in <state_dir>/front-door.json
+                     (0600: target, ports, URL, timestamp, command)
+  unserve [--root] [--serve-status FILE|-]
+                     PRINT the tailscale serve unset command; with the
+                     recorded status it compares the live mapping with
+                     the front-door record and refuses to retire a
+                     mapping the brain did not publish
   qr                print the PWA's public URL and a scannable QR of it
    logs [-n N] [-f]  tail the daemon log (default 20 lines; -f follows)
    audit tail [--action X] [--device Y] [-n N]
@@ -87,8 +96,9 @@ USAGE = """usage: herdr-brain <verb> [args]
                      filtered by exact action and device label
   config check      per-file report of the operator TOML surfaces
    doctor [--serve-status FILE|-]
-                      brain-side health rows (ports, root 443, VAPID,
-                      push store, crew roster, operator config)
+                       brain-side health rows (ports, root 443, the
+                       cutover URLs approval-url/web-url, VAPID,
+                       push store, crew roster, operator config)
   sdk <verb>          headless client for the pinned /sdk/v1 surface
                       (pair, herd, view, ask, approval-current,
                       approval-action) — see `herdr-brain sdk` alone
@@ -164,7 +174,11 @@ def _tailscale_serve_url(environ: dict, status_text: Optional[str] = None) -> st
     return ""
 
 
-def _remote_url(environ: dict, serve_status: Optional[str] = None) -> str:
+def _remote_url(
+    environ: dict,
+    serve_status: Optional[str] = None,
+    probe_tailscale: bool = True,
+) -> str:
     direct = str(environ.get("HERDR_BRAIN_REMOTE_URL", "") or "").strip()
     if direct:
         return direct
@@ -188,6 +202,12 @@ def _remote_url(environ: dict, serve_status: Optional[str] = None) -> str:
                         return raw
         except OSError:
             pass
+    if serve_status is None and not probe_tailscale:
+        # Callers that must never reach for the tailscale binary (the
+        # front-door record, PN-16 S2) stop here: env and config.env
+        # only. A RECORDED status text is fine — parsing it runs
+        # nothing.
+        return ""
     return _tailscale_serve_url(environ, serve_status)
 
 
@@ -223,13 +243,14 @@ def cmd_serve(args, environ: dict) -> int:
     _print("[herdr-brain] The brain never runs tailscale — run this yourself:")
     _print(f"  {command}")
     status_value = getattr(args, "serve_status", None)
+    status_text = None
     if status_value:
-        text = _read_serve_status(status_value)
-        if text is None:
+        status_text = _read_serve_status(status_value)
+        if status_text is None:
             return EXIT_FAIL
         from .doctor import check_root_443
 
-        row = check_root_443(text, int(port) if port.isdigit() else 8741)
+        row = check_root_443(status_text, int(port) if port.isdigit() else 8741)
         _print(f"  root 443: {row.detail}")
         if row.hint:
             _print(f"  fix: {row.hint}")
@@ -242,20 +263,119 @@ def cmd_serve(args, environ: dict) -> int:
         "  then point the phone at the URL it prints (and `herdr-brain qr` "
         "shows it)."
     )
+    # PN-16 S2: record what was published — non-secret facts only, so
+    # `unserve` can prove ownership later. Never a tailscale lookup
+    # here; the URL resolves from env/config or the recorded status.
+    from . import front_door
+
+    url = _remote_url(environ, status_text, probe_tailscale=False)
+    entry = {
+        "version": front_door.RECORD_VERSION,
+        "target": f"http://127.0.0.1:{port}",
+        "target_port": int(port) if port.isdigit() else None,
+        "port": 443 if root else (https_port or 8443),
+        "root": bool(root),
+        "url": url,
+        "ts": front_door.timestamp(),
+        "command": command,
+    }
+    try:
+        record = front_door.save(_state_dir(environ), entry)
+        _print(f"  recorded in {record} (0600) — `unserve` compares it "
+               "against the live mapping")
+    except OSError as exc:
+        _print(f"  warning: could not record the front-door state: {exc}",
+               sys.stderr)
     return EXIT_OK
 
 
 def cmd_unserve(args, environ: dict) -> int:
     root = getattr(args, "root", False)
-    if root:
-        _print("[herdr-brain] The brain never runs tailscale — run this yourself:")
-        _print("  tailscale serve --https=443 off")
-        _print("  (this unsets only the root HTTPS 443 mapping for the brain)")
-        return EXIT_OK
     https_port = getattr(args, "https", None) or 8443
-    _print("[herdr-brain] The brain never runs tailscale — run this yourself:")
-    _print(f"  tailscale serve --https={https_port} off")
-    _print("  (adjust the port if you published a different one)")
+    port = 443 if root else https_port
+    command = f"tailscale serve --https={port} off"
+
+    def today_output() -> None:
+        _print("[herdr-brain] The brain never runs tailscale — run this yourself:")
+        _print(f"  {command}")
+        if root:
+            _print("  (this unsets only the root HTTPS 443 mapping for the brain)")
+        else:
+            _print("  (adjust the port if you published a different one)")
+
+    status_value = getattr(args, "serve_status", None)
+    if not status_value:
+        # PN-16 S3: today's output plus the plain ownership statement —
+        # without a live mapping to compare against, nothing proves the
+        # mapping is ours.
+        today_output()
+        _print("  note: ownership cannot be proven (no --serve-status to compare)")
+        return EXIT_OK
+    text = _read_serve_status(status_value)
+    if text is None:
+        return EXIT_FAIL
+    from . import front_door
+
+    record = front_door.load(_state_dir(environ))
+    record_target = str((record or {}).get("target") or "").strip()
+    if not record_target:
+        today_output()
+        _print(
+            "  note: ownership cannot be proven (no front-door.json record "
+            "— run `herdr-brain serve` first)"
+        )
+        return EXIT_OK
+    if not front_door.status_parses(text):
+        # Fail closed (PN-16 correction): an unreadable status proves
+        # nothing — the off command is never printed on a maybe.
+        _print(
+            "error: could not read the recorded `tailscale serve status "
+            "--json` — ownership cannot be proven",
+            sys.stderr,
+        )
+        _print(
+            "  re-run it yourself and pass the file via --serve-status FILE|-",
+            sys.stderr,
+        )
+        return EXIT_FAIL
+    live = front_door.live_mapping_targets(text, port)
+    foreign = sorted(live - {record_target})
+    if foreign:
+        # PN-16 S3: the live mapping points somewhere else — retiring it
+        # would take down another service, so the off command is never
+        # even printed.
+        _print(
+            f"error: the live mapping on port {port} points at "
+            f"{', '.join(foreign)} — not what `serve` recorded "
+            f"({record_target}); refusing to retire it",
+            sys.stderr,
+        )
+        return EXIT_FAIL
+    if live:
+        today_output()
+        _print(f"  ownership verified: the live mapping matches the "
+               f"front-door.json record ({record_target})")
+        return EXIT_OK
+    if front_door.port_entry_exists(text, port):
+        # Fail closed: an entry names this port but its target cannot
+        # be read in this status shape — a mapping may exist, so the
+        # off command must not look verified or safe.
+        _print(
+            f"error: a mapping exists on port {port} but its target cannot "
+            f"be read in this recorded status shape — ownership cannot be "
+            f"proven (front-door.json records {record_target})",
+            sys.stderr,
+        )
+        _print(
+            "  re-run `tailscale serve status --json` yourself and pass "
+            "the file via --serve-status FILE|-; run the off command "
+            "yourself only if you really mean it",
+            sys.stderr,
+        )
+        return EXIT_FAIL
+    today_output()
+    _print(f"  note: no live mapping on port {port} in the recorded "
+           "status (already off?)")
     return EXIT_OK
 
 
@@ -379,6 +499,24 @@ def cmd_config(args, environ: dict) -> int:
     return EXIT_FAIL if any_issue else EXIT_OK
 
 
+def _plugin_config_path(environ: dict) -> Optional[Path]:
+    """The tts-plugin's managed settings file (read-only use): the
+    plugin's own HERDR_TTS_CONFIG_FILE override, else
+    ``~/.config/herdr-tts/config.env``. ``None`` when no home is
+    discoverable."""
+    override = str(environ.get("HERDR_TTS_CONFIG_FILE", "") or "").strip()
+    if override:
+        return Path(override)
+    config_home = str(environ.get("XDG_CONFIG_HOME", "") or "").strip()
+    base = Path(config_home).expanduser() if config_home else (
+        Path(environ.get("HOME", "")).expanduser() / ".config"
+        if str(environ.get("HOME", "")).strip() else None
+    )
+    if base is None:
+        return None
+    return base / "herdr-tts" / "config.env"
+
+
 def cmd_doctor(args, environ: dict) -> int:
     from . import doctor
 
@@ -391,11 +529,23 @@ def cmd_doctor(args, environ: dict) -> int:
         serve_status = _read_serve_status(status_value)
         if serve_status is None:
             return EXIT_FAIL
+    # PN-16 S4: the cutover rows read the plugin's two public URLs.
+    # The env carries the plugin's own precedence (env > config.env).
+    plugin_path = _plugin_config_path(environ)
+    plugin_values = None
+    if plugin_path is not None:
+        plugin_values = doctor.read_plugin_config(plugin_path)
+        for key in doctor.PLUGIN_CONFIG_KEYS:
+            env_value = str(environ.get(key, "") or "").strip()
+            if env_value:
+                plugin_values[key] = env_value
     rows = doctor.run_all(
         state,
         int(port) if port.isdigit() else 8741,
         int(crew_port) if crew_port.isdigit() else 8747,
         serve_status_text=serve_status,
+        plugin_values=plugin_values,
+        brain_url=_remote_url(environ, serve_status),
     )
     return doctor.report(rows)
 
@@ -805,6 +955,7 @@ def build_parser():
     unserve = sub.add_parser("unserve")
     unserve.add_argument("--root", action="store_true")
     unserve.add_argument("--https", type=int, default=None)
+    unserve.add_argument("--serve-status", default=None)
     qr = sub.add_parser(
         "qr", help="print the PWA's public URL and a scannable QR of it"
     )
