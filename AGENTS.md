@@ -26,6 +26,7 @@ Monorepo with three main components:
 - **Re-pin `EXPECTED_DIGESTS` after any PWA static edit**: every byte change to served files in `hosts/herdr/brain/src/herdr_brain/static/` (except `sw.js`) must update its SHA-256 in `hosts/herdr/brain/tests/browser/test_karaoke_harness.py`.
 - **Browser harnesses fail-closed on undeclared traffic**: `tests/browser/conftest.py` fails on any unmocked HTTP/WS request (`blocked_requests`). Do not add boot-time PWA fetches without registering a default route in `conftest.py` (or load on demand, like `pushUI.refresh()` on Settings open).
 - **Verify CSS/layout fixes in a real browser**: `curl` or unit tests alone do not prove visual rendering. Measure rendered `boundingClientRect` in Playwright against the live brain (`127.0.0.1:8741`).
+- **Web Speech bugs on a phone need the device's own error first**: Playwright/Chromium on Linux exposes zero voices, so emulation cannot prove or disprove a mobile `synthesis-failed`. Before changing `tts-engine.js`, capture the real error and console via `chrome://inspect` (USB remote debugging, `adb`); if it used to work, bisect against the last known-good commit.
 - **Avoid casual `#call-btn` clicks in automated probes**: clicking `#call-btn` starts a live call session; hang up immediately if a test triggers it.
 
 ## Brain Security Invariants (`hosts/herdr/brain`)
