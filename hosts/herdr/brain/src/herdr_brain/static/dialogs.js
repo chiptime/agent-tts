@@ -363,20 +363,37 @@
     }
 
     /* A capture becomes the step's record — the display facts (labels,
-     * text) plus what a re-capture (Edit) needs to restore. */
-    function upsertRecord(submitted) {
+     * text) plus what a re-capture (Edit) needs to restore. PN-26 S2:
+     * the snapshot the caller passes is taken at send time, so an
+     * accepted step records what was POSTED (options, pick, choices
+     * and text as they were) even when the live capture was re-seeded
+     * by a changed-options re-read while the POST was in flight. */
+    function upsertRecord(snapshot, submitted) {
       var existing = recordFor(current);
       var record = existing || { step: current };
-      record.question = capture.structured.question;
-      record.structured = capture.structured;
-      record.pick = capture.pick;
-      record.choices = capture.selection ? capture.selection.choices() : null;
-      record.text = capture.freeText ? capture.freeText.value : "";
+      record.question = snapshot.question;
+      record.structured = snapshot.structured;
+      record.pick = snapshot.pick;
+      record.choices = snapshot.choices;
+      record.text = snapshot.text;
       record.submitted = submitted;
       if (!existing) {
         answers.push(record);
         answers.sort(function (a, b) { return a.step - b.step; });
       }
+    }
+
+    /* The step's answer frozen as it stands NOW: what a send snapshots
+     * before its POST leaves, and what the review's last step records
+     * locally. */
+    function captureSnapshot() {
+      return {
+        question: capture.structured.question,
+        structured: capture.structured,
+        pick: capture.pick,
+        choices: capture.selection ? capture.selection.choices() : null,
+        text: capture.freeText ? capture.freeText.value : "",
+      };
     }
 
     function capturePayload() {
@@ -570,9 +587,12 @@
 
       /* Next: a non-last step posts now and waits for the next step's
        * dialog; the LAST step is only recorded — the review owns its
-       * send. Re-capturing an already-submitted step (Edit) posts
-       * honestly again: the server's fingerprint guard is the arbiter,
-       * never the client's optimism. */
+       * send. Each posted step snapshots its answer BEFORE the POST
+       * leaves (PN-26 S2): the record an ok builds is what was sent,
+       * never whatever the capture holds when the answer comes back.
+       * An already-sent step cannot be edited (the brief settles it),
+       * so no path re-posts an old step here — the server's fingerprint
+       * guard stays the arbiter of anything that does reach it. */
       next: function () {
         if (mode !== "capturing" || !capture) {
           return Promise.resolve({ ok: false, reason: "mode" });
@@ -580,12 +600,13 @@
         var payload = capturePayload();
         if (!payload) return Promise.resolve({ ok: false, reason: "empty" });
         if (current === steps) {
-          upsertRecord(false);
+          upsertRecord(captureSnapshot(), false);
           mode = "reviewing";
           return Promise.resolve({ ok: true });
         }
+        var snapshot = captureSnapshot();
         return post(payload, function () {
-          upsertRecord(true);
+          upsertRecord(snapshot, true);
           expected = current + 1;
           mode = "waiting";
         });
@@ -598,8 +619,9 @@
         }
         var payload = capturePayload();
         if (!payload) return Promise.resolve({ ok: false, reason: "empty" });
+        var snapshot = captureSnapshot();
         return post(payload, function () {
-          upsertRecord(true);
+          upsertRecord(snapshot, true);
           finishing = true;
           expected = current + 1;
           mode = "waiting";
@@ -620,11 +642,14 @@
         return { ok: true };
       },
 
-      /* Edit returns to a step's capture WITHOUT sending anything. */
+      /* Edit returns to a step's capture WITHOUT sending anything —
+       * only the step still on screen and not yet sent (PN-26 S1): a
+       * step the server already accepted cannot be edited, so the
+       * machine refuses it instead of pretending. */
       edit: function (step) {
         if (mode !== "reviewing") return false;
         var record = recordFor(Number(step));
-        if (!record) return false;
+        if (!record || record.submitted) return false;
         current = record.step;
         seedCapture(record.structured);
         if (capture.selection && record.choices) {
@@ -721,6 +746,37 @@
 
   function wizardEditLabel() {
     return tr("dialogs.wizard_edit", "Editar");
+  }
+
+  /* PN-26 S1: a step the server already accepted cannot be edited —
+   * the review's row says why instead of offering a dead button, in
+   * the same spirit as Back's rule: a sent step cannot be un-sent. */
+  function wizardEditSentNote() {
+    return tr(
+      "dialogs.wizard_edit_sent",
+      "Los pasos ya enviados no se pueden editar."
+    );
+  }
+
+  /* PN-26 S3: a send that FAILED (a network error or a non-409 error
+   * status) is not the wizard drifting — it has its own message: the
+   * answer could not be sent and nothing more was sent. */
+  function wizardSendFailedMessage() {
+    return tr(
+      "dialogs.wizard_send_failed",
+      "La respuesta no se pudo enviar (error de red o del servidor). " +
+      "No se envió nada más; revisa la conexión y responde al diálogo " +
+      "actual, o usa el teclado."
+    );
+  }
+
+  /* The abort card's message follows the abort's cause: a failed send
+   * says so; the server's refusal (409) and the stepper's own drift
+   * check keep the changed card. */
+  function wizardAbortMessage(reason) {
+    return reason === "fail"
+      ? wizardSendFailedMessage()
+      : wizardChangedMessage();
   }
 
   /* The abort card: drift the server refused (409) or the stepper
@@ -1037,6 +1093,9 @@
     wizardReviewTitle: wizardReviewTitle,
     wizardConfirmLabel: wizardConfirmLabel,
     wizardEditLabel: wizardEditLabel,
+    wizardEditSentNote: wizardEditSentNote,
+    wizardSendFailedMessage: wizardSendFailedMessage,
+    wizardAbortMessage: wizardAbortMessage,
     wizardChangedMessage: wizardChangedMessage,
     isModelPicker: isModelPicker,
     modelPickerTitle: modelPickerTitle,

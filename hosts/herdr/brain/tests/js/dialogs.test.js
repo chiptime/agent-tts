@@ -360,14 +360,17 @@ test("wizard: Edit returns to a step's capture without posting", async () => {
   const send = recordingSend();
   const wizard = await wizardAtReview(send);
 
-  wizard.edit(1);
+  /* PN-26 S1: the step still on screen and NOT yet sent is the one
+   * Edit can return to (a sent step refuses — see the PN-26 S1 test). */
+  wizard.edit(2);
 
   const view = wizard.view();
   assert.equal(view.mode, "capturing");
-  assert.equal(view.current, 1);
+  assert.equal(view.current, 2);
   assert.equal(send.calls.length, 1);  /* nothing new posted */
   /* The capture is restored to what that step chose. */
-  assert.equal(wizard.pickedIndex(), 1);
+  assert.equal(wizard.isSelected(0), true);
+  assert.equal(wizard.isSelected(1), true);
 });
 
 test("wizard: Confirm sends the pending last step and finishes", async () => {
@@ -589,6 +592,113 @@ test("wizard PN-25 S3: Back's paint inputs move as soon as the marks do", () => 
   assert.equal(view.structured.fingerprint, "fp-text2");
 });
 
+/* ── PN-26: Edit works where it can (S1), the review shows what was
+ * really sent (S2), and the abort card says why (S3). ── */
+
+test("wizard PN-26 S1: the unsubmitted step edits; a sent step refuses", async () => {
+  const send = recordingSend();
+  const wizard = await wizardAtReview(send);
+
+  /* The step still on screen and not yet sent: Edit restores its
+   * marks, nothing is sent, and Next brings the review back with the
+   * updated answer. */
+  assert.equal(wizard.edit(2), true);
+  assert.equal(wizard.view().mode, "capturing");
+  assert.equal(wizard.isSelected(0), true);
+  assert.equal(wizard.isSelected(1), true);
+  wizard.toggle(0);  /* Cheese off: the answer changes */
+  const next = await wizard.next();
+  assert.ok(next.ok);
+  assert.equal(send.calls.length, 1);  /* nothing was sent in between */
+  assert.equal(wizard.view().mode, "reviewing");
+  assert.deepEqual(wizard.view().answers[1].labels, ["Pepperoni"]);
+
+  /* A step already sent cannot be edited in this wizard: it refuses
+   * and nothing moves. */
+  assert.equal(wizard.edit(1), false);
+  assert.equal(wizard.view().mode, "reviewing");
+  assert.equal(send.calls.length, 1);
+});
+
+/* A send whose answer the test holds back, so the machine can be fed
+ * while the POST is in flight. */
+function deferredSend() {
+  const calls = [];
+  let settle = null;
+  const fn = function (payload) {
+    calls.push(payload);
+    return new Promise(function (resolve) { settle = resolve; });
+  };
+  fn.calls = calls;
+  fn.resolveWith = function (result) { settle(result); };
+  return fn;
+}
+
+test("wizard PN-26 S2: an accepted step records what was posted, not the re-seeded capture", async () => {
+  const send = deferredSend();
+  const wizard = Dialogs.wizardSession(send);
+  wizard.feed(WIZARD_STEP1, "w1:p3");
+  wizard.pick(1);
+
+  const pending = wizard.next();  /* the POST is in flight */
+  /* While it flies, the same step re-reads with DIFFERENT options and
+   * the capture is re-seeded (PN-25 S1's reset). */
+  const noticed = wizard.feed({
+    ...WIZARD_STEP1,
+    options: [
+      { label: "Pera_v2", description: "" },
+      { label: "Manzana", description: "" },
+    ],
+    fingerprint: "fp1-raced",
+  }, "w1:p3");
+  assert.deepEqual(noticed, { optionsChanged: true });
+
+  send.resolveWith({ ok: true, status: 200, body: {} });
+  const result = await pending;
+  assert.ok(result.ok);
+
+  /* The accepted record is what was POSTED: the pick, on the options
+   * it was picked on — not the re-seeded (empty) capture. */
+  const view = wizard.view();
+  assert.equal(view.answers[0].submitted, true);
+  assert.equal(view.answers[0].question, "Which fruit do you want?");
+  assert.deepEqual(view.answers[0].labels, ["Pera"]);
+});
+
+/* One wizard run aborted by the send outcome the test chooses. */
+async function wizardAbortedBy(sendResult, networkDown) {
+  const send = networkDown
+    ? function () { return Promise.reject(new Error("network down")); }
+    : recordingSend(sendResult);
+  const wizard = Dialogs.wizardSession(send);
+  wizard.feed(WIZARD_STEP1, "w1:p3");
+  wizard.pick(0);
+  const result = await wizard.next();
+  return { wizard, result };
+}
+
+test("wizard PN-26 S3: a failed send says why; the server's refusal keeps the changed card", async () => {
+  /* A network error: the answer could not be sent, nothing more was. */
+  const net = await wizardAbortedBy(null, true);
+  assert.equal(net.result.ok, false);
+  assert.equal(net.wizard.view().error, "fail");
+  const failed = Dialogs.wizardAbortMessage("fail");
+  assert.ok(/no se pudo enviar/i.test(failed));
+  assert.ok(/No se envió nada/.test(failed));
+  assert.notEqual(failed, Dialogs.wizardChangedMessage());
+
+  /* A non-409 error status is the same failure. */
+  const http = await wizardAbortedBy({ ok: false, status: 500, body: {} }, false);
+  assert.equal(http.wizard.view().error, "fail");
+  assert.equal(Dialogs.wizardAbortMessage("fail"), failed);
+
+  /* The server's 409 refusal keeps today's message. */
+  const refused = await wizardAbortedBy({ ok: false, status: 409, body: {} }, false);
+  assert.equal(refused.wizard.view().error, "changed");
+  assert.equal(Dialogs.wizardAbortMessage("changed"),
+    Dialogs.wizardChangedMessage());
+});
+
 test("wizard chrome: translated labels with Spanish fallbacks", () => {
   assert.equal(Dialogs.wizardProgressLabel(1, 2), "Paso 1 de 2");
   assert.equal(Dialogs.wizardNextLabel(), "Siguiente");
@@ -599,6 +709,15 @@ test("wizard chrome: translated labels with Spanish fallbacks", () => {
   assert.ok(/confirmar/i.test(Dialogs.wizardConfirmLabel()));
   assert.equal(Dialogs.wizardEditLabel(), "Editar");
   assert.ok(/cambió/i.test(Dialogs.wizardChangedMessage()));
+  /* PN-26: the sent-step note and the failed-send message. */
+  assert.ok(/enviad/.test(Dialogs.wizardEditSentNote()));
+  assert.ok(/no se pudo enviar/i.test(Dialogs.wizardSendFailedMessage()));
+  assert.equal(Dialogs.wizardAbortMessage("fail"),
+    Dialogs.wizardSendFailedMessage());
+  assert.equal(Dialogs.wizardAbortMessage("changed"),
+    Dialogs.wizardChangedMessage());
+  assert.equal(Dialogs.wizardAbortMessage(undefined),
+    Dialogs.wizardChangedMessage());
 
   Dialogs.useTranslator(function (key) {
     return ({
@@ -610,6 +729,9 @@ test("wizard chrome: translated labels with Spanish fallbacks", () => {
       "dialogs.wizard_confirm": "Confirm and send",
       "dialogs.wizard_edit": "Edit",
       "dialogs.wizard_changed": "The wizard changed; nothing further was sent.",
+      "dialogs.wizard_edit_sent": "Sent steps cannot be edited.",
+      "dialogs.wizard_send_failed":
+        "The answer could not be sent; nothing more was sent.",
     })[key] || key;
   });
   assert.equal(Dialogs.wizardProgressLabel(2, 3), "Step 2 of 3");
@@ -621,6 +743,10 @@ test("wizard chrome: translated labels with Spanish fallbacks", () => {
   assert.equal(Dialogs.wizardConfirmLabel(), "Confirm and send");
   assert.equal(Dialogs.wizardEditLabel(), "Edit");
   assert.ok(/changed/.test(Dialogs.wizardChangedMessage()));
+  assert.equal(Dialogs.wizardEditSentNote(), "Sent steps cannot be edited.");
+  assert.equal(
+    Dialogs.wizardSendFailedMessage(),
+    "The answer could not be sent; nothing more was sent.");
   Dialogs.useTranslator(null);
 });
 
