@@ -864,3 +864,19 @@ test("wizard: an unavailable checkbox row never enters the step's toggling and t
   assert.deepEqual(send.calls[0],
     { pane_id: "w1:p3", fingerprint: "fp2", choices: [0, 1] });
 });
+
+test("selectionModel: the submitted choices stay honest with unavailable rows", () => {
+  const model = Dialogs.selectionModel(UNAVAILABLE_MULTI.options);
+  /* The prechecked unavailable row rides the payload (the terminal
+   * shows it checked); an unchecked one can never enter. */
+  assert.deepEqual(Dialogs.choicesPayload("w1:p3", "m19b", model.choices()),
+    { pane_id: "w1:p3", fingerprint: "m19b", choices: [2] });
+});
+
+test("selectionModel: a supported-only selection sends exactly today's payload", () => {
+  const model = Dialogs.selectionModel(MULTI.options);
+  model.toggle(0);
+  model.toggle(2);  // MULTI's Pepperoni precheck rides along, as today
+  assert.deepEqual(Dialogs.choicesPayload("w1:p3", "m1234", model.choices()),
+    { pane_id: "w1:p3", fingerprint: "m1234", choices: [0, 1, 2] });
+});
