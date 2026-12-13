@@ -37,14 +37,17 @@ What each spec pins:
   inside the viewport, every tappable control at least 44×44 CSS px
   (the ``test_pn05_touch_targets.py`` rule, reused verbatim), and no
   horizontal overflow.
-- S6 defects are reported, never hidden: three probes ride as
+- S6 defects are reported, never hidden: four probes ride as
   ``xfail(strict=True)`` — (a) the wizard multiselect's dead Submit
   walk-row renders enabled and a tap paints a false current mark on
   it, while the plain card renders the same row disabled on purpose;
   (b) a 409 on the wizard's FIRST step never paints the abort card
   (the stale step-1 screen silently restarts the machine); (c) a
   local pick does not repaint the stepper, so Back stays disabled
-  with a stale «nothing is marked» title on a quiet screen.
+  with a stale «nothing is marked» title on a quiet screen; (d) a
+  same-step re-read with new options and a new fingerprint keeps the
+  stale local pick, so Next ships the old index under the new
+  fingerprint and a wrong answer lands silently.
 """
 
 from __future__ import annotations
@@ -560,12 +563,112 @@ def test_wizard_walk_row_matches_the_plain_cards_disabled_contract(karaoke_app):
 
     walk = page.locator('button[data-wizard-index="3"]')
     expect(walk).to_contain_text("Submit")
-    # The plain card's contract (doc S7): a dead checkbox-lookalike is
-    # rendered disabled — a tap can never do anything, so the DOM must
-    # not invite one.
-    assert walk.is_disabled(), (
-        "the wizard walk-row renders enabled: measured enabled at "
-        "390×844 on step 2/2, while the plain card renders the same "
-        "row disabled")
-    walk.click()
+    box = walk.bounding_box()
+    assert box and box["width"] >= 44 and box["height"] >= 44, (
+        f"the walk-row misses the 44x44 floor: measured {box}")
+
+    if not walk.is_disabled():
+        # The defect, measured while it exists: the enabled dead row
+        # takes the tap and paints a false current mark the plain card
+        # can never paint. Once the product renders the row disabled,
+        # this branch is skipped and the probe XPASSes — which strict
+        # xfail turns into a loud failure announcing the fix.
+        walk.click()
+        expect(walk).to_have_attribute("aria-current", "true")
+        pytest.fail(
+            "the wizard walk-row renders enabled: measured "
+            f"{box['width']}x{box['height']} at 390x844 on step 2/2 "
+            "and the tap painted aria-current on it, while the plain "
+            "card renders the same checked-null row disabled on purpose")
+
+    # The fixed contract: the dead row is disabled, so no tap is
+    # possible and no current mark ever lands on it.
+    assert walk.is_disabled()
     expect(walk).not_to_have_attribute("aria-current", "true")
+
+
+# The same-step stale-pick scenario (PN-14 same-step-stale-pick): a
+# select step whose option list the model rewrites IN PLACE — the same
+# question, the same step marker, a new fingerprint, and the operator's
+# pick now living at a different index under a different name.
+PROD_STEP_A = {
+    "unread": False,
+    "agent": "claude",
+    "kind": "wizard_step",
+    "wizard": {"step": 1, "steps": 2},
+    "step": "1/2",
+    "question": "Which environment do you target?",
+    "options": [
+        {"label": "Production", "description": ""},
+        {"label": "Stage", "description": ""},
+    ],
+    "fingerprint": "fp-swap-a",
+    "recipe": "keys",
+}
+
+PROD_STEP_B = {
+    **PROD_STEP_A,
+    "options": [
+        {"label": "Stage_v2", "description": ""},
+        {"label": "Production", "description": ""},
+    ],
+    "fingerprint": "fp-swap-b",
+    "recipe": "keys",
+}
+
+
+def _label_at(payloads, fingerprint, option):
+    """The label an option index names on the payload carrying that
+    fingerprint — what a posted body actually told the server."""
+    for payload in payloads:
+        if payload["fingerprint"] == fingerprint:
+            return payload["options"][option]["label"]
+    return None
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="PN-14 same-step-stale-pick: the feed refresh branch keeps the "
+           "local pick when the SAME step re-reads with a new fingerprint "
+           "and new options (dialogs.js wizardSession feed, the "
+           "meta.step === current branch), so Next ships the old index "
+           "under the NEW fingerprint and the server's guard passes — a "
+           "wrong answer lands silently",
+)
+def test_a_same_step_repaint_with_new_options_never_ships_a_stale_pick(karaoke_app):
+    harness = _load(karaoke_app, PROD_STEP_A, answer={"ok": True, "option": 0})
+    page = harness.page
+    expect(page.locator(".dlg-wizard-progress")).to_have_text("Paso 1 de 2")
+
+    production = page.locator('button[data-wizard-index="0"]')
+    production.click()
+    expect(production).to_have_attribute("aria-current", "true")
+
+    # The SAME step re-reads with the options swapped and a new
+    # fingerprint: the refresh branch must not carry the local mark
+    # over a screen whose options no longer name it.
+    reads = len(_view_reads(harness))
+    harness.respond("/view", _view_for(PROD_STEP_B), query=("pane_id",))
+    _wait_for_view_reads(harness, reads + 1)
+
+    # The rebuilt card paints NO mark: the stale pick is invisible...
+    expect(page.locator('button[data-wizard-index="0"]')).not_to_have_attribute(
+        "aria-current", "true")
+
+    # ...yet whatever the next tap sends must still name the option
+    # the operator picked, on the payload it references. Nothing
+    # shipping at all is equally correct (the pick was reset).
+    page.locator("button[data-wizard-next]").click()
+    page.wait_for_timeout(400)
+    posts = _answer_posts(harness)
+    if not posts:
+        return  # fixed: the stale pick was reset, the decline announced
+    body = json.loads(posts[0].post_data)
+    label = _label_at([PROD_STEP_A, PROD_STEP_B], body["fingerprint"],
+                      body["option"])
+    assert label == "Production", (
+        "the stale pick ships silently: POST body "
+        f"{body} resolves to {label!r} on fingerprint "
+        f"{body['fingerprint']}, but the operator picked 'Production' "
+        "(index 0 on fp-swap-a); the new screen names index 0 "
+        "'Stage_v2'")
