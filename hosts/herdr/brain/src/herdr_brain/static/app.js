@@ -4309,6 +4309,14 @@
                * is local and posts nothing. */
               button.setAttribute(
                 "aria-pressed", String(option.checked === true));
+              if (structuredOption.unavailable_reason) {
+                /* PN-19b: the server marked this checkbox unanswerable —
+                 * the row shows the terminal's own state, announces
+                 * itself disabled and never enters the local toggling
+                 * (dialogs.js's selectionModel refuses the flip). */
+                button.disabled = true;
+                button.setAttribute("aria-disabled", "true");
+              }
             }
           }
           /* A free-text row opens the card's editor on tap (S3): it
@@ -4327,6 +4335,15 @@
             description.className = "dlg-opt-desc";
             description.textContent = secondary;
             button.appendChild(description);
+          }
+          if (dialogMultiSelection && structuredOption &&
+              structuredOption.unavailable_reason) {
+            /* PN-19b: the short explanation, in the page language —
+             * why this row's mark cannot move from the phone. */
+            var note = document.createElement("span");
+            note.className = "dlg-opt-desc";
+            note.textContent = window.Dialogs.unavailableNote();
+            button.appendChild(note);
           }
           if (pickerRow && pickerRow.current) {
             /* The model the agent runs now: highlighted, announced. */
@@ -4457,6 +4474,18 @@
       if (option.checked != null) {
         button.setAttribute(
           "aria-pressed", String(dialogWizard.isSelected(index)));
+        if (option.unavailable_reason) {
+          /* PN-19b: a row the server marked unavailable renders the
+           * terminal's own state, announces itself disabled and never
+           * enters the step's local toggling — same signal, same
+           * honesty as the plain multiselect card. */
+          button.disabled = true;
+          button.setAttribute("aria-disabled", "true");
+          var note = document.createElement("span");
+          note.className = "dlg-opt-desc";
+          note.textContent = window.Dialogs.unavailableNote();
+          button.appendChild(note);
+        }
       }
       if (option.free_text === true) {
         button.setAttribute("data-free-text", "1");

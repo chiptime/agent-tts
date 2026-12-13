@@ -103,7 +103,11 @@
     return {
       toggle: function (index) {
         if (index >= 0 && index < state.length &&
-            options[index] && options[index].checked != null) {
+            options[index] && options[index].checked != null &&
+            /* PN-19b: a row the server marked unavailable_reason never
+             * enters the local toggling — it renders the terminal's
+             * own state and the mark cannot be moved from here. */
+            !options[index].unavailable_reason) {
           state[index] = !state[index];
           edited[index] = true;
         }
@@ -155,6 +159,16 @@
    * verbatim above it; only this button is ours). */
   function submitLabel() {
     return tr("dialogs.submit_selection", "Enviar selección");
+  }
+
+  /* PN-19b: the short explanation a checkbox row the server marked
+   * `unavailable_reason` shows under its label — it cannot be changed
+   * from here; the terminal is where the mark moves. */
+  function unavailableNote() {
+    return tr(
+      "dialogs.unavailable_checkbox",
+      "Esta casilla no se puede cambiar desde aquí; márcala en el terminal."
+    );
   }
 
   /* Free-text options (S3): the row the server marked free_text does
@@ -929,6 +943,7 @@
     selectionModel: selectionModel,
     choicesPayload: choicesPayload,
     submitLabel: submitLabel,
+    unavailableNote: unavailableNote,
     isFreeTextOption: isFreeTextOption,
     freeTextPayload: freeTextPayload,
     editorPlaceholder: editorPlaceholder,
