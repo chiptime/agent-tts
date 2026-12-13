@@ -16,9 +16,11 @@ Roadmap: `odd/roadmaps/parity-next/ROADMAP.md`. The operator approved the roadma
 - Verify CSS or layout changes in a real browser with Playwright (measure `boundingClientRect` at 390×844 inside a browser harness); reading CSS alone proves nothing.
 
 ## Verification (run in the foreground before reporting; report each as `<command>: <observed result>`)
+**Isolation rule (mandatory since 2026-12-13):** before ANY test command, export `HOME`, `TMPDIR`, `HERDR_BRAIN_STATE_DIR`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` to a short `mktemp -d` directory outside the worktree (for example under `/tmp/pnXX`, not under the workspace: a long temp path breaks the hook-permission socket tests). Reason: some existing tests run the server entrypoint and, without an isolated state directory, overwrite the operator's live `~/.local/state/herdr-brain/daemon.pid`; that produced a false `FAIL daemon` in the live doctor on 2026-12-13.
+
 From `hosts/herdr/brain/` in your worktree, always `python -m pytest`, never bare `pytest`:
 1. Focused: the test files of your change (pytest and/or `node --test`).
-2. Unit/API suite once: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e` (baseline on `main`: 5466 passed, 1 warning, about 195 s).
+2. Unit/API suite once: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e --ignore=tests/test_mux_tmux_live.py --ignore=tests/test_mux_zellij_live.py` (the mux live modules drive real tmux and zellij sessions and are never run by workers).
 3. JS once: `node --test tests/js/` (baseline on `main`: all green).
 4. Browser, only when your milestone touches `static/`: just the harness files your change touches, in a separate process: `uv run --extra dev python -m pytest tests/browser/<file>`. Never mix browser and unit/API in one process. The lead runs the full browser suite once at integration.
 Never hide a failing required command: report `partial` with the exact failure.
