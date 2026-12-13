@@ -29,11 +29,12 @@ Invariants: Steer/reply/model-switch request bodies are exactly today's; the sec
 
 ## Verification
 
-From `hosts/herdr/brain/` (never bare `pytest`; browser in its own process):
-1. Focused (filled in per task below).
-2. JS suite: `node --test tests/js/`.
-3. Unit/API: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e`.
-4. Browser touched: `uv run --extra dev python -m pytest tests/browser/test_pn05_composer_feedback.py tests/browser/test_karaoke_harness.py`.
+From `hosts/herdr/brain/` (never bare `pytest`; browser in its own process; ALL runs with the /tmp/pn05 isolation sourced — HOME/TMPDIR/HERDR_BRAIN_STATE_DIR/XDG_CONFIG_HOME/XDG_STATE_HOME, so the operator's real ~/.local/state/herdr-brain was never touched; verified intact after the suite):
+1. Focused: `node --test tests/js/pn05-i18n.test.js tests/js/i18n.test.js` → 21 passed, 0 failed; `node --test tests/js/icons.test.js` → 2 passed, 0 failed.
+2. JS suite: `node --test tests/js/` → **972 passed, 0 failed**.
+3. Unit/API: `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e` → **5735 passed, 2 skipped, 1 warning in 191.07s**.
+4. Browser touched (own process each batch): `test_pn05_composer_feedback.py test_pn05_touch_targets.py test_karaoke_harness.py test_model_switch_flow.py` → **37 passed**; `test_adaptive_layout.py test_cockpit_dock_layout.py test_agent_tabs.py test_history_view.py test_mermaid_viewer.py test_glance_empty.py test_dialog_buttons.py test_conv_sheet_spaces_layout.py` → **69 passed**. EXPECTED_DIGESTS final (all re-pinned before each commit; sw.js untouched).
+E2E/engine suites: not run per _COMMON.md (browser harness files touched only; the lead runs the full browser suite at integration).
 
 ## Log
 
