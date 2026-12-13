@@ -78,6 +78,32 @@ def escape_ws(tmp_path):
     return root
 
 
+@pytest.fixture
+def search_escape_ws(tmp_path):
+    """A NON-git pane workspace whose links reach outside files.
+
+    ``steal.txt -> chain1 -> chain2 -> outside/nested.txt`` is the exact
+    chain shape the verifier proved leaks content through
+    ``/workspace/search?mode=content``; ``steal2.txt -> outside/vault.txt``
+    carries a distinctive size/mtime for the filename-search stat leak.
+    """
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "app.py").write_text("print('app')\n", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    nested = outside / "nested.txt"
+    nested.write_text("top secret\n", encoding="utf-8")
+    os.symlink("chain1", root / "steal.txt")
+    os.symlink("chain2", root / "chain1")
+    os.symlink(nested, root / "chain2")
+    vault = outside / "vault.txt"
+    vault.write_bytes(b"V" * 1234)
+    os.utime(vault, (1_700_000_000.0, 1_700_000_000.0))
+    os.symlink(vault, root / "steal2.txt")
+    return root
+
+
 def symlink_client(tmp_path, monkeypatch, escape_ws) -> TestClient:
     tools = StubTools(make_agent(str(escape_ws)))
     return make_client(tmp_path, monkeypatch, tools)
@@ -219,3 +245,98 @@ class TestFocusRouteTakesNoPath:
             ("/workspace/tree", "get"),
             ("/workspace/file", "get"),
         }
+
+
+class TestSearchRouteSymlinkEscape:
+    """PN-30 correction (verifier finding, fixed in PN-33).
+
+    The independent verifier proved a REAL, pre-existing escape the six
+    pins above omit: on a NON-git pane the ``/workspace/search?mode=content``
+    fallback opened every entry ``list_tree`` types as ``file`` — which
+    includes file symlinks and symlinked directories — with no realpath
+    containment, so a chain of links inside the workspace surfaced
+    OUTSIDE content as snippets; the filename search additionally
+    stat-followed links, leaking outside size and mtime. Until PN-33
+    fixes the module, these probes pin the HONEST contract as strict
+    xfails: strict means they fail loudly if the escape ever disappears
+    without the fix being real.
+    """
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "PN-33: content-search fallback opens symlinked entries "
+            "with no realpath containment and serves outside content"
+        ),
+    )
+    def test_content_search_returns_no_result_outside_the_root(
+        self, tmp_path, monkeypatch, search_escape_ws
+    ):
+        client = symlink_client(tmp_path, monkeypatch, search_escape_ws)
+        resp = client.get(
+            "/workspace/search",
+            params={
+                "pane_id": "w1:p9",
+                "q": "top secret",
+                "mode": "content",
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["available"] is True
+        root_real = search_escape_ws.resolve()
+        for result in body["results"]:
+            real = (search_escape_ws / result["path"]).resolve()
+            assert real == root_real or root_real in real.parents
+        assert not any(
+            "top secret" in (result.get("snippet") or "")
+            for result in body["results"]
+        )
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "PN-33: filename search stat-follows symlinks and leaks "
+            "outside size/mtime"
+        ),
+    )
+    def test_filename_search_leaks_no_outside_size_or_mtime(
+        self, tmp_path, monkeypatch, search_escape_ws
+    ):
+        client = symlink_client(tmp_path, monkeypatch, search_escape_ws)
+        resp = client.get(
+            "/workspace/search",
+            params={"pane_id": "w1:p9", "q": "steal", "mode": "filename"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["available"] is True
+        entry = next(
+            r for r in body["results"] if r["path"] == "steal2.txt"
+        )
+        # The distinctive size/mtime of the OUTSIDE vault must never
+        # surface through the link.
+        assert entry["size"] != 1234
+        assert entry["mtime"] != 1_700_000_000.0
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "PN-33: list_tree types a symlinked directory as 'file' "
+            "against its own docstring contract, feeding the leak"
+        ),
+    )
+    def test_tree_types_a_symlinked_directory_as_a_directory(
+        self, tmp_path, monkeypatch, escape_ws
+    ):
+        # The module docstring of ``list_tree`` IS the contract:
+        # "Symlinked directories are listed (type ``dir``) but never
+        # descended into". Docstring and implementation disagree (the
+        # implementation answers "file") — this probe pins the
+        # DOCSTRING's contract, and says so.
+        client = symlink_client(tmp_path, monkeypatch, escape_ws)
+        resp = client.get("/workspace/tree", params={"pane_id": "w1:p9"})
+        assert resp.status_code == 200
+        body = resp.json()
+        entries = {e["path"]: e for e in body["entries"]}
+        assert entries["out"]["type"] == "dir"
