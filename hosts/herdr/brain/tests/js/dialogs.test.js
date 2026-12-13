@@ -470,6 +470,125 @@ test("wizard: Back rewinds only local selections, never a sent step", async () =
   assert.deepEqual(back, { ok: false, reason: "sent" });
 });
 
+/* ── PN-25: the stepper never ships a stale mark (S1), a refused step
+ * aborts out loud (S2), and Back's paint inputs move with the local
+ * marks (S3). ── */
+
+test("wizard PN-25 S1: a same-step re-render with changed options resets the marks", async () => {
+  const send = recordingSend();
+  const wizard = Dialogs.wizardSession(send);
+  const stepA = { ...WIZARD_STEP1, fingerprint: "fp-swap-a" };
+  const stepB = {
+    ...WIZARD_STEP1,
+    options: [
+      { label: "Pera_v2", description: "" },
+      { label: "Manzana", description: "" },
+    ],
+    fingerprint: "fp-swap-b",
+  };
+  wizard.feed(stepA, "w1:p3");
+  wizard.pick(0);
+
+  const noticed = wizard.feed(stepB, "w1:p3");
+
+  /* The machine announces the reset so the card can tell the operator. */
+  assert.deepEqual(noticed, { optionsChanged: true });
+  const view = wizard.view();
+  assert.equal(view.mode, "capturing");      /* the stepper stays on the step */
+  assert.equal(view.current, 1);
+  assert.equal(wizard.pickedIndex(), null);  /* the stale pick is gone */
+  assert.equal(view.structured.fingerprint, "fp-swap-b");
+  /* A Next with nothing marked declines exactly as an empty step. */
+  const result = await wizard.next();
+  assert.deepEqual(result, { ok: false, reason: "empty" });
+  assert.equal(send.calls.length, 0);        /* no stale POST ever leaves */
+});
+
+test("wizard PN-25 S1: identical options under a new fingerprint keep the marks", () => {
+  const send = recordingSend();
+  const wizard = Dialogs.wizardSession(send);
+  wizard.feed(WIZARD_STEP1, "w1:p3");
+  wizard.pick(0);
+
+  const noticed = wizard.feed(
+    { ...WIZARD_STEP1, fingerprint: "fp1b" }, "w1:p3");
+
+  assert.equal(noticed, undefined);
+  assert.equal(wizard.pickedIndex(), 0);
+  assert.equal(wizard.view().structured.fingerprint, "fp1b");
+});
+
+test("wizard PN-25 S2: a refused first step stays aborted until a different fingerprint", async () => {
+  const send = recordingSend({ ok: false, status: 409, body: {} });
+  const wizard = Dialogs.wizardSession(send);
+  wizard.feed(WIZARD_STEP1, "w1:p3");
+  wizard.pick(1);
+  await wizard.next();
+  assert.equal(wizard.view().mode, "aborted");
+
+  /* The stale step-1 screen (the repaint re-feeds it) must NOT
+   * silently restart the machine. */
+  wizard.feed(WIZARD_STEP1, "w1:p3");
+  assert.equal(wizard.view().mode, "aborted");
+  await wizard.next();
+  assert.equal(send.calls.length, 1);  /* the refused step is never re-sent */
+
+  /* A fresh step-1 wizard with a DIFFERENT fingerprint restarts it. */
+  wizard.feed({ ...WIZARD_STEP1, fingerprint: "fp-new-wizard" }, "w1:p3");
+  assert.equal(wizard.view().mode, "capturing");
+  assert.equal(wizard.pickedIndex(), null);
+});
+
+test("wizard PN-25 S3: Back's paint inputs move as soon as the marks do", () => {
+  const wizard = Dialogs.wizardSession(recordingSend());
+  wizard.feed(WIZARD_STEP1, "w1:p3");
+
+  const pristine = wizard.view();
+  assert.equal(pristine.canBack, false);
+  assert.equal(pristine.backReason, "first");
+  assert.equal(typeof pristine.marksRevision, "number");
+  const rev0 = pristine.marksRevision;
+
+  wizard.pick(1);
+  let view = wizard.view();
+  assert.equal(view.canBack, true);
+  assert.equal(view.backReason, "");
+  assert.ok(view.marksRevision > rev0);
+  const revPicked = view.marksRevision;
+
+  /* Back clears the marks: disabled again, the revision moves with it. */
+  assert.deepEqual(wizard.back(), { ok: true });
+  view = wizard.view();
+  assert.equal(view.canBack, false);
+  assert.ok(view.marksRevision > revPicked);
+  const revCleared = view.marksRevision;
+
+  /* Typed text moves the revision too (the free-text row). */
+  const textStep = {
+    ...WIZARD_STEP1,
+    options: [
+      ...WIZARD_STEP1.options,
+      { label: "Type something.", description: "", free_text: true },
+    ],
+    fingerprint: "fp-text",
+  };
+  wizard.feed(textStep, "w1:p3");
+  assert.equal(wizard.setText("hola"), true);
+  view = wizard.view();
+  assert.equal(view.canBack, true);
+  assert.ok(view.marksRevision > revCleared);
+  assert.equal(wizard.freeTextValue(), "hola");
+  const revText = view.marksRevision;
+
+  /* A same-options re-render keeps the marks AND the revision: nothing
+   * about Back's paint changed, so no repaint is needed. */
+  wizard.feed({ ...textStep, fingerprint: "fp-text2" }, "w1:p3");
+  view = wizard.view();
+  assert.equal(view.marksRevision, revText);
+  assert.equal(wizard.freeTextValue(), "hola");
+  assert.equal(view.structured.fingerprint, "fp-text2");
+});
+
 test("wizard chrome: translated labels with Spanish fallbacks", () => {
   assert.equal(Dialogs.wizardProgressLabel(1, 2), "Paso 1 de 2");
   assert.equal(Dialogs.wizardNextLabel(), "Siguiente");

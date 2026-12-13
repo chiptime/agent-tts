@@ -4302,11 +4302,19 @@
      * While it holds the pane (capturing / reviewing / waiting) the
      * stepper IS the card; idle and aborted fall through to today's
      * plain card below. */
-    if (dialogWizard) dialogWizard.feed(structured, paneId);
+    var wizardNotice = dialogWizard
+      ? dialogWizard.feed(structured, paneId) : null;
     var wizardView = dialogWizard ? dialogWizard.view() : null;
     if (wizardView && wizardView.mode !== "idle" &&
         wizardView.mode !== "aborted") {
       paintWizardStepper(wizardView);
+      if (wizardNotice && wizardNotice.optionsChanged) {
+        /* PN-25 S1: the step's options changed underneath the operator
+         * and the marks were reset — say so where the decline line
+         * would appear, in the page language. Painted AFTER the
+         * stepper so the rebuild's own status clear cannot eat it. */
+        setDialogStatus(window.Dialogs.wizardOptionsChanged());
+      }
       if (dialogUnreadCard) dialogUnreadCard.classList.add("hidden");
       return true;
     }
@@ -4496,13 +4504,43 @@
     paintStructuredDialog(lastStructured);
   }
 
-  function paintWizardStepper(view) {
-    if (!dialogButtonsBox) return;
+  /* The stepper's paint identity: everything its DOM is a function of.
+   * PN-25 S3: the local marks are part of it (Back's enabled state is
+   * painted from canBack), so the marks revision rides beside the
+   * fingerprint — a repaint can never key a stale Back. */
+  function wizardPaintKey(view) {
     var paneId = replyKeys.getAttribute("data-pane") || "";
     var fingerprint = view.structured ? view.structured.fingerprint : "";
-    var identity = [
+    return [
       paneId, view.mode, view.current, view.steps, fingerprint,
+      view.marksRevision,
     ].join("|");
+  }
+
+  /* PN-25 S3: Back's enabled state follows the LOCAL marks, which move
+   * without any read (a pick, a toggle, typed text). Refresh it in
+   * place — no rebuild, so the row the operator tapped and any open
+   * free-text editor survive — and advance the stored paint identity so
+   * the next poll beat does not rebuild either. */
+  function refreshWizardBack() {
+    if (!dialogWizard || !dialogButtonsBox) return;
+    var view = dialogWizard.view();
+    var back = dialogButtonsBox.querySelector("button[data-wizard-back]");
+    if (back) {
+      if (view.canBack) {
+        back.disabled = false;
+        back.removeAttribute("title");
+      } else {
+        back.disabled = true;
+        back.title = window.Dialogs.wizardBackDisabledReason(view.backReason);
+      }
+    }
+    wizardPaintIdentity = wizardPaintKey(view);
+  }
+
+  function paintWizardStepper(view) {
+    if (!dialogButtonsBox) return;
+    var identity = wizardPaintKey(view);
     if (identity !== wizardPaintIdentity) {
       wizardPaintIdentity = identity;
       /* The plain card must fully rebuild whenever the wizard stops
@@ -4551,9 +4589,21 @@
           note.textContent = window.Dialogs.unavailableNote();
           button.appendChild(note);
         }
+      } else if (window.Dialogs.isMultiselect(view.structured)) {
+        /* PN-25 S4: the walk/submit row of a wizard multiselect
+         * (checked null) is not a checkbox — a dead checkbox-lookalike
+         * invites a tap that can never do anything. Render it disabled
+         * exactly like the plain card does; the step's Next is the
+         * commit affordance. */
+        button.disabled = true;
       }
       if (option.free_text === true) {
         button.setAttribute("data-free-text", "1");
+      }
+      if (dialogWizard.pickedIndex() === index) {
+        /* PN-25 S3: a rebuild keeps the radio mark the machine holds —
+         * the painted rows always match the local capture. */
+        button.setAttribute("aria-current", "true");
       }
       var label = document.createElement("span");
       label.textContent = option.label == null ? "" : String(option.label);
@@ -4639,6 +4689,8 @@
       if (dialogWizard.toggle(index)) {
         button.setAttribute(
           "aria-pressed", String(dialogWizard.isSelected(index)));
+        setDialogStatus("");
+        refreshWizardBack();
       }
       return;
     }
@@ -4647,13 +4699,15 @@
       return;
     }
     /* The pick is a radio: one row carries aria-current at a time. */
-    dialogWizard.pick(index);
+    if (!dialogWizard.pick(index)) return;
     var siblings = dialogButtonsBox.querySelectorAll(
       "button[data-wizard-index]");
     for (var i = 0; i < siblings.length; i++) {
       siblings[i].removeAttribute("aria-current");
     }
     button.setAttribute("aria-current", "true");
+    setDialogStatus("");
+    refreshWizardBack();
   }
 
   function runWizardSend(action) {
