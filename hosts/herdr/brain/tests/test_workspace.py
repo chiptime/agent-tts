@@ -388,3 +388,66 @@ class TestSearchWorkspace:
         payload = workspace.search_workspace(str(tmp_path / "gone"), query="test")
         assert payload["available"] is False
         assert payload["results"] == []
+
+
+class TestSearchSymlinkContainment:
+    """Unit-level pins for the PN-33 fix (verifier-proven escape).
+
+    On a NON-git pane the content-search fallback used to open every
+    entry ``list_tree`` typed as ``file`` — including file symlinks and
+    symlinked directories — with no realpath containment, and the
+    filename search stat-followed links. Each test here failed on the
+    pre-PN-33 base; that is how the escape was found.
+    """
+
+    def test_content_search_fallback_never_reads_outside_through_links(
+        self, ws, tmp_path
+    ):
+        nested = tmp_path / "nested.txt"
+        nested.write_text("top secret\n", encoding="utf-8")
+        os.symlink("chain1", ws / "steal.txt")
+        os.symlink("chain2", ws / "chain1")
+        os.symlink(nested, ws / "chain2")
+        payload = workspace.search_workspace(
+            str(ws), query="top secret", mode="content"
+        )
+        assert payload["available"] is True
+        # Nothing inside the root contains the query; the only match
+        # lives outside it and must never surface.
+        assert payload["results"] == []
+
+    def test_content_search_through_a_symlinked_dir_is_refused(
+        self, ws, tmp_path
+    ):
+        outside_file(tmp_path)
+        os.symlink(tmp_path, ws / "out")
+        payload = workspace.search_workspace(
+            str(ws), query="top secret", mode="content"
+        )
+        assert payload["results"] == []
+
+    def test_filename_search_does_not_stat_through_a_symlink(
+        self, ws, tmp_path
+    ):
+        vault = tmp_path / "vault.txt"
+        vault.write_bytes(b"V" * 1234)
+        os.utime(vault, (1_700_000_000.0, 1_700_000_000.0))
+        os.symlink(vault, ws / "steal2.txt")
+        payload = workspace.search_workspace(
+            str(ws), query="steal", mode="filename"
+        )
+        entry = next(r for r in payload["results"] if r["path"] == "steal2.txt")
+        # The outside target's metadata must never surface through the
+        # link; the honest answer is the link's own lstat.
+        assert entry["size"] != 1234
+        assert entry["mtime"] != 1_700_000_000.0
+
+    def test_symlinked_dir_entry_is_typed_dir(self, ws, tmp_path):
+        outside_file(tmp_path)
+        os.symlink(tmp_path, ws / "out")
+        payload = list_tree(str(ws))
+        entry = next(e for e in payload["entries"] if e["path"] == "out")
+        # The list_tree docstring is the contract: "Symlinked
+        # directories are listed (type ``dir``) but never descended
+        # into".
+        assert entry["type"] == "dir"

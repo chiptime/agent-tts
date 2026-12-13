@@ -248,7 +248,7 @@ class TestFocusRouteTakesNoPath:
 
 
 class TestSearchRouteSymlinkEscape:
-    """PN-30 correction (verifier finding, fixed in PN-33).
+    """PN-30 correction (verifier finding), fixed in PN-33.
 
     The independent verifier proved a REAL, pre-existing escape the six
     pins above omit: on a NON-git pane the ``/workspace/search?mode=content``
@@ -256,19 +256,14 @@ class TestSearchRouteSymlinkEscape:
     includes file symlinks and symlinked directories — with no realpath
     containment, so a chain of links inside the workspace surfaced
     OUTSIDE content as snippets; the filename search additionally
-    stat-followed links, leaking outside size and mtime. Until PN-33
-    fixes the module, these probes pin the HONEST contract as strict
-    xfails: strict means they fail loudly if the escape ever disappears
-    without the fix being real.
+    stat-followed links, leaking outside size and mtime. These probes
+    pinned that honest contract as strict xfails until PN-33 fixed the
+    module (``workspace.py`` now rides the ONE shared realpath
+    containment, answers lstat in the filename search, and types a
+    symlinked directory as ``dir``); the markers are gone and the
+    probes pass as ordinary tests.
     """
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "PN-33: content-search fallback opens symlinked entries "
-            "with no realpath containment and serves outside content"
-        ),
-    )
     def test_content_search_returns_no_result_outside_the_root(
         self, tmp_path, monkeypatch, search_escape_ws
     ):
@@ -293,13 +288,6 @@ class TestSearchRouteSymlinkEscape:
             for result in body["results"]
         )
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "PN-33: filename search stat-follows symlinks and leaks "
-            "outside size/mtime"
-        ),
-    )
     def test_filename_search_leaks_no_outside_size_or_mtime(
         self, tmp_path, monkeypatch, search_escape_ws
     ):
@@ -319,13 +307,6 @@ class TestSearchRouteSymlinkEscape:
         assert entry["size"] != 1234
         assert entry["mtime"] != 1_700_000_000.0
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "PN-33: list_tree types a symlinked directory as 'file' "
-            "against its own docstring contract, feeding the leak"
-        ),
-    )
     def test_tree_types_a_symlinked_directory_as_a_directory(
         self, tmp_path, monkeypatch, escape_ws
     ):

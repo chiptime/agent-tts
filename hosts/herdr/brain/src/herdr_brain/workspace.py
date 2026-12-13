@@ -102,6 +102,28 @@ def _containment_error(root: Path, rel_path: str) -> Optional[str]:
     return None
 
 
+def _realpath_outside_error(root: Path, rel_path: str) -> Optional[str]:
+    """Why ``root / rel_path`` is refused as a realpath escape, or None.
+
+    THE containment check every filesystem-touching path rides
+    (:func:`read_file`, the content-search fallback in
+    :func:`search_workspace`): the REAL (symlink-followed) location of
+    ``root / rel_path`` must stay inside the resolved pane root, so a
+    name that only looks inside through a chain of links resolves out
+    here and is refused with the answer ``read_file`` has always
+    given. Never write a second containment check — call this one.
+    """
+    try:
+        candidate = (root / rel_path).resolve()
+        root_real = root.resolve()
+    except OSError:
+        return "unresolvable workspace root"
+    inside = candidate == root_real or root_real in candidate.parents
+    if not inside:
+        return "path escapes the workspace (symlink or traversal)"
+    return None
+
+
 def list_tree(cwd: str, subpath: str = "", depth: Optional[int] = None) -> dict:
     """Bounded file tree of the pane cwd, size and mtime included (S1).
 
@@ -110,8 +132,13 @@ def list_tree(cwd: str, subpath: str = "", depth: Optional[int] = None) -> dict:
     directories first then files, alphabetical inside each group.
     Symlinked directories are listed (type ``dir``) but never descended
     into — a symlink to anywhere could otherwise carry the walk outside
-    the pane cwd. Hidden files ARE listed (dotfiles are workspace files
-    too); only :data:`IGNORED_DIRS` names are skipped.
+    the pane cwd; the entry's size/mtime come from ``lstat`` (the link
+    itself, never the outside target). Symlinked FILES are listed as
+    plain ``file`` entries; whoever opens one must ride the shared
+    realpath containment (:func:`_realpath_outside_error`) like
+    :func:`read_file` and the search fallback do. Hidden files ARE
+    listed (dotfiles are workspace files too); only
+    :data:`IGNORED_DIRS` names are skipped.
 
     If ``subpath`` is given, only descendants of that directory are listed.
     If ``depth`` is given, traversal stops at that relative depth limit.
@@ -170,7 +197,11 @@ def list_tree(cwd: str, subpath: str = "", depth: Optional[int] = None) -> dict:
                     continue
                 try:
                     is_symlink = item.is_symlink()
-                    is_dir = item.is_dir(follow_symlinks=False)
+                    # A symlinked directory is a dir entry (the honest
+                    # type the docstring promises) that is never
+                    # descended into below; only a REAL directory is
+                    # queued for the walk.
+                    is_dir = item.is_dir(follow_symlinks=False) or item.is_dir()
                 except OSError:
                     continue
                 if is_dir:
@@ -283,24 +314,15 @@ def read_file(cwd: str, rel_path: str, cap: int = MAX_FILE_BYTES) -> dict:
             "error": shape_error,
         }
 
+    escape_error = _realpath_outside_error(root, rel_path)
+    if escape_error is not None:
+        return {
+            "path": rel_path,
+            "available": False,
+            "content": None,
+            "error": escape_error,
+        }
     candidate = (root / rel_path).resolve()
-    try:
-        root_real = root.resolve()
-    except OSError:
-        return {
-            "path": rel_path,
-            "available": False,
-            "content": None,
-            "error": "unresolvable workspace root",
-        }
-    inside = candidate == root_real or root_real in candidate.parents
-    if not inside:
-        return {
-            "path": rel_path,
-            "available": False,
-            "content": None,
-            "error": "path escapes the workspace (symlink or traversal)",
-        }
     if not candidate.is_file():
         return {
             "path": rel_path,
@@ -520,6 +542,14 @@ def search_workspace(
     Modes:
       - 'filename': match query against relative file paths and basenames.
       - 'content': match query against text lines inside workspace files (git grep).
+
+    Symlinks never leak outside the pane root (PN-33): the non-git
+    content fallback opens only entries whose REAL location stays
+    inside the root (the shared :func:`_realpath_outside_error`
+    containment), and the filename search answers each entry's own
+    ``lstat`` — it never stats through a link to the outside, so
+    outside size/mtime cannot surface. Git panes search through git,
+    which does not follow symlinks.
     """
     root = resolve_pane_root(cwd)
     if root is None:
@@ -596,9 +626,12 @@ def search_workspace(
                 for entry in tree.get("entries", []):
                     if entry["type"] != "file":
                         continue
-                    if len(results) >= cap:
-                        truncated = True
-                        break
+                    # The shared realpath containment: a symlinked
+                    # "file" (or a link chain) that resolves outside
+                    # the pane root is never opened, so outside
+                    # content can never surface as a snippet (PN-33).
+                    if _realpath_outside_error(root, entry["path"]) is not None:
+                        continue
                     full_p = root / entry["path"]
                     try:
                         with open(full_p, "r", encoding="utf-8", errors="replace") as f:
@@ -638,7 +671,10 @@ def search_workspace(
                     size = 0
                     mtime = 0.0
                     try:
-                        st = full_p.stat()
+                        # lstat, never stat: a symlink's own metadata is
+                        # the honest answer; stat would follow the link
+                        # to the outside and leak its size/mtime (PN-33).
+                        st = full_p.lstat()
                         size = st.st_size
                         mtime = st.st_mtime
                     except OSError:
