@@ -190,14 +190,59 @@ def make_client_(transport) -> CrewClient:
 
 
 def test_client_sends_the_version_header_on_every_call():
+    """Every /crew/v1 call — reads, writes, receipts, approvals and
+    brain-messages — carries the version header with the right value."""
     transport = RecordingTransport()
     client = make_client_(transport)
     client.herd()
     client.view("p-1")
+    client.history("p-1")
+    client.mirror("p-2")
+    client.reply("p-1", "hello")
+    client.keys("p-1", ["enter"])
+    client.receipt_submit("p-1", "hint")
+    client.receipt_discard("p-1", "hint")
+    client.dialog_answer("p-1", {"option": 2})
+    client.approval_current("p-1")
+    client.approval_resolve("g1", "approve")
+    client.message("send", {"body": "hello"})
+    assert len(transport.calls) == 12
     assert all(
         call["headers"][VHEADER] == str(CREW_PROTOCOL_VERSION)
         for call in transport.calls
     )
+
+
+def test_version_header_is_absent_from_non_crew_requests(tmp_path, monkeypatch):
+    """The protocol version is crew-wire-only: the brain's ordinary
+    HTTP surface never carries it."""
+    state = tmp_path / "state"
+    write_lead_roster(state, peers=("host-b",))
+
+    class Tools:
+        def __init__(self, cfg):
+            self.last_active = None
+
+        def status_payload(self):
+            from herdr_brain.tools import status_payload
+
+            return status_payload(None)
+
+        def herd(self):
+            return []
+
+    monkeypatch.setattr(server_module, "BrainTools", Tools)
+    settings = Settings(**{
+        **SETTINGS_KWARGS,
+        "state_dir": str(tmp_path / "app-state"),
+        "audio_dir": str(tmp_path / "audio"),
+    })
+    app = server_module.create_app(settings=settings)
+    client = TestClient(app)
+    for path in ("/state", "/herd", "/health"):
+        resp = client.get(path)
+        assert resp.status_code == 200
+        assert VHEADER not in resp.headers
 
 
 def test_client_refuses_a_mismatched_answer_with_a_typed_error():

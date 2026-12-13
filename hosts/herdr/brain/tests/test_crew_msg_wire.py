@@ -39,5 +39,9 @@ def test_message_client_uses_existing_pinned_transport():
     client = CrewClient("b", "https://b", "unused", lambda: SECRET, transport=Transport())
     assert client.message("send", {"body": "hello"}) == {"ok": True}
     assert calls[0][0:2] == ("POST", "https://b/crew/v1/msg/send")
-    assert calls[0][2]["headers"] == {"authorization": f"Bearer {SECRET}"}
+    # Asserted BY KEY (lead ruling, PN-11a S3): the authorization is
+    # exactly the bearer, it never travels in the body, and the pinned
+    # transport is the one used. The protocol-version header that rides
+    # alongside is pinned in tests/test_crew_protocol.py.
+    assert calls[0][2]["headers"]["authorization"] == f"Bearer {SECRET}"
     assert calls[0][2]["json_body"] == {"body": "hello"}
