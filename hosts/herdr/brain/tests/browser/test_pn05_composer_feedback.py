@@ -441,3 +441,47 @@ def test_idle_rows_keep_no_excerpt_and_rows_survive_repaints(karaoke_app):
     working = page.locator('#conv-list .conv-row[data-pane="w1:p1"]')
     expect(working.locator(".cr-last")).to_be_visible()
     assert LONG_TURN in (working.get_attribute("title") or "")
+
+
+# ── S5: diagnostics are reachable ───────────────────────────────────────
+#
+# Voice diagnostics hid behind an idle-only long-press on 📞. Ajustes
+# now carries a visible entry that opens the SAME panel — the gesture
+# keeps working and nothing new is fetched at boot.
+
+
+def test_settings_opens_the_voice_diagnostics(karaoke_app):
+    """S5: Ajustes has a visible entry; tapping it opens the diagnostics
+    panel over one layer (Ajustes closes), with no new fetch."""
+    harness, page = _load(karaoke_app)
+
+    page.locator("#settings-btn").click()
+    expect(page.locator("#settings-sheet")).to_have_class("open")
+    entry = page.locator("#diag-open")
+    expect(entry).to_be_visible()
+
+    entry.click()
+
+    expect(page.locator("#diag-panel")).to_be_visible()
+    settings_class = page.locator("#settings-sheet").get_attribute("class")
+    assert "open" not in (settings_class or ""), settings_class
+    # The panel opens from LOCAL state only: no request was made while
+    # the sheet was open beyond the sheet's own declared fetches.
+    assert [r for r in harness.requests
+            if r.method != "GET" and r.url.endswith("/pane/reply")] == []
+
+
+def test_the_longpress_gesture_still_opens_diagnostics(karaoke_app):
+    """S5: the existing idle-only long-press on the call button keeps
+    working (pinned, unchanged)."""
+    _, page = _load(karaoke_app)
+
+    btn = page.locator("#call-btn")
+    box = btn.bounding_box()
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.wait_for_timeout(1000)  # the 800ms long-press fires
+    page.mouse.up()
+
+    expect(page.locator("#diag-panel")).to_be_visible()

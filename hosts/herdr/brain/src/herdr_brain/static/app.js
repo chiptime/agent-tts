@@ -7289,6 +7289,14 @@
     if (diagTimer) { clearInterval(diagTimer); diagTimer = null; }
   });
 
+  /* PN-05 S5: Ajustes reaches the voice diagnostics — the idle-only
+   * long-press on 📞 stays, and this sheet row opens the SAME panel.
+   * Ajustes closes first: one layer, never stacked sheets. */
+  $("diag-open").addEventListener("click", function () {
+    closeSettings();
+    openDiag();
+  });
+
   /* Diagnostics entry point (FR12): idle-only long-press (>= 800ms) on
    * the call button; NEVER fires during a call. */
   var pressTimer = null;

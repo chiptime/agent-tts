@@ -4299,6 +4299,13 @@
             the browser suite fails closed on undeclared boot traffic. -->
       <div id="quotas-box" class="pairing-box" aria-live="polite"></div>
       <div id="load-box" class="pairing-box" aria-live="polite"></div>
+      <!-- PN-05 S5: the voice diagnostics stop hiding behind the 📞
+           long-press — a visible Ajustes entry opens the same panel
+           (wired in app.js; the gesture keeps working). -->
+      <div class="s-row">
+        <span class="s-label" data-i18n="settings.voice_diag">Diagnóstico de voz</span>
+        <button id="diag-open" type="button" data-i18n="settings.voice_diag_open">Abrir</button>
+      </div>
       <!-- Themes (POST-04B): the selector/importer/exporter card
             settings.js builds inside #themes-box. The catalog (GET
             /themes) is fetched ONLY when the sheet opens (same seam as

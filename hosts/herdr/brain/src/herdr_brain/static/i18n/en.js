@@ -29,6 +29,8 @@
     "settings.section_identity": "Identity",
     "settings.section_prefs": "Preferences",
     "settings.section_system": "System status",
+    "settings.voice_diag": "Voice diagnostics",
+    "settings.voice_diag_open": "Open",
 
     /* ---- call ---- */
     "call.start": "📞 Call",
