@@ -138,6 +138,7 @@
     "dialogs.free_text_placeholder": "Type your answer…",
     "dialogs.free_text_send": "Send answer",
     "dialogs.changed": "The dialog changed before answering; nothing was sent. Look at the screen and answer the new dialog, or use the keypad.",
+    "dialogs.unsupported_checkbox": "A checkbox in this dialog cannot be changed from here; nothing was sent. Change it in the terminal.",
     "dialogs.option_gone": "That option is no longer in the dialog; use the keypad.",
     "dialogs.fail": "Could not answer the dialog; use the keypad.",
     "dialogs.wizard_progress": "Step {step} of {steps}",

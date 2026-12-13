@@ -880,3 +880,32 @@ test("selectionModel: a supported-only selection sends exactly today's payload",
   assert.deepEqual(Dialogs.choicesPayload("w1:p3", "m1234", model.choices()),
     { pane_id: "w1:p3", fingerprint: "m1234", choices: [0, 1, 2] });
 });
+
+test("statusFor: the structured unsupported_checkbox refusal gets its own honest line", () => {
+  const status = Dialogs.statusFor(
+    { status: 409,
+      body: { reason: "unsupported_checkbox",
+              message: "This checkbox cannot be answered safely." } },
+    ["A"]);
+  /* It says why (this checkbox cannot be changed from here) and that
+   * nothing was sent — never the "dialog changed" misread. */
+  assert.ok(/no se envió nada/.test(status));
+  assert.ok(/casilla/i.test(status));
+  assert.ok(!/cambió/i.test(status));
+  Dialogs.useTranslator(function (key) {
+    return key === "dialogs.unsupported_checkbox"
+      ? "A checkbox here cannot be changed from here; nothing was sent."
+      : key;
+  });
+  assert.ok(/nothing was sent/.test(Dialogs.statusFor(
+    { status: 409, body: { reason: "unsupported_checkbox" } }, ["A"])));
+  Dialogs.useTranslator(null);
+});
+
+test("statusFor: a string-detail 409 keeps the changed line; 422 and 502 paths unchanged", () => {
+  assert.ok(/cambió/i.test(Dialogs.statusFor({ status: 409 }, ["A"])));
+  assert.ok(/cambió/i.test(Dialogs.statusFor(
+    { status: 409, body: "El diálogo cambió antes de responder." }, ["A"])));
+  assert.ok(/teclado/.test(Dialogs.statusFor({ status: 422 }, ["A"])));
+  assert.ok(/teclado/.test(Dialogs.statusFor({ status: 502 }, ["A"])));
+});

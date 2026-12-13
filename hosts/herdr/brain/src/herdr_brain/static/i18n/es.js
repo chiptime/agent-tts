@@ -138,6 +138,7 @@
     "dialogs.free_text_placeholder": "Escribe tu respuesta…",
     "dialogs.free_text_send": "Enviar respuesta",
     "dialogs.changed": "El diálogo cambió antes de responder; nada se envió. Mira la pantalla y responde al diálogo nuevo, o usa el teclado.",
+    "dialogs.unsupported_checkbox": "Una casilla de este diálogo no se puede cambiar desde aquí; no se envió nada. Cámbiala en el terminal.",
     "dialogs.option_gone": "Esa opción ya no está en el diálogo; usa el teclado.",
     "dialogs.fail": "No se pudo responder el diálogo; usa el teclado.",
     "dialogs.wizard_progress": "Paso {step} de {steps}",

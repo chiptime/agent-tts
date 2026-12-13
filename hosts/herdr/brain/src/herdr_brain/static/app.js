@@ -4717,7 +4717,8 @@
           setDialogStatus(result.body.detail);
           return null;
         }
-        setDialogStatus(window.Dialogs.statusFor({ status: result.status }, labels));
+        setDialogStatus(window.Dialogs.statusFor(
+          { status: result.status, body: result.body }, labels));
         return null;
       })
       .catch(function () {
@@ -4788,7 +4789,8 @@
           refreshState();
           return null;
         }
-        setDialogStatus(window.Dialogs.statusFor({ status: result.status }, labels));
+        setDialogStatus(window.Dialogs.statusFor(
+          { status: result.status, body: result.body }, labels));
         return null;
       })
       .catch(function () {
@@ -4970,7 +4972,8 @@
           refreshState();
           return null;
         }
-        setDialogStatus(window.Dialogs.statusFor({ status: result.status }, labelsOfCurrentDialog()));
+        setDialogStatus(window.Dialogs.statusFor(
+          { status: result.status, body: result.body }, labelsOfCurrentDialog()));
         return null;
       })
       .catch(function () {

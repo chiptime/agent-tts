@@ -212,7 +212,11 @@
   }
 
   /* The Spanish status line for a tap's outcome. `labels` are the
-   * rendered button labels, so the answered line can name the choice. */
+   * rendered button labels, so the answered line can name the choice.
+   * `result.body` is the parsed refusal detail when the caller has it:
+   * a 409 whose body names unsupported_checkbox (PN-19b) gets its own
+   * honest line — the checkbox cannot be changed from here and nothing
+   * was sent — instead of the "dialog changed" misread. */
   function statusFor(result, labels) {
     labels = labels || [];
     if (result && result.ok) {
@@ -225,6 +229,14 @@
       return "Respondido: " + label;
     }
     if (result && result.status === 409) {
+      if (result.body && typeof result.body === "object" &&
+          result.body.reason === "unsupported_checkbox") {
+        return tr(
+          "dialogs.unsupported_checkbox",
+          "Una casilla de este diálogo no se puede cambiar desde aquí; " +
+          "no se envió nada. Cámbiala en el terminal."
+        );
+      }
       return tr(
         "dialogs.changed",
         "El diálogo cambió antes de responder; nada se envió. " +
