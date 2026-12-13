@@ -47,12 +47,59 @@ from types import SimpleNamespace
 import pytest
 
 from herdr_brain.mux import TmuxAdapter
+from herdr_brain.mux.adapters.tmux import MIN_TMUX_VERSION, parse_tmux_version
 
 TMUX_BIN = shutil.which("tmux")
 
-pytestmark = pytest.mark.skipif(
-    TMUX_BIN is None, reason="tmux is not installed on this host"
-)
+
+def _tmux_skip_reason() -> str | None:
+    """The honest skip decision for an unsupported tmux (PN-27 S2).
+
+    The PN-04 write guard refuses every write on a server older than
+    ``MIN_TMUX_VERSION`` (fail-closed: on those servers ``window-size
+    manual`` plus window creation SEGFAULTs the server), so the live
+    probes would fail on such a host instead of proving anything. The
+    module skips with a reason naming the installed and the minimum
+    version; the minimum comes from the guard's own module — never a
+    duplicated literal. A missing binary keeps its own reason and an
+    undeterminable version fails closed like the guard does.
+    """
+    minimum = ".".join(str(part) for part in MIN_TMUX_VERSION)
+    if TMUX_BIN is None:
+        return (
+            "tmux is not installed on this host "
+            f"(the live probes need tmux >= {minimum})"
+        )
+    try:
+        proc = subprocess.run(
+            [TMUX_BIN, "-V"], capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raw = ""
+        version = None
+    else:
+        stdout = (proc.stdout or "").strip()
+        raw = stdout.split()[-1] if stdout else ""
+        version = parse_tmux_version(raw)
+    if version is None:
+        return (
+            f"tmux version could not be determined (`tmux -V` answered "
+            f"{raw or 'nothing'} on this host); the live probes need "
+            f"tmux >= {minimum} (the PN-04 guard refuses older servers)"
+        )
+    if version < MIN_TMUX_VERSION:
+        return (
+            f"tmux {raw or '.'.join(map(str, version))} on this host is older "
+            f"than the supported minimum {minimum}: the PN-04 guard refuses "
+            "every write fail-closed, so the live probes cannot run here"
+        )
+    return None
+
+
+_TMUX_SKIP_REASON = _tmux_skip_reason()
+
+if _TMUX_SKIP_REASON is not None:
+    pytestmark = pytest.mark.skip(reason=_TMUX_SKIP_REASON)
 
 #: Payload battery: every item ends with the auditor's dropped ``;``.
 #: ``exact`` rows must appear verbatim as a full grid line; for wide-char
