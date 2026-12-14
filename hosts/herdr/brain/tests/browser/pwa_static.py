@@ -32,6 +32,9 @@ PWA_STATIC_NAMES = (
     "settings.js", "updates.js", "dock.js",
     "confirm.js",  # PN-06: the destructive-send confirmation card
     "palette.js",  # PN-21: the composer's «/» command palette
+    "cockpit.js",  # PN-22: the cockpit view (tabs/glance/terminal/files/history)
+    "herd-sheet.js",  # PN-22: the conversation sheet + herd render + rail + spaces
+    "call-engine.js",  # PN-22: the live call engine (state machine, voice engines, audio queue)
     "stream-uplink.js", "stream-worklet.js",
 )
 

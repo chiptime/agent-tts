@@ -1,0 +1,1728 @@
+/* Cockpit view module (PN-22 phase 1) — the cockpit's own surfaces:
+ * agent tabs (vista del agente / pantalla / archivos / historial), the
+ * glance turn list, the terminal mirror + scrollback, the workspace
+ * files explorer, the cockpit fullscreen mode and the glance reader
+ * mount. Extracted VERBATIM from app.js (behaviour byte-identical);
+ * every dependency is injected — this module never reaches into
+ * app.js locals. Cross-module hooks (the call-engine replay glue,
+ * the herd row helpers) arrive as function deps; shared mutable
+ * focus state arrives as accessor functions. */
+
+
+
+(function (global) {
+  "use strict";
+
+  function $ (id) { return document.getElementById(id); }
+
+  function createCockpit(deps) {
+    var t = deps.t;
+    var readFetch = deps.readFetch;
+    var maybeOfferPairing = deps.maybeOfferPairing;
+    var attachReplay = deps.attachReplay;
+    var paintRunsInto = deps.paintRunsInto;
+    var safeRender = deps.safeRender;
+    var mermaidViewer = deps.mermaidViewer;
+    var reader = deps.reader;
+    var chip = deps.chip;
+    var replyKeys = deps.replyKeys;
+    var TAB_KEY = deps.TAB_KEY;
+    var syncGlanceReplay = deps.syncGlanceReplay;
+    var prepareReaderControls = deps.prepareReaderControls;
+    /* PN-22: cockpit-owned elements, resolved at creation. The lookup
+   * mirror is the monolith's element block, byte for byte (including
+   * the intentional aliases: the Historial tab rides #tab-agent /
+   * #agent-panel). */
+    var glanceTurns = $("glance-turns");
+    var agentView = $("agent-view");
+    var glanceEmpty = $("glance-empty");
+    var glanceLabel = $("glance-label");
+    var tabModelTag = $("tab-model-tag");
+    var tabAgent = $("tab-agent");
+    var tabTerminal = $("tab-terminal");
+    var tabScreen = tabTerminal;
+    var tabFiles = $("tab-files");
+    var agentPanel = $("agent-panel");
+    var terminalPanel = $("terminal-panel");
+    var filesPanel = $("files-panel");
+    var screenPanel = terminalPanel;
+    var tabHistory = $("tab-agent");
+    var historyPanel = $("agent-panel");
+    var historyTurns = $("history-turns");
+    var historyMore = $("history-more");
+    var historyEmpty = $("history-empty");
+    var mirrorWrap = $("mirror-wrap");
+    var mirrorEmpty = $("mirror-empty");
+    var termWrapToggle = $("terminal-wrap-toggle");
+    var termScrollBottom = $("terminal-scroll-bottom");
+    var historyFindToggle = $("history-find-toggle");
+    var historyFindClose = $("history-find-close");
+    var historyFindBar = document.querySelector(".history-find-bar");
+    var cockpitFsToggle = $("cockpit-fullscreen-toggle");
+    var cockpitFsExit = $("cockpit-fullscreen-exit");
+    var mirrorScreen = $("mirror-screen");
+    var viewScreen = mirrorScreen;
+
+    var historyFindClose = $("history-find-close");
+    var historyFindBar = $("undefined");
+    var cockpitFsToggle = $("cockpit-fullscreen-toggle");
+    var cockpitFsExit = $("cockpit-fullscreen-exit");
+    var historyFindBar = document.querySelector(".history-find-bar");
+    var viewScreen = mirrorScreen;
+
+/* PN-22 seam accessors: the only cockpit state other modules write. */
+    function glanceNeedsWipeSet(v) { glanceNeedsWipe = !!v; }
+    function lastScreenTextSet(v) { lastScreenText = v || null; }
+    function currentAgentTabIdGet() { return currentAgentTabId; }
+    function cockpitFullscreenGet() { return cockpitFullscreen; }
+
+  var viewScreen = mirrorScreen;
+  var lastScreenText = null;
+  var lastScreenSignature = null;
+  function renderScreen(view) {
+    var wrap = viewScreen.parentElement;  // .gscreen-wrap
+    var runs = (view && view.screen_runs) || null;
+    var text = (view && view.screen) || "";
+    var hasRuns = !!(runs && runs.length);
+    var signature = hasRuns ? "runs:" + JSON.stringify(runs) : "text:" + text;
+    if (signature !== lastScreenSignature) {
+      lastScreenSignature = signature;
+      if (hasRuns) paintRunsInto(viewScreen, runs);
+      else viewScreen.textContent = text;
+    }
+    /* Keep the terminal's plain-text mirror separate from the reader state. */
+    lastScreenText = hasRuns ? viewScreen.textContent : (text || null);
+    if (hasRuns || text) wrap.classList.remove("hidden");
+    else wrap.classList.add("hidden");
+    agentView.classList.remove("hidden");  // reveal even if /conversation fails
+  }
+  /* ---------------- cockpit view tabs (vista del agente / pantalla / ---
+   * historial / terminal) --------------------------------------------- *
+   * One cockpit body, four views: exactly one panel is shown at a time,
+   * so every surface gets real height instead of a permanent strip
+   * under another. The choice is remembered so a reload lands back on
+   * it. Tabs live in DOM order and the roving tabindex walks that order
+   * with ArrowLeft/ArrowRight, like any ARIA tablist. */
+
+  var AGENT_TABS = [
+    { id: "agent", tab: tabAgent, panel: agentPanel },
+    { id: "terminal", tab: tabTerminal, panel: terminalPanel },
+    { id: "files", tab: tabFiles, panel: filesPanel },
+  ];
+  var currentAgentTabId = "agent";
+
+  function agentTabById(name) {
+    if (name === "screen") name = "terminal";
+    if (name === "history") name = "agent";
+    for (var i = 0; i < AGENT_TABS.length; i++) {
+      if (AGENT_TABS[i].id === name) return AGENT_TABS[i];
+    }
+    return null;
+  }
+
+  function applyAgentTab(name) {
+    var entry = agentTabById(name) || AGENT_TABS[0];
+    currentAgentTabId = entry.id;
+    for (var i = 0; i < AGENT_TABS.length; i++) {
+      var selected = AGENT_TABS[i] === entry;
+      AGENT_TABS[i].tab.setAttribute("aria-selected", selected ? "true" : "false");
+      AGENT_TABS[i].tab.tabIndex = selected ? 0 : -1;
+      AGENT_TABS[i].panel.classList.toggle("hidden", !selected);
+    }
+  }
+
+  function selectAgentTab(name) {
+    applyAgentTab(name);
+    localStorage.setItem(TAB_KEY, currentAgentTabId);
+    /* Reading views load on entry: an immediate mirror read for terminal,
+     * an immediate workspace tree for files (W3-P2) — both ONLY on entry,
+     * so boot-time traffic stays unchanged. */
+    if (currentAgentTabId === "terminal") {
+      firstMirrorPaint = true;
+      refreshMirror();
+    }
+    if (currentAgentTabId === "files") {
+      refreshWorkspaceFiles();
+    }
+  }
+
+  /* Roving tabindex: ArrowLeft/ArrowRight move the selection through
+   * the tablist in DOM order, wrapping at the ends. */
+  function agentTabKeydown(event, index) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    var delta = event.key === "ArrowRight" ? 1 : -1;
+    var next = AGENT_TABS[(index + delta + AGENT_TABS.length) % AGENT_TABS.length];
+    next.tab.focus();
+    next.tab.click();
+  }
+
+  tabAgent.addEventListener("click", function () { selectAgentTab("agent"); });
+  if (tabTerminal) tabTerminal.addEventListener("click", function () { selectAgentTab("terminal"); });
+  if (tabFiles) tabFiles.addEventListener("click", function () { selectAgentTab("files"); });
+  tabAgent.addEventListener("keydown", function (event) { agentTabKeydown(event, 0); });
+  if (tabTerminal) tabTerminal.addEventListener("keydown", function (event) { agentTabKeydown(event, 1); });
+  if (tabFiles) tabFiles.addEventListener("keydown", function (event) { agentTabKeydown(event, 2); });
+  applyAgentTab(agentTabById(localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : "agent");
+
+  /* ---------------- workspace files (W3-P2, doc 13 §1) --------------- *
+   * The «Ficheros» tab: read-only explorer over the pane's cwd served
+   * by /workspace/* — bounded tree, capped file preview, per-file git
+   * diff. Everything fetches ON DEMAND (tab entry, refresh or the
+   * Cambios button) so boot-time traffic stays unchanged. Painting is
+   * createElement/textContent only: server paths and diff bodies are
+   * DATA, never markup. The pure model lives in files.js; this wiring
+   * owns readFetch and the DOM. */
+
+  var filesTree = $("files-tree");
+  var filesEmpty = $("files-empty");
+  var filesStatus = $("files-status");
+  var filesCwd = $("files-cwd");
+  var filesRefreshBtn = $("files-refresh");
+  var filesChangesBtn = $("files-changes");
+  var filesViewer = $("files-viewer");
+  var filesViewerPath = $("files-viewer-path");
+  var filesViewerMeta = $("files-viewer-meta");
+  var filesViewerClose = $("files-viewer-close");
+  var filesViewerContent = $("files-viewer-content");
+  var filesDiff = $("files-diff");
+  var filesDiffTitle = $("files-diff-title");
+  var filesDiffSummary = $("files-diff-summary");
+  var filesDiffClose = $("files-diff-close");
+  var filesCommitBar = $("files-commit-bar");
+  var filesDiffFiles = $("files-diff-files");
+  var filesDiffContent = $("files-diff-content");
+  var filesSearchBox = document.querySelector(".files-search-box");
+  var filesViewerFs = $("files-viewer-fullscreen");
+  var filesDiffFs = $("files-diff-fullscreen");
+  var filesToolbarFs = $("files-fullscreen-btn");
+  var filesStatusMap = {};
+  var filesSearchInput = $("files-search-input");
+  var filesSearchClear = $("files-search-clear");
+  var filesModeFilename = $("files-mode-filename");
+  var filesModeContent = $("files-mode-content");
+  var filesSearchResults = $("files-search-results");
+  var filesSearchMode = "filename";
+  var filesSearchTimer = null;
+
+  var filesFetchSeq = 0;  // stale-response guard: only the newest load paints
+
+  function workspaceFilesQuery(extra) {
+    var pairs = [];
+    var paneId = (typeof effectivePaneForReads === "function" ? effectivePaneForReads() : (deps.selectedPane() || deps.lastEffectivePane())) || (replyKeys && replyKeys.getAttribute("data-pane")) || "";
+    if (paneId) pairs.push("pane_id=" + encodeURIComponent(paneId));
+    if (extra) {
+      for (var key in extra) {
+        if (extra[key]) pairs.push(key + "=" + encodeURIComponent(extra[key]));
+      }
+    }
+    return pairs.length ? "?" + pairs.join("&") : "";
+  }
+
+  function setFilesStatus(message) {
+    if (message) {
+      filesStatus.textContent = message;
+      filesStatus.classList.remove("hidden");
+    } else {
+      filesStatus.textContent = "";
+      filesStatus.classList.add("hidden");
+    }
+  }
+
+  function fetchWorkspaceJson(url, paint) {
+    var seq = ++filesFetchSeq;
+    readFetch(url).then(function (resp) {
+      if (!resp.ok) maybeOfferPairing(resp);
+      return resp.json().catch(function () { return null; });
+    }).then(function (body) {
+      if (seq !== filesFetchSeq) return;  // a newer load superseded this one
+      paint(body);
+    }).catch(function () {
+      if (seq === filesFetchSeq) paint(null);
+    });
+  }
+
+  function setSearchMode(mode) {
+    filesSearchMode = mode;
+    if (filesModeFilename) {
+      filesModeFilename.classList.toggle("active", mode === "filename");
+      filesModeFilename.setAttribute("aria-checked", mode === "filename" ? "true" : "false");
+    }
+    if (filesModeContent) {
+      filesModeContent.classList.toggle("active", mode === "content");
+      filesModeContent.setAttribute("aria-checked", mode === "content" ? "true" : "false");
+    }
+    if (filesSearchInput) {
+      filesSearchInput.placeholder = mode === "filename"
+        ? t("files.search_placeholder")
+        : t("files.search_content_placeholder");
+      if (filesSearchInput.value.trim()) {
+        triggerSearch();
+      }
+    }
+  }
+
+  function clearSearch() {
+    if (filesSearchInput) filesSearchInput.value = "";
+    if (filesSearchClear) filesSearchClear.classList.add("hidden");
+    if (filesSearchResults) {
+      filesSearchResults.textContent = "";
+      filesSearchResults.classList.add("hidden");
+    }
+    if (filesViewer && filesViewer.classList.contains("hidden") && filesDiff && filesDiff.classList.contains("hidden")) {
+      if (filesSearchBox) filesSearchBox.classList.remove("hidden");
+      filesTree.classList.remove("hidden");
+    }
+    setFilesStatus("");
+  }
+
+  function triggerSearch() {
+    if (!filesSearchInput) return;
+    var query = filesSearchInput.value.trim();
+    if (!query) {
+      clearSearch();
+      return;
+    }
+    if (filesSearchClear) filesSearchClear.classList.remove("hidden");
+    setFilesStatus(t("files.loading"));
+    filesTree.classList.add("hidden");
+    filesViewer.classList.add("hidden");
+    filesDiff.classList.add("hidden");
+    if (filesSearchResults) filesSearchResults.classList.remove("hidden");
+
+    fetchWorkspaceJson(
+      "/workspace/search" + workspaceFilesQuery({ q: query, mode: filesSearchMode }),
+      paintSearchResults
+    );
+  }
+
+  function escapeHtml(text) {
+    var div = document.createElement("div");
+    div.textContent = text || "";
+    return div.innerHTML;
+  }
+
+  function highlightMatches(text, query) {
+    if (!query || !text) return escapeHtml(text);
+    var escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    var re = new RegExp("(" + escapedQuery + ")", "gi");
+    var parts = String(text).split(re);
+    var html = "";
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].toLowerCase() === query.toLowerCase()) {
+        html += '<mark class="files-match-highlight">' + escapeHtml(parts[i]) + '</mark>';
+      } else {
+        html += escapeHtml(parts[i]);
+      }
+    }
+    return html;
+  }
+
+  function paintSearchResults(payload) {
+    if (!filesSearchResults) return;
+    filesSearchResults.textContent = "";
+    if (!payload || !payload.available) {
+      setFilesStatus((payload && payload.error) || t("files.error"));
+      return;
+    }
+    var results = payload.results || [];
+    var q = payload.query || "";
+    if (!results.length) {
+      setFilesStatus(t("files.no_matches", { query: q }));
+      return;
+    }
+    setFilesStatus(
+      (results.length === 1 ? t("files.match_one") : t("files.match_many", { count: results.length })) +
+      (payload.truncated ? " " + t("files.limit_reached") : "")
+    );
+
+    for (var i = 0; i < results.length; i++) {
+      (function (res) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "files-result-item" + (payload.mode === "content" ? " is-content" : "");
+
+        var head = document.createElement("div");
+        head.className = "files-result-head";
+
+        var nameSpan = document.createElement("span");
+        nameSpan.className = "files-result-name";
+        nameSpan.innerHTML = highlightMatches(res.name, q);
+        head.appendChild(nameSpan);
+
+        if (typeof res.line === "number") {
+          var lineSpan = document.createElement("span");
+          lineSpan.className = "files-result-line";
+          lineSpan.textContent = ":" + res.line;
+          head.appendChild(lineSpan);
+        }
+
+        var dirName = res.path.slice(0, res.path.lastIndexOf("/"));
+        if (dirName) {
+          var pathSpan = document.createElement("span");
+          pathSpan.className = "files-result-path";
+          pathSpan.textContent = dirName;
+          head.appendChild(pathSpan);
+        }
+
+        btn.appendChild(head);
+
+        if (res.snippet) {
+          var snip = document.createElement("pre");
+          snip.className = "files-result-snippet";
+          snip.innerHTML = highlightMatches(res.snippet, q);
+          btn.appendChild(snip);
+        }
+
+        btn.addEventListener("click", function () {
+          openWorkspaceFile(res.path, res.line);
+        });
+
+        filesSearchResults.appendChild(btn);
+      })(results[i]);
+    }
+  }
+
+  function refreshWorkspaceFiles() {
+    clearSearch();
+    setFilesStatus(t("files.loading"));
+    filesEmpty.classList.add("hidden");
+    filesViewer.classList.add("hidden");
+    filesDiff.classList.add("hidden");
+    filesTree.classList.remove("hidden");
+    fetchWorkspaceJson("/workspace/tree" + workspaceFilesQuery({ depth: "1" }), paintWorkspaceTree);
+  }
+
+  function paintWorkspaceTree(payload) {
+    filesTree.textContent = "";
+    filesTree.classList.remove("hidden");
+    if (!payload || !payload.available) {
+      filesCwd.textContent = "";
+      setFilesStatus((payload && payload.error) || t("files.error"));
+      filesEmpty.classList.remove("hidden");
+      return;
+    }
+    filesCwd.textContent = payload.cwd || "";
+    setFilesStatus(payload.truncated ? t("files.truncated_tree") : "");
+    var rows = window.FilesExplorer.treeRows(payload.entries);
+    if (!rows.length) {
+      filesEmpty.classList.remove("hidden");
+      return;
+    }
+    filesEmpty.classList.add("hidden");
+    for (var i = 0; i < rows.length; i++) {
+      paintTreeRow(rows[i], filesTree);
+    }
+  }
+
+  function paintTreeRow(row, container) {
+    var parent = container || filesTree;
+    if (row.type === "dir") {
+      var group = document.createElement("div");
+      group.className = "files-row-group";
+
+      var item = document.createElement("button");
+      item.type = "button";
+      item.className = "files-row is-dir";
+      item.setAttribute("aria-expanded", "false");
+
+      var icon = document.createElement("span");
+      icon.className = "files-row-icon";
+      icon.textContent = "▸";
+
+      var name = document.createElement("span");
+      name.className = "files-row-name";
+      name.textContent = row.name;
+
+      var status = filesStatusMap[row.path];
+      if (status) {
+        var badge = window.FilesExplorer.statusBadge(status);
+        var bEl = document.createElement("span");
+        bEl.className = "diff-badge files-row-badge " + badge.cls;
+        bEl.textContent = badge.code;
+        name.appendChild(bEl);
+      }
+
+      var meta = document.createElement("span");
+      meta.className = "files-row-meta";
+      meta.textContent = [row.size, row.mtime].filter(Boolean).join(" · ");
+
+      item.appendChild(icon);
+      item.appendChild(name);
+      item.appendChild(meta);
+      item.style.paddingLeft = (6 + row.depth * 14) + "px";
+
+      var children = document.createElement("div");
+      children.className = "files-children hidden";
+
+      item.addEventListener("click", function () {
+        var isHidden = children.classList.contains("hidden");
+        if (isHidden) {
+          if (children.hasChildNodes()) {
+            children.classList.remove("hidden");
+            icon.textContent = "▾";
+            item.setAttribute("aria-expanded", "true");
+          } else {
+            icon.textContent = "…";
+            fetchWorkspaceJson(
+              "/workspace/tree" + workspaceFilesQuery({ path: row.path, depth: "1" }),
+              function (childPayload) {
+                if (!childPayload || !childPayload.available) {
+                  icon.textContent = "▸";
+                  return;
+                }
+                var childRows = window.FilesExplorer.treeRows(childPayload.entries);
+                children.textContent = "";
+                if (!childRows.length) {
+                  var emptyNotice = document.createElement("div");
+                  emptyNotice.className = "files-empty-dir";
+                  emptyNotice.textContent = "(vacío)";
+                  emptyNotice.style.paddingLeft = (6 + (row.depth + 1) * 14) + "px";
+                  children.appendChild(emptyNotice);
+                } else {
+                  for (var k = 0; k < childRows.length; k++) {
+                    paintTreeRow(childRows[k], children);
+                  }
+                }
+                children.classList.remove("hidden");
+                icon.textContent = "▾";
+                item.setAttribute("aria-expanded", "true");
+              }
+            );
+          }
+        } else {
+          children.classList.add("hidden");
+          icon.textContent = "▸";
+          item.setAttribute("aria-expanded", "false");
+        }
+      });
+
+      group.appendChild(item);
+      group.appendChild(children);
+      parent.appendChild(group);
+      return;
+    }
+
+    /* Files open preview on click. Padding indents by path depth. */
+    var item = document.createElement("button");
+    item.type = "button";
+    item.className = "files-row";
+    item.addEventListener("click", function () { openWorkspaceFile(row.path); });
+
+    var icon = document.createElement("span");
+    icon.className = "files-row-icon";
+    icon.textContent = "·";
+
+    var name = document.createElement("span");
+    name.className = "files-row-name";
+    name.textContent = row.name;
+
+    var status = filesStatusMap[row.path];
+    if (status) {
+      var badge = window.FilesExplorer.statusBadge(status);
+      var bEl = document.createElement("span");
+      bEl.className = "diff-badge files-row-badge " + badge.cls;
+      bEl.textContent = badge.code;
+      name.appendChild(bEl);
+    }
+
+    var meta = document.createElement("span");
+    meta.className = "files-row-meta";
+    meta.textContent = [row.size, row.mtime].filter(Boolean).join(" · ");
+
+    item.appendChild(icon);
+    item.appendChild(name);
+    item.appendChild(meta);
+    item.style.paddingLeft = (6 + row.depth * 14) + "px";
+    parent.appendChild(item);
+  }
+
+  function openWorkspaceFile(path, targetLine) {
+    setFilesStatus(t("files.loading"));
+    fetchWorkspaceJson(
+      "/workspace/file" + workspaceFilesQuery({ path: path }),
+      function (body) { paintFileViewer(path, body, targetLine); }
+    );
+  }
+
+  function paintFileViewer(path, body, targetLine) {
+    if (!body || !body.available) {
+      setFilesStatus((body && body.error) || t("files.error"));
+      return;
+    }
+    setFilesStatus("");
+    filesDiff.classList.add("hidden");
+    filesViewerPath.textContent = body.path || path;
+    var bits = [];
+    if (body.binary) bits.push(t("files.binary"));
+    if (body.truncated) bits.push(t("files.truncated"));
+    if (typeof body.size === "number") bits.push(window.FilesExplorer.formatSize(body.size));
+    filesViewerMeta.textContent = bits.join(" · ");
+    filesViewerContent.textContent = "";
+
+    if (body.binary) {
+      var binMsg = document.createElement("div");
+      binMsg.style.padding = "20px";
+      binMsg.style.color = "var(--muted)";
+      binMsg.textContent = t("files.binary");
+      filesViewerContent.appendChild(binMsg);
+    } else {
+      var content = body.content || "";
+      var lang = (window.FilesExplorer && window.FilesExplorer.detectLanguage)
+        ? window.FilesExplorer.detectLanguage(path)
+        : "plain";
+      var lines = content.split("\n");
+      var table = document.createElement("div");
+      table.className = "files-code-table";
+      var targetNum = typeof targetLine === "number" ? targetLine : parseInt(targetLine, 10);
+      var targetEl = null;
+
+      for (var i = 0; i < lines.length; i++) {
+        var lineNum = i + 1;
+        var row = document.createElement("div");
+        row.className = "files-code-row";
+        if (targetNum && lineNum === targetNum) {
+          row.classList.add("is-target");
+          targetEl = row;
+        }
+
+        var numSpan = document.createElement("span");
+        numSpan.className = "files-code-num";
+        numSpan.textContent = String(lineNum);
+        row.appendChild(numSpan);
+
+        var textSpan = document.createElement("span");
+        textSpan.className = "files-code-text";
+        if (window.FilesExplorer && window.FilesExplorer.highlightLine) {
+          textSpan.innerHTML = window.FilesExplorer.highlightLine(lines[i], lang);
+        } else {
+          textSpan.textContent = lines[i];
+        }
+        row.appendChild(textSpan);
+
+        table.appendChild(row);
+      }
+      filesViewerContent.appendChild(table);
+
+      if (targetEl) {
+        requestAnimationFrame(function () {
+          targetEl.scrollIntoView({ block: "center", behavior: "smooth" });
+        });
+      }
+    }
+
+    if (filesSearchBox) filesSearchBox.classList.add("hidden");
+    if (filesSearchResults) filesSearchResults.classList.add("hidden");
+    filesTree.classList.add("hidden");
+    filesDiff.classList.add("hidden");
+    filesViewer.classList.remove("hidden");
+  }
+
+  function openWorkspaceChanges() {
+    setFilesStatus(t("files.loading"));
+    if (filesSearchBox) filesSearchBox.classList.add("hidden");
+    if (filesSearchResults) filesSearchResults.classList.add("hidden");
+    filesViewer.classList.add("hidden");
+    fetchWorkspaceJson("/workspace/changes" + workspaceFilesQuery(), paintWorkspaceDiff);
+  }
+
+  function parseFallbackDiffLines(rawBody) {
+    if (!rawBody) return [];
+    var rawLines = rawBody.split("\n");
+    var res = [];
+    for (var j = 0; j < rawLines.length; j++) {
+      var line = rawLines[j];
+      var kind = "ctx";
+      if (line.startsWith("@@")) {
+        kind = "hunk";
+      } else if (line.startsWith("+") && !line.startsWith("+++")) {
+        kind = "add";
+      } else if (line.startsWith("-") && !line.startsWith("---")) {
+        kind = "del";
+      } else if (
+        line.startsWith("diff --") ||
+        line.startsWith("index ") ||
+        line.startsWith("--- ") ||
+        line.startsWith("+++ ") ||
+        line.startsWith("new file ") ||
+        line.startsWith("deleted file ") ||
+        line.startsWith("similarity index ") ||
+        line.startsWith("rename ") ||
+        line.startsWith("commit ") ||
+        line.startsWith("Author: ") ||
+        line.startsWith("Date: ") ||
+        line.startsWith("Merge: ")
+      ) {
+        kind = "header";
+      }
+      res.push({ kind: kind, text: line });
+    }
+    return res;
+  }
+
+  function renderColoredDiff(lines, rawBody) {
+    filesDiffContent.textContent = "";
+    var effLines = (lines && lines.length) ? lines : parseFallbackDiffLines(rawBody);
+    if (!effLines.length) {
+      filesDiffContent.textContent = rawBody || "";
+      return;
+    }
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < effLines.length; i++) {
+      var item = effLines[i];
+      var span = document.createElement("span");
+      span.className = "diff-line diff-line-" + (item.kind || "ctx");
+      span.textContent = item.text;
+      frag.appendChild(span);
+    }
+    filesDiffContent.appendChild(frag);
+  }
+
+  function paintWorkspaceDiff(body) {
+    filesDiffFiles.textContent = "";
+    filesDiffContent.textContent = "";
+    if (filesCommitBar) {
+      filesCommitBar.textContent = "";
+      filesCommitBar.classList.add("hidden");
+    }
+    if (!body || !body.available) {
+      setFilesStatus((body && body.error) || t("files.error"));
+      return;
+    }
+    if (!body.is_git_repo) {
+      setFilesStatus(t("files.not_git"));
+      return;
+    }
+    setFilesStatus(body.truncated ? t("files.truncated") : "");
+
+    filesTree.classList.add("hidden");
+    filesViewer.classList.add("hidden");
+    filesDiff.classList.remove("hidden");
+
+    // Update status map for badges in tree and chips
+    filesStatusMap = {};
+    if (Array.isArray(body.entries)) {
+      for (var k = 0; k < body.entries.length; k++) {
+        var ent = body.entries[k];
+        if (ent && ent.path) filesStatusMap[ent.path] = ent.status;
+      }
+    }
+
+    var hasWorkingChanges = body.entries && body.entries.length > 0;
+    var viewingRef = body.ref || null;
+
+    if (viewingRef) {
+      if (filesDiffTitle) filesDiffTitle.textContent = t("files.commit_ref", { ref: viewingRef.slice(0, 7) });
+      if (filesDiffSummary) {
+        var cmtObj = body.commits && body.commits.find(function (c) { return c.sha.startsWith(viewingRef) || viewingRef.startsWith(c.sha); });
+        filesDiffSummary.textContent = cmtObj ? (cmtObj.message + " (" + cmtObj.time + ")") : "";
+      }
+    } else {
+      if (filesDiffTitle) filesDiffTitle.textContent = hasWorkingChanges ? t("files.diff_title") : t("files.diff_clean");
+      if (filesDiffSummary) filesDiffSummary.textContent = window.FilesExplorer.statusSummary(body.entries);
+    }
+
+    // Render commit history bar (Lazygit-style commits bar)
+    if (filesCommitBar && Array.isArray(body.commits) && body.commits.length) {
+      filesCommitBar.classList.remove("hidden");
+      var workChip = document.createElement("button");
+      workChip.type = "button";
+      workChip.className = "files-commit-chip" + (!viewingRef ? " active" : "");
+      workChip.textContent = hasWorkingChanges ? t("files.changes_chip", { count: body.entries.length }) : t("files.clean_chip");
+      workChip.addEventListener("click", function () {
+        openWorkspaceChanges();
+      });
+      filesCommitBar.appendChild(workChip);
+
+      for (var cIdx = 0; cIdx < body.commits.length; cIdx++) {
+        (function (cmt) {
+          var isCur = viewingRef && (cmt.sha.startsWith(viewingRef) || viewingRef.startsWith(cmt.sha));
+          var cChip = document.createElement("button");
+          cChip.type = "button";
+          cChip.className = "files-commit-chip" + (isCur ? " active" : "");
+          cChip.title = cmt.message + " (" + cmt.time + ")";
+          var shortMsg = cmt.message.length > 22 ? cmt.message.slice(0, 22) + "…" : cmt.message;
+          cChip.textContent = cmt.sha + " " + shortMsg;
+          cChip.addEventListener("click", function () {
+            setFilesStatus(t("files.loading"));
+            fetchWorkspaceJson("/workspace/changes" + workspaceFilesQuery({ ref: cmt.sha }), paintWorkspaceDiff);
+          });
+          filesCommitBar.appendChild(cChip);
+        })(body.commits[cIdx]);
+      }
+    }
+
+    var chunks = (window.FilesExplorer && typeof window.FilesExplorer.diffFiles === "function")
+      ? window.FilesExplorer.diffFiles(body.diff)
+      : [];
+    if (!chunks.length) {
+      if (!viewingRef && !hasWorkingChanges && body.commits && body.commits.length) {
+        // Auto-load latest commit when tree is clean so user immediately sees what changed
+        setFilesStatus(t("files.clean_showing_commit", { sha: body.commits[0].sha }));
+        fetchWorkspaceJson("/workspace/changes" + workspaceFilesQuery({ ref: body.commits[0].sha }), paintWorkspaceDiff);
+        return;
+      }
+      if (body.diff && body.diff.trim()) {
+        var fallbackLines = parseFallbackDiffLines(body.diff);
+        paintDiffChip({
+          file: viewingRef ? t("files.commit_ref", { ref: viewingRef.slice(0, 7) }) : "diff",
+          body: body.diff,
+          parsedLines: fallbackLines,
+          additions: fallbackLines.filter(function (l) { return l.kind === "add"; }).length,
+          deletions: fallbackLines.filter(function (l) { return l.kind === "del"; }).length,
+        }, true);
+      } else {
+        filesDiffContent.textContent = t("files.no_diff");
+      }
+    } else {
+      for (var i = 0; i < chunks.length; i++) paintDiffChip(chunks[i], i === 0);
+    }
+  }
+
+  function paintDiffChip(chunk, selected) {
+    var chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "files-diff-chip" + (selected ? " active" : "");
+    chip.setAttribute("role", "option");
+
+    // Status badge (M, A, D, ?)
+    var status = filesStatusMap[chunk.file];
+    if (status) {
+      var badge = window.FilesExplorer.statusBadge(status);
+      var bEl = document.createElement("span");
+      bEl.className = "diff-badge " + badge.cls;
+      bEl.textContent = badge.code;
+      chip.appendChild(bEl);
+    }
+
+    var nameSpan = document.createElement("span");
+    nameSpan.textContent = chunk.file;
+    chip.appendChild(nameSpan);
+
+    if (chunk.additions || chunk.deletions) {
+      if (chunk.additions) {
+        var addEl = document.createElement("span");
+        addEl.className = "diff-stat-add";
+        addEl.textContent = "+" + chunk.additions;
+        chip.appendChild(addEl);
+      }
+      if (chunk.deletions) {
+        var delEl = document.createElement("span");
+        delEl.className = "diff-stat-del";
+        delEl.textContent = "-" + chunk.deletions;
+        chip.appendChild(delEl);
+      }
+    }
+
+    chip.addEventListener("click", function () {
+      var chips = filesDiffFiles.children;
+      for (var i = 0; i < chips.length; i++) chips[i].classList.remove("active");
+      chip.classList.add("active");
+      renderColoredDiff(chunk.parsedLines, chunk.body);
+    });
+    filesDiffFiles.appendChild(chip);
+    if (selected) renderColoredDiff(chunk.parsedLines, chunk.body);
+  }
+
+  filesRefreshBtn.addEventListener("click", refreshWorkspaceFiles);
+  filesChangesBtn.addEventListener("click", openWorkspaceChanges);
+  if (filesToolbarFs) filesToolbarFs.addEventListener("click", toggleCockpitFullscreen);
+  if (filesViewerFs) filesViewerFs.addEventListener("click", toggleCockpitFullscreen);
+  if (filesDiffFs) filesDiffFs.addEventListener("click", toggleCockpitFullscreen);
+
+  filesViewerClose.addEventListener("click", function () {
+    filesViewer.classList.add("hidden");
+    if (filesSearchBox) filesSearchBox.classList.remove("hidden");
+    if (filesSearchInput && filesSearchInput.value.trim()) {
+      if (filesSearchResults) filesSearchResults.classList.remove("hidden");
+    } else {
+      filesTree.classList.remove("hidden");
+    }
+  });
+  filesDiffClose.addEventListener("click", function () {
+    filesDiff.classList.add("hidden");
+    if (filesSearchBox) filesSearchBox.classList.remove("hidden");
+    if (filesSearchInput && filesSearchInput.value.trim()) {
+      if (filesSearchResults) filesSearchResults.classList.remove("hidden");
+    } else {
+      filesTree.classList.remove("hidden");
+    }
+  });
+
+  if (filesSearchInput) {
+    filesSearchInput.addEventListener("input", function () {
+      clearTimeout(filesSearchTimer);
+      filesSearchTimer = setTimeout(triggerSearch, 180);
+    });
+    filesSearchInput.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        clearSearch();
+      }
+    });
+  }
+  if (filesSearchClear) {
+    filesSearchClear.addEventListener("click", clearSearch);
+  }
+  if (filesModeFilename) {
+    filesModeFilename.addEventListener("click", function () { setSearchMode("filename"); });
+  }
+  if (filesModeContent) {
+    filesModeContent.addEventListener("click", function () { setSearchMode("content"); });
+  }
+
+  // Quick Open shortcut (Ctrl+P / Cmd+P)
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && (e.key === "p" || e.key === "P") && !e.shiftKey) {
+      var filesTabBtn = $("tab-files");
+      if (filesTabBtn) {
+        e.preventDefault();
+        filesTabBtn.click();
+        if (filesSearchInput) {
+          filesSearchInput.focus();
+          filesSearchInput.select();
+        }
+      }
+    }
+  });
+
+  function toggleHistoryFind(force) {
+    if (!historyFindBar) return;
+    var isHidden = historyFindBar.classList.contains("hidden");
+    var show = typeof force === "boolean" ? force : isHidden;
+    historyFindBar.classList.toggle("hidden", !show);
+    localStorage.setItem("herdr-brain-search-open", show ? "true" : "false");
+    if (show && historyFind) historyFind.focus();
+  }
+  if (historyFindToggle) historyFindToggle.addEventListener("click", function () { toggleHistoryFind(); });
+  if (historyFindClose) historyFindClose.addEventListener("click", function () { toggleHistoryFind(false); });
+  if (localStorage.getItem("herdr-brain-search-open") === "true") {
+    toggleHistoryFind(true);
+  }
+
+  /* Cockpit fullscreen mode (reading without UI chrome) */
+  var cockpitFullscreen = false;
+
+  function setCockpitFullscreen(active) {
+    cockpitFullscreen = !!active;
+    document.body.classList.toggle("cockpit-fullscreen", cockpitFullscreen);
+    var fsBtns = [cockpitFsToggle, filesViewerFs, filesDiffFs, filesToolbarFs];
+    for (var i = 0; i < fsBtns.length; i++) {
+      if (fsBtns[i]) {
+        fsBtns[i].classList.toggle("active", cockpitFullscreen);
+        fsBtns[i].setAttribute("aria-pressed", cockpitFullscreen ? "true" : "false");
+      }
+    }
+    if (cockpitFullscreen) {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(function () {});
+      }
+    } else {
+      if (document.exitFullscreen && document.fullscreenElement) {
+        document.exitFullscreen().catch(function () {});
+      }
+    }
+  }
+
+  function toggleCockpitFullscreen() {
+    setCockpitFullscreen(!cockpitFullscreen);
+  }
+
+  if (cockpitFsToggle) cockpitFsToggle.addEventListener("click", toggleCockpitFullscreen);
+  if (cockpitFsExit) cockpitFsExit.addEventListener("click", function () { setCockpitFullscreen(false); });
+
+  document.addEventListener("fullscreenchange", function () {
+    if (!document.fullscreenElement && cockpitFullscreen) {
+      setCockpitFullscreen(false);
+    }
+  });
+
+  /* ---------------- Historial tab: full transcript by cursor (doc 05) -
+   * The pagination state machine is the pure HistoryView module
+   * (static/history.js, tested in tests/js); this wiring owns fetches
+   * (readFetch: bearer + pairing 403 recovery), the DOM (text nodes
+   * only) and the generation guard that keeps a late response from an
+   * abandoned pane out of the view. */
+
+  var historyModel = window.HistoryView ? HistoryView.createHistoryModel() : null;
+  var historySeq = 0;
+  var historyRenderStart = 0;
+  var historyJumpTop = null;
+  var historyFind = $("history-find");
+  var historyFindCount = $("history-find-count");
+  var historyPrev = $("history-find-prev");
+  var historyNext = $("history-find-next");
+  var historyMatches = [];
+  var historyMatch = -1;
+  var HISTORY_MORE_LABEL = function () { return t("history.more"); };
+  var HISTORY_BUSY_LABEL = function () { return t("common.loading"); };
+  var HISTORY_TOP_THRESHOLD = 24;  // px from the top that counts as "parked at the oldest edge"
+
+  /* The pane the cockpit is actually reading, same convention as the
+   * glance label: an explicit selection wins, else the pane /herd is
+   * showing (lastEffectivePane). A bare selectedPane follows the FOCUSED
+   * pane server-side — fine for stateless /view, wrong for cursor pages
+   * and pane-addressed mirror reads, which need one concrete pane. */
+  function effectivePaneForReads() {
+    return deps.selectedPane() || deps.lastEffectivePane();
+  }
+
+  function openHistoryTab() {
+    toggleHistoryFind(true);
+    if (historyTurns) historyTurns.classList.remove("hidden");
+    if (historyModel) loadHistoryFirstPage();
+  }
+
+  /* The pane under the cockpit changed (explicit selection or a /herd
+   * poll moving the effective pane): everything held for the old pane is
+   * dropped, and the reading views reload only when their tab is shown. */
+  function historyPaneChanged() {
+    if (!historyModel) return;
+    historySeq++;
+    historyModel.reset();
+    historyTurns.textContent = "";
+    historyTurns.classList.add("hidden");
+    historyRenderStart = 0;
+    historyJumpTop = null;
+    historyMore.classList.add("hidden");
+    if (historyFind) historyFind.value = "";
+    updateHistoryFind(false);
+  }
+
+  function historyFollowPane() {
+    if (!historyModel) return;
+    if (historyModel.state().paneId === effectivePaneForReads()) return;
+    historyPaneChanged();
+  }
+
+  function setHistoryBusy(busy) {
+    if (!historyMore) return;
+    if (busy) {
+      historyMore.disabled = true;
+      historyMore.textContent = HISTORY_BUSY_LABEL();
+    } else {
+      historyMore.disabled = false;
+      historyMore.textContent = HISTORY_MORE_LABEL();
+    }
+  }
+
+  function buildHistoryTurn(turn) {
+    var el = document.createElement("div");
+    el.className = "hturn " + (turn.role === "user" ? "user" : "assistant");
+    var roleEl = document.createElement("span");
+    roleEl.className = "ht-role";
+    roleEl.textContent = turn.role === "user" ? t("reader.you") : t("reader.agent");
+    var textEl = document.createElement("span");
+    textEl.className = "ht-text";
+    /* textContent only: transcript text is data to read, never markup. */
+    textEl.textContent = turn.text || "";
+    el.appendChild(roleEl);
+    el.appendChild(textEl);
+    return el;
+  }
+
+  /* PN-07 (D13 V1) — typed tool-call cards for old history turns.
+   *
+   * The glance mounts its recent window through the server-sanitized
+   * rendered snapshot; the history turns ride the SAME route: the held
+   * snapshot (reader.htmlFor, keyed role+masked-text) is looked up per
+   * RUN of consecutive same-role turns — the glance coalesces such a run
+   * into one turn by joining its masked texts with "\n\n", so the run's
+   * joined key is the only key that can match. The run head mounts the
+   * card through reader.mountTurn (the only innerHTML path — no new
+   * client-side HTML assembly from raw transcript text); its members are
+   * covered (raw hidden, kept in the DOM for search). Anything the
+   * route does not recognize keeps the raw textContent path. Read-only:
+   * anchors degrade to text and none of the glance's interactive wiring
+   * (replay anchors, mermaid viewer) is ever applied here — no card
+   * interaction can send anything. */
+
+  function hardenHistoryCard(content) {
+    content.querySelectorAll("a").forEach(function (a) {
+      a.parentNode.replaceChild(document.createTextNode(a.textContent), a);
+    });
+  }
+
+  function paintHistoryCard(el, relIndex, runAt) {
+    var run = runAt[relIndex];
+    var html = run ? reader.htmlFor(run.role, run.text) : null;
+    var content = el.querySelector(".reader-content");
+    if (!html) {
+      if (content) content.remove();
+      if (el.readerHtml) el.readerHtml = null;
+      el.classList.remove("has-rendered");
+      el.classList.remove("run-covered");
+      return;
+    }
+    if (relIndex !== run.start) {
+      /* A covered member: the run head's card holds the content. */
+      if (content) content.remove();
+      if (el.readerHtml) el.readerHtml = null;
+      el.classList.remove("has-rendered");
+      el.classList.add("run-covered");
+      return;
+    }
+    el.classList.remove("run-covered");
+    el.classList.add("has-rendered");
+    if (!content) {
+      content = document.createElement("div");
+      content.className = "reader-content";
+      el.appendChild(content);
+    }
+    if (el.readerHtml !== html || !content.childNodes.length) {
+      reader.mountTurn(content, { text: run.text, html: html });
+      hardenHistoryCard(content);
+    }
+    el.readerHtml = html;
+  }
+
+  /* Re-paints the visible rows' card state from the current model and
+   * the held snapshot — idempotent, so first page, prepends and
+   * snapshot upgrades (progressive fill) all land here. */
+  function reconcileHistoryCards() {
+    if (!historyModel || !historyTurns || !window.HistoryView) return;
+    var count = historyModel.state().count;
+    if (count <= historyRenderStart) return;
+    var visible = [];
+    for (var i = historyRenderStart; i < count; i++) {
+      visible.push(historyModel.turnAt(i));
+    }
+    var runs = HistoryView.historyRuns(visible);
+    var runAt = {};
+    runs.forEach(function (run) {
+      for (var k = run.start; k < run.end; k++) runAt[k] = run;
+    });
+    var rows = historyTurns.children;
+    for (var row = 0; row < rows.length; row++) {
+      paintHistoryCard(rows[row], row, runAt);
+    }
+  }
+
+  function revealHistoryThrough(start) {
+    if (start >= historyRenderStart) return;
+    var fragment = document.createDocumentFragment();
+    for (var i = start; i < historyRenderStart; i++) {
+      fragment.appendChild(buildHistoryTurn(historyModel.turnAt(i)));
+    }
+    historyTurns.insertBefore(fragment, historyTurns.firstChild);
+    historyRenderStart = start;
+    reconcileHistoryCards();
+    paintHistoryPager();
+  }
+
+  function paintHistoryPager() {
+    var state = historyModel.state();
+    historyMore.classList.toggle("hidden", !(historyRenderStart || state.count && state.hasMore));
+  }
+
+  function paintHistoryFindCount() {
+    if (!historyFind) return;
+    historyFindCount.textContent = !historyFind.value.trim() ? "" : historyMatches.length ?
+      t("history.find_count", { current: historyMatch + 1, total: historyMatches.length }) :
+      t("history.find_none");
+    historyPrev.disabled = historyNext.disabled = historyMatches.length === 0;
+  }
+
+  function paintHistoryMatches() {
+    var index = 0;
+    while (index < historyMatches.length && historyMatches[index].turnIndex < historyRenderStart) index++;
+    for (var row = 0; row < historyTurns.children.length; row++) {
+      var turnIndex = historyRenderStart + row;
+      var el = historyTurns.children[row];
+      /* PN-07: the raw body span is the search surface — cards live in a
+       * sibling .reader-content, so never target the row's lastChild. */
+      var body = el.querySelector(".ht-text");
+      var matched = !!historyMatches[index] && historyMatches[index].turnIndex === turnIndex;
+      var carded = el.classList.contains("has-rendered") ||
+        el.classList.contains("run-covered");
+      if (carded) {
+        /* A carded row shows its raw fragment only while it paints
+         * match marks; otherwise the card (or the run cover) owns the
+         * row and the raw text stays hidden. */
+        if (!matched && !body.childElementCount) {
+          body.classList.remove("revealed");
+          continue;
+        }
+        body.classList.add("revealed");
+      } else if (!body.childElementCount && !matched) {
+        continue;
+      }
+      var text = historyModel.turnAt(turnIndex).text || "";
+      var offset = 0;
+      body.textContent = "";
+      while (index < historyMatches.length && historyMatches[index].turnIndex === turnIndex) {
+        var hit = historyMatches[index];
+        var mark = document.createElement("mark");
+        mark.dataset.historyMatch = index++;
+        mark.textContent = text.slice(hit.start, hit.end);
+        body.append(text.slice(offset, hit.start), mark);
+        offset = hit.end;
+      }
+      body.append(text.slice(offset));
+      if (carded && !matched) body.classList.remove("revealed");
+    }
+  }
+
+  function selectHistoryMatch(jump) {
+    var hit = historyMatches[historyMatch];
+    if (hit && jump && hit.turnIndex < historyRenderStart) {
+      revealHistoryThrough(hit.turnIndex);
+      paintHistoryMatches();
+    }
+    var prior = historyTurns.querySelector("mark.current");
+    if (prior) prior.classList.remove("current");
+    var mark = hit && historyTurns.querySelector('[data-history-match="' + historyMatch + '"]');
+    if (mark) {
+      mark.classList.add("current");
+      if (jump) {
+        // Scroll only this list; a find jump does not ask for unread pages.
+        historyTurns.scrollTop += mark.getBoundingClientRect().top -
+          historyTurns.getBoundingClientRect().top - historyTurns.clientHeight / 2;
+        historyJumpTop = historyTurns.scrollTop;
+      }
+    }
+    paintHistoryFindCount();
+  }
+
+  function updateHistoryFind(jump, prepended) {
+    if (!historyFind) return;
+    var oldCount = historyMatches.length;
+    historyMatches = historyModel.find(historyFind.value);
+    historyMatch = !historyMatches.length ? -1 : prepended && historyMatch >= 0 ?
+      historyMatch + historyMatches.length - oldCount : 0;
+    paintHistoryMatches();
+    selectHistoryMatch(jump);
+  }
+
+  function moveHistoryMatch(step) {
+    var count = historyMatches.length;
+    if (!count) return;
+    historyMatch = (historyMatch + step + count) % count;
+    selectHistoryMatch(true);
+  }
+
+  if (historyFind) {
+    historyFind.addEventListener("input", function () { updateHistoryFind(true); });
+    historyFind.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      moveHistoryMatch(event.shiftKey ? -1 : 1);
+    });
+    historyPrev.addEventListener("click", function () { moveHistoryMatch(-1); });
+    historyNext.addEventListener("click", function () { moveHistoryMatch(1); });
+  }
+
+  function renderHistoryFirstPage(result) {
+    historyTurns.textContent = "";
+    historyRenderStart = result.turns.length;
+    revealHistoryThrough(Math.max(0, historyRenderStart - HistoryView.HISTORY_PAGE_LIMIT));
+    historyTurns.scrollTop = historyTurns.scrollHeight;
+    updateHistoryFind(true);
+    var hasTurns = !!(result.turns && result.turns.length);
+    historyTurns.classList.toggle("hidden", !hasTurns);
+    var empty = !result.turns.length && (!glanceTurns || !glanceTurns.children.length);
+    historyEmpty.classList.toggle("hidden", !empty);
+    paintHistoryPager();
+    if (empty) historyEmpty.textContent = t("history.empty");
+  }
+
+  function renderHistoryOlderPage(result) {
+    /* Prepend the genuinely-new turns and keep the viewport on the same
+     * content: everything shifted down by the added height. */
+    var beforeHeight = historyTurns.scrollHeight;
+    var beforeTop = historyTurns.scrollTop;
+    historyRenderStart += result.prepend.length;
+    revealHistoryThrough(0);
+    updateHistoryFind(false, true);
+    historyTurns.scrollTop = beforeTop + (historyTurns.scrollHeight - beforeHeight);
+    paintHistoryPager();
+  }
+
+  function loadHistoryFirstPage() {
+    if (!historyModel) return;
+    var paneId = effectivePaneForReads();
+    var req = historyModel.firstPage(paneId);
+    if (!req) return;
+    var seq = ++historySeq;
+    setHistoryBusy(true);
+    readFetch(req.url)
+      .then(function (resp) {
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        return resp.json();
+      })
+      .then(function (data) {
+        if (seq !== historySeq) return;  // a newer request superseded this one
+        renderHistoryFirstPage(historyModel.applyFirstPage(data));
+      })
+      .catch(function () {
+        if (seq !== historySeq) return;
+        historyModel.fail();
+        historyTurns.textContent = "";
+        historyMore.classList.add("hidden");
+        historyEmpty.textContent = t("history.fail");
+        historyEmpty.classList.remove("hidden");
+      })
+      .then(function () {
+        if (seq === historySeq) setHistoryBusy(false);
+      });
+  }
+
+  function loadHistoryOlderPage() {
+    if (!historyModel) return;
+    var req = historyModel.olderPage();
+    if (!req) return;
+    var seq = ++historySeq;
+    setHistoryBusy(true);
+    readFetch(req.url)
+      .then(function (resp) {
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        return resp.json();
+      })
+      .then(function (data) {
+        if (seq !== historySeq) return;
+        renderHistoryOlderPage(historyModel.applyOlderPage(data));
+      })
+      .catch(function () {
+        if (seq !== historySeq) return;
+        historyModel.fail();  // what is on screen stays; the pager retries
+      })
+      .then(function () {
+        if (seq === historySeq) setHistoryBusy(false);
+      });
+  }
+
+  if (historyMore) {
+    historyMore.addEventListener("click", growHistoryUpward);
+  }
+  function growHistoryUpward() {
+    if (!historyRenderStart) { loadHistoryOlderPage(); return; }
+    var beforeHeight = historyTurns.scrollHeight;
+    var beforeTop = historyTurns.scrollTop;
+    revealHistoryThrough(Math.max(0, historyRenderStart - HistoryView.HISTORY_PAGE_LIMIT));
+    paintHistoryMatches();
+    selectHistoryMatch(false);
+    historyTurns.scrollTop = beforeTop + historyTurns.scrollHeight - beforeHeight;
+  }
+  /* Scroll-to-top loading: parked at the oldest edge with more pages to
+   * come, the next older page loads without hunting for the button. */
+  if (historyTurns) {
+    historyTurns.addEventListener("scroll", function () {
+      if (!historyModel) return;
+      if (historyTurns.scrollTop === historyJumpTop) return;
+      historyJumpTop = null;
+      var st = historyModel.state();
+      if ((historyRenderStart || st.hasMore) && !st.loading &&
+          historyTurns.scrollTop <= HISTORY_TOP_THRESHOLD) {
+        growHistoryUpward();
+      }
+    });
+  }
+
+  /* ---------------- Terminal tab: live pane mirror (doc 05) ----------
+   * /pane/{id}/mirror serves the visible window as ANSI runs (masked
+   * server-side); paintRunsInto reproduces them faithfully. The mirror
+   * rides the SAME poll as /herd, /view and /conversation — but only
+   * while its tab is visible: a hidden tab issues no fetch at all. No
+   * terminal emulation here, the pane already did it. */
+
+  var lastMirrorSignature = null;
+  var firstMirrorPaint = true;
+
+  function mirrorTabVisible() {
+    return !!(terminalPanel && !terminalPanel.classList.contains("hidden") &&
+      !agentView.classList.contains("hidden"));
+  }
+
+  function refreshMirror() {
+    if (!mirrorTabVisible()) return;
+    var paneId = effectivePaneForReads();
+    var url = window.HistoryView ? HistoryView.mirrorUrl(paneId) : null;
+    if (!url) {
+      mirrorEmpty.classList.remove("hidden");
+      return;
+    }
+    readFetch(url)
+      .then(function (resp) {
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        return resp.json();
+      })
+      .then(function (data) {
+        /* Same pane expression that chose the URL: a pane that moved
+         * while the read was in flight is not painted over. */
+        if (!mirrorTabVisible() || effectivePaneForReads() !== paneId) return;
+        var runs = (data && data.runs) || [];
+        var signature = JSON.stringify(runs);
+        if (signature !== lastMirrorSignature) {
+          lastMirrorSignature = signature;
+          var wasAtBottom = mirrorScreen ? (mirrorScreen.scrollHeight - mirrorScreen.scrollTop - mirrorScreen.clientHeight < 50) : false;
+          if (runs.length) {
+            paintRunsInto(mirrorScreen, runs);
+            mirrorWrap.classList.remove("hidden");
+            if (wasAtBottom || firstMirrorPaint) {
+              mirrorScreen.scrollTop = mirrorScreen.scrollHeight;
+              firstMirrorPaint = false;
+            }
+          } else {
+            mirrorScreen.textContent = "";
+            mirrorWrap.classList.add("hidden");
+          }
+          mirrorEmpty.classList.toggle("hidden", runs.length > 0);
+        }
+      })
+      .catch(function () { /* the next poll beat retries */ });
+  }
+
+  var termNowrap = localStorage.getItem("herdr-brain-terminal-nowrap") === "true";
+
+  /* ---------------- Terminal scrollback loader (PN-07, hueco #9) ------
+   * /screen already served ~120 masked scrollback lines but no JS
+   * consumed them: what scrolled past was unreachable from the phone.
+   * The loader is USER-INVOKED (never a boot-time fetch), paints the
+   * masked text as DATA (textContent only), keeps the live mirror
+   * painting, and its state survives tab switches within the session —
+   * until the pane changes, when the stale tail must not survive. */
+
+  var screenBacklog = $("screen-backlog");
+  var screenBacklogText = $("screen-backlog-text");
+  var termScrollbackBtn = $("terminal-scrollback");
+  var screenBacklogState = null;   /* { paneId, text, failed } */
+  var screenBacklogSeq = 0;
+
+  function paintScreenBacklog() {
+    if (!screenBacklog || !screenBacklogState) return;
+    screenBacklog.classList.remove("hidden");
+    if (screenBacklogState.failed) {
+      screenBacklogText.textContent = t("terminal.scrollback_fail");
+    } else if (screenBacklogState.text) {
+      screenBacklogText.textContent = screenBacklogState.text;
+    } else {
+      screenBacklogText.textContent = t("terminal.scrollback_empty");
+    }
+  }
+
+  /* Drops (or repaints) the held tail so it never names another pane. */
+  function syncScreenBacklog() {
+    if (!screenBacklog || !screenBacklogState) return;
+    if (screenBacklogState.paneId !== effectivePaneForReads()) {
+      screenBacklogState = null;
+      screenBacklogText.textContent = "";
+      screenBacklog.classList.add("hidden");
+      return;
+    }
+    paintScreenBacklog();
+  }
+
+  function loadScreenBacklog() {
+    if (!screenBacklog) return;
+    var paneId = effectivePaneForReads();
+    var url = window.HistoryView ? HistoryView.screenUrl(paneId) : null;
+    if (!url) return;
+    var seq = ++screenBacklogSeq;
+    if (termScrollbackBtn) termScrollbackBtn.disabled = true;
+    readFetch(url)
+      .then(function (resp) {
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        return resp.json();
+      })
+      .then(function (data) {
+        /* The pane moved mid-read: not this pane's scrollback. */
+        if (seq !== screenBacklogSeq || effectivePaneForReads() !== paneId) return;
+        screenBacklogState = { paneId: paneId, text: (data && data.screen) || null, failed: false };
+        paintScreenBacklog();
+      })
+      .catch(function () {
+        /* A failed read keeps what is on screen; the button retries. */
+        if (seq !== screenBacklogSeq || effectivePaneForReads() !== paneId) return;
+        if (!screenBacklogState || screenBacklogState.paneId !== paneId) {
+          screenBacklogState = { paneId: paneId, text: null, failed: true };
+        } else {
+          screenBacklogState.failed = true;
+        }
+        paintScreenBacklog();
+      })
+      .then(function () {
+        if (termScrollbackBtn) termScrollbackBtn.disabled = false;
+      });
+  }
+  if (termScrollbackBtn) {
+    termScrollbackBtn.addEventListener("click", loadScreenBacklog);
+  }
+
+  function applyTerminalWrap(nowrap) {
+    termNowrap = !!nowrap;
+    if (mirrorScreen) mirrorScreen.classList.toggle("nowrap", termNowrap);
+    if (termWrapToggle) {
+      termWrapToggle.textContent = termNowrap ? "⇄ nowrap" : "↩ wrap";
+      termWrapToggle.classList.toggle("active", termNowrap);
+    }
+    localStorage.setItem("herdr-brain-terminal-nowrap", termNowrap ? "true" : "false");
+  }
+
+  if (termWrapToggle) {
+    termWrapToggle.addEventListener("click", function () {
+      applyTerminalWrap(!termNowrap);
+    });
+  }
+  if (termScrollBottom) {
+    termScrollBottom.addEventListener("click", function () {
+      if (mirrorScreen) {
+        mirrorScreen.scrollTo({ top: mirrorScreen.scrollHeight, behavior: "smooth" });
+      }
+    });
+  }
+  applyTerminalWrap(termNowrap);
+
+  /* A reload that lands on a reading tab starts its read immediately —
+   * the same first page / first mirror the tap would have asked for. */
+  window.openHistoryTab = openHistoryTab;
+  if (currentAgentTabId === "terminal") refreshMirror();
+
+
+  /* ---------------- glance turn list (from /conversation) ---------------- */
+
+  var glanceNeedsWipe = true;
+
+  function buildGlanceTurn(role, text) {
+    var el = document.createElement("div");
+    el.className = "gturn " + role;
+    el.setAttribute("data-role", role);
+    var roleEl = document.createElement("span");
+    roleEl.className = "gt-role";
+    roleEl.textContent = role === "user" ? t("reader.you") : t("reader.agent");
+    var textEl = document.createElement("span");
+    textEl.className = "gt-text";
+    textEl.textContent = text;
+    /* Full-width <button aria-expanded> row — never an inline span. */
+    var moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "ver-mas";
+    moreBtn.setAttribute("aria-expanded", "false");
+    moreBtn.textContent = "ver más";
+    moreBtn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      var expanded = el.classList.toggle("expanded");
+      moreBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+      moreBtn.textContent = expanded ? "ver menos" : "ver más";
+      /* Truncation-only control (reader-always-formatted): the rendered
+       * fetch runs on surface load and on every refresh; this gesture
+       * neither triggers nor suppresses it. */
+    });
+    el.appendChild(roleEl);
+    el.appendChild(textEl);
+    el.appendChild(moreBtn);
+    return el;
+  }
+
+  function measureVerMas(el, text) {
+    if (el.classList.contains("expanded")) {
+      el.classList.add("has-more");  // it was expandable before: keep it
+      return;
+    }
+    var textEl = el.querySelector(".gt-text");
+    var overflow = textEl.scrollHeight > textEl.clientHeight + 2 ||
+      text.length > 260 || text.split("\n").length >= 5;
+    el.classList.toggle("has-more", overflow);
+  }
+
+  function renderGlanceLabel() {
+    var paneId = deps.lastEffectivePane() || deps.selectedPane();
+    var name = "";
+    var model = "";
+    var ctx = "";
+    for (var i = 0; i < deps.lastHerd().length; i++) {
+      if (deps.herdRowMatches(deps.lastHerd()[i], paneId)) {
+        name = deps.agentDisplayName(deps.lastHerd()[i]);
+        model = deps.lastHerd()[i].model || "";
+        ctx = deps.formatContextWindow(deps.lastHerd()[i].context);
+        break;
+      }
+    }
+    if (!model && deps.lastView() && deps.lastView().status && deps.lastView().status.model) {
+      model = deps.lastView().status.model;
+    }
+    var label = t("glance.label") + (name ? " · " + name : "");
+    if (glanceLabel.textContent !== label) glanceLabel.textContent = label;
+    if (tabModelTag) {
+      var tagText = [model, ctx].filter(Boolean).join(" · ");
+      if (tabModelTag.textContent !== tagText) tabModelTag.textContent = tagText;
+      if (tagText) tabModelTag.title = tagText;
+      tabModelTag.classList.toggle("hidden", !tagText);
+    }
+  }
+
+  /* Keyed in-place turn list (FR10/AC7/AC8): turns are reused by content
+   * key, expansion state and scroll survive the 5s poll, and elements are
+   * deleted only when their content really disappeared. */
+  function renderGlance(data) {
+    var turns = (data && data.turns) || [];
+    var scroll = glanceTurns;
+    var beforeTop = scroll.scrollTop;
+    var beforeHeight = scroll.scrollHeight;
+    var atBottom = beforeTop + scroll.clientHeight >= beforeHeight - 4;
+
+    var existing = [];
+    var i, el;
+    for (i = 0; i < scroll.children.length; i++) {
+      el = scroll.children[i];
+      if (el.classList.contains("gturn")) existing.push(el);
+    }
+    if (glanceNeedsWipe) {
+      for (i = 0; i < existing.length; i++) existing[i].remove();
+      existing = [];
+      glanceNeedsWipe = false;
+    }
+
+    var free = {};
+    for (i = 0; i < existing.length; i++) {
+      var k = existing[i].getAttribute("data-key");
+      (free[k] || (free[k] = [])).push(existing[i]);
+    }
+    var wanted = [];
+    /* `turn`, not `t`: the i18n helper t() must stay reachable here. */
+    for (i = 0; i < turns.length; i++) {
+      var turn = turns[i];
+      var key = turn.role + "\u0000" + turn.text;
+      var pool = free[key];
+      if (pool && pool.length) {
+        el = pool.shift();
+      } else {
+        el = buildGlanceTurn(turn.role, turn.text);
+        /* Expansion carry-over (AC7): if the turn that used to sit at
+         * this position was expanded, the rebuilt one stays expanded. */
+        var oldHere = existing[i];
+        if (oldHere && oldHere.classList.contains("expanded") &&
+            oldHere.getAttribute("data-role") === turn.role) {
+          el.classList.add("expanded");
+          var btn = el.querySelector(".ver-mas");
+          btn.setAttribute("aria-expanded", "true");
+          btn.textContent = "ver menos";
+        }
+      }
+      if (el.getAttribute("data-key") !== key) el.setAttribute("data-key", key);
+      wanted.push(el);
+    }
+    for (i = 0; i < existing.length; i++) {
+      if (wanted.indexOf(existing[i]) === -1) existing[i].remove();
+    }
+    var sameOrder = wanted.length === scroll.children.length;
+    for (i = 0; sameOrder && i < wanted.length; i++) {
+      if (scroll.children[i] !== wanted[i]) sameOrder = false;
+    }
+    if (!sameOrder) {
+      for (i = 0; i < wanted.length; i++) scroll.appendChild(wanted[i]);
+    }
+
+    /* Measure clamping AFTER the nodes are in the document: a detached
+     * element has no layout (scrollHeight === 0), so measuring at build
+     * time silently disabled the overflow check and clamped turns showed
+     * the line-clamp "…" without a "ver más" button. Re-measuring every
+     * render also heals stale flags after rotation/resize. */
+    for (i = 0; i < wanted.length; i++) {
+      measureVerMas(wanted[i], turns[i].text);
+    }
+
+    /* Replay on EVERY agent turn: each glance turn already carries the
+     * full /conversation text, so no fetch is needed. Pooled nodes are
+     * only reused under the same role+text key, so a button never lands
+     * on a user turn, and reused nodes re-resolve the text at tap. */
+    for (i = 0; i < wanted.length; i++) {
+      var gnode = wanted[i];
+      if (gnode.getAttribute("data-role") === "user") continue;
+      if (!gnode.querySelector(".replay-btn")) {
+        attachReplay(gnode, (function (node) {
+          return function () { return node.querySelector(".gt-text").textContent; };
+        })(gnode), t("reader.agent"));
+      }
+    }
+
+    /* Reader mounts: re-apply held formatted HTML (if any) by the same
+     * content key; the rendered fetch itself runs per refresh (see
+     * requestReaderSnapshot). No html yet means the plain .gt-text
+     * surface stays until the formatted payload arrives. */
+    for (i = 0; i < wanted.length; i++) {
+      mountReader(wanted[i], turns[i]);
+    }
+
+    /* Terminal text lives in a separate tab and cannot fill an empty reader. */
+    if (!turns.length) {
+      glanceEmpty.textContent = data && data.agent && !data.session_id
+        ? t("glance.empty_no_identified")
+        : t("glance.empty_no_session");
+      glanceEmpty.classList.remove("hidden");
+    } else glanceEmpty.classList.add("hidden");
+    agentView.classList.remove("hidden");
+
+    /* Scroll preservation (AC7): pinned-at-bottom stays pinned; content
+     * removed above the viewport shifts scrollTop by the height delta. */
+    var afterHeight = scroll.scrollHeight;
+    if (atBottom) scroll.scrollTop = scroll.scrollHeight;
+    else if (afterHeight !== beforeHeight) {
+      scroll.scrollTop = Math.max(0, beforeTop + (afterHeight - beforeHeight));
+    }
+  }
+
+  function mountReader(el, turn) {
+    if (!turn) return;
+    var html = reader.htmlFor(turn.role, turn.text);
+    var content = el.querySelector(".reader-content");
+    if (!html) {
+      if (content) content.remove();   /* no formatted payload: plain text */
+      el.readerHtml = null;
+      el.classList.remove("has-rendered");
+      syncGlanceReplay();
+      return;
+    }
+    if (!content) {
+      content = document.createElement("div");
+      content.className = "reader-content";
+      el.appendChild(content);
+    }
+    el.classList.add("has-rendered");
+    var target = content;
+    if (el.readerHtml !== html || !content.childNodes.length) {
+      safeRender("reader", function (pair) {
+        reader.mountTurn(target, pair);  /* insertion throw degrades like any render */
+      }, { text: turn.text, html: html });
+    }
+    el.readerHtml = html;
+    if (turn.role === "assistant") prepareReaderControls(content);
+    if (mermaidViewer && content) {
+      mermaidViewer.renderIn(content);
+    }
+    syncGlanceReplay();  }
+
+    return {
+      renderGlance: renderGlance,
+      renderGlanceLabel: renderGlanceLabel,
+      renderScreen: renderScreen,
+      refreshMirror: refreshMirror,
+      syncScreenBacklog: syncScreenBacklog,
+      loadScreenBacklog: loadScreenBacklog,
+      applyTerminalWrap: applyTerminalWrap,
+      historyPaneChanged: historyPaneChanged,
+      historyFollowPane: historyFollowPane,
+      paintHistoryFindCount: paintHistoryFindCount,
+      reconcileHistoryCards: reconcileHistoryCards,
+      paintHistoryMatches: paintHistoryMatches,
+      refreshWorkspaceFiles: refreshWorkspaceFiles,
+      openHistoryTab: openHistoryTab,
+      mountReader: mountReader,
+      selectAgentTab: selectAgentTab,
+      applyAgentTab: applyAgentTab,
+      setCockpitFullscreen: setCockpitFullscreen,
+      effectivePaneForReads: effectivePaneForReads,
+      glanceNeedsWipeSet: glanceNeedsWipeSet,
+      lastScreenTextSet: lastScreenTextSet,
+      currentAgentTabIdGet: currentAgentTabIdGet,
+      cockpitFullscreenGet: cockpitFullscreenGet,
+      _deps: deps
+    };
+  }
+
+  var api = { createCockpit: createCockpit };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  } else {
+    global.Cockpit = api;
+  }
+})(typeof window !== "undefined" ? window : globalThis);

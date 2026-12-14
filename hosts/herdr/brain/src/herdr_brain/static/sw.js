@@ -60,6 +60,7 @@ var SHELL_ASSETS = [
   "/tts-engine.js", "/consult.js", "/calls.js",
   "/i18n.js", "/i18n/es.js", "/i18n/en.js",
   "/settings.js", "/updates.js", "/dock.js", "/palette.js",
+  "/cockpit.js", "/herd-sheet.js", "/call-engine.js",
   "/stream-uplink.js", "/stream-worklet.js", "/confirm.js",
   "/sw.js", "/manifest.webmanifest", "/icon.svg",
 ];

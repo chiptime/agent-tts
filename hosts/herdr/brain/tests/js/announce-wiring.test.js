@@ -17,15 +17,21 @@ const path = require("node:path");
 
 const appSrc = fs.readFileSync(
   path.join(__dirname, "../../src/herdr_brain/static/app.js"), "utf8");
+/* PN-22 phase 1: the audio playback queue (pumpAudio, onAudioEnded,
+ * handlePlayFailure, onAudioError, the player listeners) moved verbatim
+ * into call-engine.js — the reads below that name it are the moved
+ * import path; the «announcements over SSE» section stays in app.js. */
+const engineSrc = fs.readFileSync(
+  path.join(__dirname, "../../src/herdr_brain/static/call-engine.js"), "utf8");
 
 /* The rejection handler lives between the play() promise wiring and
  * onAudioEnded; slicing between those markers isolates exactly the
  * catch body pumpAudio owns. */
-const start = appSrc.indexOf("var pending = player.play();");
-const end = appSrc.indexOf("function onAudioEnded");
+const start = engineSrc.indexOf("var pending = player.play();");
+const end = engineSrc.indexOf("function onAudioEnded");
 assert.ok(start !== -1 && end !== -1 && start < end,
   "pumpAudio rejection region found");
-const region = appSrc.slice(start, end);
+const region = engineSrc.slice(start, end);
 
 test("stale rejection guard runs first: superseded items are ignored", () => {
   assert.ok(region.includes("if (audioFinished !== item) return;"),
@@ -148,14 +154,14 @@ test("prime is an isolated silent Audio element; the shared player is untouched"
  * claims the failure (audioFinished = null) and the late twin no-ops. */
 
 test("media error routes out-of-call announcements through the shared failure handler", () => {
-  assert.ok(appSrc.includes('player.addEventListener("error", onAudioError)'),
+  assert.ok(engineSrc.includes('player.addEventListener("error", onAudioError)'),
     "the error event must not run onAudioEnded for announcements (it hid the text first)");
-  assert.ok(!appSrc.includes('player.addEventListener("error", onAudioEnded'),
+  assert.ok(!engineSrc.includes('player.addEventListener("error", onAudioEnded'),
     "the old error wiring must be gone");
-  const eStart = appSrc.indexOf("function onAudioError");
-  const eEnd = appSrc.indexOf('player.addEventListener("ended"');
+  const eStart = engineSrc.indexOf("function onAudioError");
+  const eEnd = engineSrc.indexOf('player.addEventListener("ended"');
   assert.ok(eStart !== -1 && eEnd !== -1 && eStart < eEnd, "onAudioError found");
-  const errFn = appSrc.slice(eStart, eEnd);
+  const errFn = engineSrc.slice(eStart, eEnd);
   assert.ok(errFn.includes("handlePlayFailure(item)"),
     "out-of-call announcement errors share the rejection handler's policy");
   assert.ok(errFn.includes("onAudioEnded()"),
@@ -163,10 +169,10 @@ test("media error routes out-of-call announcements through the shared failure ha
 });
 
 test("handlePlayFailure serves both failure arrivals; the second is a no-op", () => {
-  const fStart = appSrc.indexOf("function handlePlayFailure(item)");
-  const fEnd = appSrc.indexOf("function onAudioEnded");
+  const fStart = engineSrc.indexOf("function handlePlayFailure(item)");
+  const fEnd = engineSrc.indexOf("function onAudioEnded");
   assert.ok(fStart !== -1 && fEnd !== -1 && fStart < fEnd, "handlePlayFailure found");
-  const fn = appSrc.slice(fStart, fEnd);
+  const fn = engineSrc.slice(fStart, fEnd);
   assert.ok(fn.includes("if (audioFinished !== item) return;"),
     "stale guard first: superseded items are ignored");
   assert.ok(fn.includes("audioFinished = null;"),
@@ -179,6 +185,6 @@ test("handlePlayFailure serves both failure arrivals; the second is a no-op", ()
     "the stop button hides when the queue drains");
   assert.ok(fn.includes('inCall && callState === "speaking"'),
     "in-call mic resume preserved inside the shared handler");
-  assert.ok(/pending\.catch\(function \(\) \{[\s\S]{0,80}handlePlayFailure\(item\);/.test(appSrc),
+  assert.ok(/pending\.catch\(function \(\) \{[\s\S]{0,80}handlePlayFailure\(item\);/.test(engineSrc),
     "the promise catch delegates to the same handler");
 });

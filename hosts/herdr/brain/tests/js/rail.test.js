@@ -14,7 +14,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const staticDir = path.join(__dirname, "../../src/herdr_brain/static");
-const appSrc = fs.readFileSync(path.join(staticDir, "app.js"), "utf8");
+/* PN-22 phase 1: the rail pure block moved verbatim into herd-sheet.js —
+ * this read is the moved import path, nothing else changed. */
+const appSrc = fs.readFileSync(path.join(staticDir, "herd-sheet.js"), "utf8");
 
 /* ---- extract and evaluate the pure block ---- */
 
