@@ -361,6 +361,10 @@ curl -s "localhost:8741/pane/w1:p2/mirror?lines=40"
 
 curl -s "localhost:8741/screen?pane_id=w1:p2"
 # → {"pane_id":"w1:p2","agent":"opencode","screen":"…last ~120 scrollback lines…"}
+# Reading view of what scrolled past, masked (S14). The PWA Terminal tab
+# consumes it through the "↑ scrollback" button — user-invoked, never a
+# boot-time fetch; the tail is kept across tab switches until the pane
+# changes. (No JS consumed this endpoint before PN-07.)
 # → {"status": {…same as /state…},
 #     "transcript": [{"role":"user","text":"…"},{"role":"assistant","text":"…"}],
 #     "screen": "…last ~12 visible lines…",
@@ -1269,6 +1273,19 @@ In the agent's **History** tab, search the turns already loaded. The count
 tracks the selected match, and the arrow buttons (or Enter and Shift+Enter)
 wrap through matches. Search reveals loaded turns as needed without fetching
 more; scroll to the top or use **Load more** to read older pages.
+
+History turns that match the agent window's rendered snapshot mount as the
+same read-only typed cards the glance renders (same server-sanitized route;
+a run of consecutive same-role messages matches the glance's coalesced
+turn). Anything the route does not recognize keeps the plain-text view, and
+a search match temporarily reveals the raw fragment with its marks — cards
+interact with nothing: tapping one never sends anything.
+
+In the **Terminal** tab, **↑ scrollback** pulls the pane's ~120 masked
+scrollback lines (`GET /screen`) above the live mirror — what scrolled past
+is readable even when the mirror itself is blank (alt-screen TUI agents).
+The fetch runs only on the button, the live mirror keeps painting, and the
+tail stays across tab switches until another pane is selected.
 
 State polls run every 5 seconds in normal use or while the event stream is
 unavailable. When the stream is healthy, recent input in the visible agent
