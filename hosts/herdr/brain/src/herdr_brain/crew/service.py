@@ -31,6 +31,10 @@ naming both versions, before any route — enrolment included:
     GET  /crew/v1/approval/current?pane_id=
     POST /crew/v1/approval/{gate_id}/action   {"decision"}
     POST /crew/v1/msg/{who,send,status,cancel}  message payload
+    POST /crew/v1/events/relay                 status event (PEER→LEAD,
+                                               PN-11b: a peer's watcher
+                                               forwards the transitions
+                                               its lead should surface)
 """
 
 from __future__ import annotations
@@ -59,6 +63,7 @@ HANDLER_KEYS = (
     "msg_send",
     "msg_status",
     "msg_cancel",
+    "event_relay",
 )
 
 _NOT_FOUND = (404, {"detail": "not found"})
@@ -129,6 +134,7 @@ def _routes() -> dict:
         ("POST", "/crew/v1/approval/{gate_id}/action"): ("approval_action", "gate_action"),
         **{("POST", f"/crew/v1/msg/{op}"): (f"msg_{op}", "member_body")
            for op in ("who", "send", "status", "cancel")},
+        ("POST", "/crew/v1/events/relay"): ("event_relay", "member_body"),
     }
 
 

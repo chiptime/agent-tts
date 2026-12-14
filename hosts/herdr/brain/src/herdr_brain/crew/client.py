@@ -309,6 +309,19 @@ class CrewClient:
     def herd(self, timeout_s: Optional[float] = None) -> object:
         return self._call("GET", "/crew/v1/herd", timeout_s=timeout_s)
 
+    def relay_event(self, payload: dict, timeout_s: Optional[float] = None) -> object:
+        """One status event to the lead's relay route (PN-11b S1).
+
+        The lead dedupes on the payload's stable ``event_id``, so the
+        caller may retry the SAME payload safely. Refusals raise
+        ``CrewRemoteRefused``; a 404 means the lead predates the route
+        and will never learn it — a permanent answer, not an outage.
+        """
+        return self._call(
+            "POST", "/crew/v1/events/relay", json_body=payload,
+            timeout_s=timeout_s,
+        )
+
     def view(self, pane_id: str) -> object:
         return self._call("GET", "/crew/v1/view", query={"pane_id": pane_id})
 

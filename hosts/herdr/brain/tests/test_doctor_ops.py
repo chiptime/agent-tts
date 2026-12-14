@@ -204,6 +204,56 @@ class TestCrewRow:
         assert row.ok is False
         assert "crew.json" in row.hint
 
+    # ── PN-11b S4: the rotation grace window, surfaced where the
+    # ── operator looks ──────────────────────────────────────────────
+
+    def test_solo_row_is_byte_identical_to_base(self, tmp_path):
+        # the granted narrow surface: solo keeps its EXACT output
+        row = doctor.check_crew(tmp_path)
+        assert row.detail == "solo (no crew declared)"
+
+    def test_lead_without_rotation_states_no_window_open(self, tmp_path):
+        from herdr_brain.crew.roster import CrewRoster
+
+        roster = CrewRoster.load(tmp_path, now=lambda: 1_000.0)
+        roster.init_lead("host-a", "crew-secret-1", now=1.0)
+        roster.persist()
+        row = doctor.check_crew(tmp_path)
+        assert row.ok is True
+        assert "secret rotation grace window: none open" in row.detail
+        # the base role/peers facts stay verbatim in the detail
+        assert "role lead" in row.detail and "host-a" in row.detail
+
+    def test_open_grace_window_names_until_when(self, tmp_path):
+        import time as time_module
+
+        from herdr_brain.crew.roster import CrewRoster
+
+        moment = time_module.time()
+        roster = CrewRoster.load(tmp_path, now=lambda: moment)
+        roster.init_lead("host-a", "old-secret-0", now=moment)
+        roster.rotate_secret("new-secret-0", now=moment)  # default 600 s
+        roster.persist()
+        row = doctor.check_crew(tmp_path)
+        assert row.ok is True
+        assert "secret rotation grace window: open" in row.detail
+        assert f"until {int(moment + 600)}" in row.detail
+        assert " s left" in row.detail
+
+    def test_expired_grace_window_states_none_open(self, tmp_path):
+        import time as time_module
+
+        from herdr_brain.crew.roster import CrewRoster
+
+        moment = time_module.time()
+        roster = CrewRoster.load(tmp_path, now=lambda: moment)
+        roster.init_lead("host-a", "old-secret-0", now=moment)
+        roster.rotate_secret("new-secret-0", now=moment - 700.0, grace_s=600.0)
+        roster.persist()
+        row = doctor.check_crew(tmp_path)
+        assert "secret rotation grace window: none open" in row.detail
+        assert "open," not in row.detail
+
 
 # ── operator config ────────────────────────────────────────────────────────
 

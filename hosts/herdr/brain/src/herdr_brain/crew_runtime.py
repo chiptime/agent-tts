@@ -23,12 +23,14 @@ they surface as unreachable — loud, never guessed.
 
 from __future__ import annotations
 
+import collections
 import json
 import logging
 import os
 import ssl
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -40,6 +42,7 @@ from .crew.aggregate import (
     STATE_FRESH,
     STATE_UNREACHABLE,
     merge_herds,
+    remote_pane_id,
     split_pane_id,
 )
 from .crew.client import CrewClient, CrewProtocolMismatch, CrewRemoteRefused, CrewUnreachable
@@ -57,6 +60,7 @@ from .crew.service import (
     CrewService,
 )
 from .crew.tls import ensure_host_certificate
+from .secrets_mask import mask_text
 
 logger = logging.getLogger("herdr_brain.crew_runtime")
 
@@ -83,6 +87,357 @@ CREW_SWEEP_TIMEOUT_S = 2.0
 #: Verdict for a peer the sweep has not reached yet (PN-11a S2):
 #: reported instead of blocking, never mistaken for unreachable.
 STATE_PENDING = "pending"
+
+#: Raw-body ceiling of a crew request (PN-11b S1: relay bodies are
+#: size-bounded AT THE WIRE, before JSON parsing). Existing crew
+#: bodies are tiny; a hostile peer cannot push the parser around.
+CREW_MAX_BODY_BYTES = 64 * 1024
+
+
+# ── the peer→lead event relay (PN-11b S1-S3) ────────────────────────────────
+
+
+#: The short per-attempt ceiling of a relay call (same family as the
+#: sweep's per-peer bound): a hanging lead costs the relay thread once,
+#: never the watcher's serial cycle.
+CREW_RELAY_TIMEOUT_S = 2.0
+
+#: Pending-event ceiling: a bounded drop-oldest queue, never unbounded
+#: memory (S3). Oldest stale news is the least valuable.
+CREW_RELAY_MAX_PENDING = 16
+
+#: Bounded attempts per event with exponential backoff; past the last
+#: one the event is dropped with ONE warning line (S3).
+CREW_RELAY_MAX_ATTEMPTS = 3
+CREW_RELAY_BACKOFF_BASE_S = 2.0
+CREW_RELAY_BACKOFF_CAP_S = 60.0
+
+#: The statuses a relay event may carry: exactly the transitions the
+#: local SSE already announces (watcher.ANNOUNCE_STATUSES).
+RELAY_STATUSES = ("done", "blocked", "error")
+
+#: Per-field byte ceilings of a relay body (S1: strictly validated).
+RELAY_FIELD_LIMITS = {
+    "event_id": 128,
+    "pane_id": 200,
+    "agent": 120,
+    "label": 200,
+    "text": 2000,
+    "question": 2000,
+}
+
+#: Fields a relay body may carry — an unknown key (``host`` included)
+#: is a refusal: identity is never client-supplied (S2).
+RELAY_FIELDS = ("event_id", "pane_id", "agent", "status", "label", "text",
+                "question")
+
+
+def build_relay_payload(announcement: dict, question: Optional[str] = None) -> dict:
+    """The strict relay body for one watcher announcement.
+
+    The stable id is the announcement's brain-minted
+    ``speech_request_id`` — the same announcement retried keeps the same
+    id, and the lead's dedupe makes that retry idempotent (S1). One is
+    minted when the announcement predates the field.
+    """
+    event_id = announcement.get("speech_request_id")
+    if not isinstance(event_id, str) or not event_id:
+        event_id = f"relay-{uuid.uuid4()}"
+    payload: dict = {
+        "event_id": event_id,
+        "pane_id": str(announcement.get("pane_id") or ""),
+        "agent": str(announcement.get("agent") or ""),
+        "status": str(announcement.get("status") or ""),
+        "label": str(announcement.get("label") or ""),
+        "text": str(announcement.get("text") or ""),
+    }
+    if question:
+        payload["question"] = str(question)
+    return payload
+
+
+def validate_relay_event(payload: object) -> Optional[str]:
+    """Strict validation of a relay body: a problem string, or None.
+
+    Every field is typed, bounded (``RELAY_FIELD_LIMITS``) and the key
+    set is closed — a body carrying ``host`` (or anything unknown) is
+    refused, because the lead's ``host`` is the authenticated member,
+    never a client-supplied identity (S1/S2).
+    """
+    if not isinstance(payload, dict):
+        return "event must be a JSON object"
+    unknown = sorted(set(payload) - set(RELAY_FIELDS))
+    if unknown:
+        return f"unknown fields: {unknown}"
+    for name in ("event_id", "pane_id", "agent", "label", "text"):
+        value = payload.get(name)
+        if not isinstance(value, str):
+            return f"{name} must be a string"
+        if not value and name != "text":
+            return f"{name} must not be empty"
+        if len(value) > RELAY_FIELD_LIMITS[name]:
+            return f"{name} exceeds {RELAY_FIELD_LIMITS[name]} chars"
+    if payload.get("status") not in RELAY_STATUSES:
+        return f"status must be one of {list(RELAY_STATUSES)}"
+    question = payload.get("question")
+    if question is not None:
+        if not isinstance(question, str):
+            return "question must be a string"
+        if len(question) > RELAY_FIELD_LIMITS["question"]:
+            return f"question exceeds {RELAY_FIELD_LIMITS['question']} chars"
+    return None
+
+
+class CrewEventInbox:
+    """The LEAD side of the relay (PN-11b S1/S2): accepts one validated
+    event from an authenticated peer and surfaces it locally.
+
+    ``publish`` is the announcement hub's ``publish`` (the SSE seam);
+    ``transition`` feeds the push seam (the watcher notifier path). The
+    event id dedupes retries through a bounded FIFO registry; peer text
+    is masked and bounded BEFORE anything is published or pushed (C4).
+    The lead NEVER forwards the event to another host — the inbox only
+    publishes locally, so a relay can never loop (S3).
+    """
+
+    def __init__(
+        self,
+        publish: Callable[[dict], None],
+        transition: Callable[..., None],
+        *,
+        mask: Optional[Callable[[str], str]] = None,
+        max_seen: int = 2048,
+    ):
+        self._publish = publish
+        self._transition = transition
+        self._mask = mask or mask_text
+        self._max_seen = max_seen
+        self._seen: collections.OrderedDict = collections.OrderedDict()
+        self._lock = threading.Lock()
+
+    def accept(self, member: str, payload: object) -> tuple:
+        """One relayed event in, one ``(status, body)`` out. ``member``
+        is the authenticated peer name from the dispatcher — the ONLY
+        identity this inbox trusts."""
+        problem = validate_relay_event(payload)
+        if problem is not None:
+            return 400, {"detail": problem}
+        payload = dict(payload)
+        event_id = payload["event_id"]
+        with self._lock:
+            if event_id in self._seen:
+                return 200, {"ok": True, "duplicate": True}
+            self._seen[event_id] = None
+            while len(self._seen) > self._max_seen:
+                self._seen.popitem(last=False)
+
+        pane_id = remote_pane_id(member, payload["pane_id"])
+        label = self._mask(payload["label"])[: RELAY_FIELD_LIMITS["label"]]
+        text = self._mask(payload["text"])[: RELAY_FIELD_LIMITS["text"]]
+        question = payload.get("question")
+        if question:
+            question = self._mask(question)[: RELAY_FIELD_LIMITS["question"]]
+        announcement = {
+            "type": "transition",
+            "pane_id": pane_id,
+            "agent": payload["agent"],
+            "status": payload["status"],
+            "label": label,
+            "text": text,
+            "audio_url": None,
+            "host": member,
+        }
+        try:
+            self._publish(announcement)
+        except Exception:  # noqa: BLE001 — the SSE seam is best-effort
+            logging.getLogger(__name__).warning(
+                "crew relay: hub publish failed", exc_info=True
+            )
+        try:
+            self._transition(
+                pane_id=pane_id, label=label, status=payload["status"],
+                text=text, question=question, host=member,
+            )
+        except Exception:  # noqa: BLE001 — push is an advisory channel
+            logging.getLogger(__name__).warning(
+                "crew relay: push transition failed", exc_info=True
+            )
+        return 200, {"ok": True}
+
+
+class _PendingRelayEvent:
+    """One queued relay event with its bounded retry state."""
+
+    __slots__ = ("payload", "attempts")
+
+    def __init__(self, payload: dict):
+        self.payload = payload
+        self.attempts = 0
+
+
+class CrewEventRelay:
+    """The PEER side of the relay (PN-11b S1/S3): forwards the local
+    watcher's announcements to the lead over the pinned crew link.
+
+    The watcher only calls :meth:`offer` — non-blocking, bounded, never
+    raising — so a hanging or hostile lead can never delay the peer's
+    own herd or status updates. Deliveries run on a dedicated daemon
+    thread (one bounded send at a time): short per-attempt timeout,
+    exponential backoff, at most ``max_attempts`` tries, then the event
+    is dropped with ONE warning. The queue is bounded drop-oldest. The
+    roster is re-read per attempt (the pairing discipline): a host
+    promoted to lead mid-run stops relaying without a restart, and a
+    lead NEVER relays in the first place.
+    """
+
+    def __init__(
+        self,
+        gateway: CrewGateway,
+        *,
+        timeout_s: float = CREW_RELAY_TIMEOUT_S,
+        max_pending: int = CREW_RELAY_MAX_PENDING,
+        max_attempts: int = CREW_RELAY_MAX_ATTEMPTS,
+        backoff_base_s: float = CREW_RELAY_BACKOFF_BASE_S,
+        backoff_cap_s: float = CREW_RELAY_BACKOFF_CAP_S,
+        clock: Optional[Callable[[], float]] = None,
+        start_thread: bool = True,
+    ):
+        self._gateway = gateway
+        self._timeout_s = timeout_s
+        self._max_pending = max_pending
+        self._max_attempts = max_attempts
+        self._backoff_base_s = backoff_base_s
+        self._backoff_cap_s = backoff_cap_s
+        self._clock = clock or time.monotonic
+        self._logger = logging.getLogger(__name__)
+        self._pending: collections.deque = collections.deque()
+        self._lock = threading.Lock()
+        self._retry_at = 0.0
+        self._warned_events: set = set()
+        self._stop = threading.Event()
+        self._work = threading.Condition()
+        self._thread: Optional[threading.Thread] = None
+        self._thread_enabled = start_thread
+        if start_thread:
+            self._ensure_thread()
+
+    # -- the watcher seam ---------------------------------------------------
+
+    def offer(self, announcement: dict, question: Optional[str] = None) -> None:
+        """Queue one announcement for the lead. Non-blocking and never
+        raising: the watcher's poll never depends on this seam."""
+        try:
+            payload = build_relay_payload(announcement, question)
+        except Exception:  # noqa: BLE001 — the poll must never die
+            return
+        with self._lock:
+            if len(self._pending) >= self._max_pending:
+                self._pending.popleft()  # drop-oldest: bounded forever
+            self._pending.append(_PendingRelayEvent(payload))
+        self._ensure_thread()
+        with self._work:
+            self._work.notify()
+
+    def pending(self) -> int:
+        with self._lock:
+            return len(self._pending)
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._work:
+            self._work.notify()
+
+    # -- delivery ------------------------------------------------------------
+
+    def deliver_once(self) -> bool:
+        """One bounded delivery step for the head event. Returns True
+        when the head event was CONSUMED (sent, refused, dropped, or
+        not-relayable), False when it stays queued (backoff pending, or
+        the queue is empty)."""
+        with self._lock:
+            event = self._pending[0] if self._pending else None
+        if event is None:
+            return False
+        if self._clock() < self._retry_at:
+            return False
+
+        roster = self._gateway.roster()
+        if (
+            roster is None
+            or roster.role != ROLE_PEER
+            or not roster.lead_name
+        ):
+            self._consume(event)
+            return True  # not a peer (solo/promoted): relaying is over
+
+        client = self._gateway.client_for(roster.lead_name)
+        if client is None:
+            return self._record_failure(event, "no pinned client")
+        event.attempts += 1
+        try:
+            client.relay_event(event.payload, timeout_s=self._timeout_s)
+        except CrewRemoteRefused as exc:
+            # An answer is final: an old lead's 404 will never learn the
+            # route; retrying would only hammer it (S3/S5).
+            self._warn_once(event, "lead refused the relay: %s", exc)
+            self._consume(event)
+            return True
+        except (CrewUnreachable, OSError, ValueError) as exc:
+            return self._record_failure(event, str(exc))
+        except Exception as exc:  # noqa: BLE001 — a broken seam backs off
+            return self._record_failure(event, str(exc))
+        self._consume(event)
+        return True
+
+    # -- internals -------------------------------------------------------------
+
+    def _record_failure(self, event: _PendingRelayEvent, reason: str) -> bool:
+        if event.attempts >= self._max_attempts:
+            self._warn_once(event, "lead unreachable, event dropped: %s", reason)
+            self._consume(event)
+            return True
+        backoff = min(
+            self._backoff_base_s * (2 ** (event.attempts - 1)),
+            self._backoff_cap_s,
+        )
+        self._retry_at = self._clock() + backoff
+        return False
+
+    def _warn_once(self, event: _PendingRelayEvent, template: str, detail: str) -> None:
+        key = event.payload.get("event_id") or ""
+        if key in self._warned_events:
+            return
+        self._warned_events.add(key)
+        while len(self._warned_events) > 256:
+            self._warned_events.discard(next(iter(self._warned_events)))
+        self._logger.warning(
+            "crew relay %s: %s", key, template % detail
+        )
+
+    def _consume(self, event: _PendingRelayEvent) -> None:
+        with self._lock:
+            if self._pending and self._pending[0] is event:
+                self._pending.popleft()
+
+    def _ensure_thread(self) -> None:
+        if self._thread is not None or self._stop.is_set():
+            return
+        if not self._thread_enabled:
+            return
+        self._thread = threading.Thread(
+            target=self._run, name="herdr-crew-relay", daemon=True
+        )
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            progressed = self.deliver_once()
+            remaining = 0.5
+            if not progressed and self._pending:
+                # backing off: wait out the retry moment (bounded)
+                remaining = max(0.05, min(self._retry_at - self._clock(), 1.0))
+            with self._work:
+                self._work.wait(remaining)
 
 
 # ── roster + secret plumbing ────────────────────────────────────────────────
@@ -408,7 +763,8 @@ def create_crew_app(
     query, JSON body, header getter — plus the peer certificate DER,
     and returns the handler's ``(status, payload)`` as JSON. The
     uniform 401s, the not-found answers and handler errors all come
-    from the service; this layer adds nothing.
+    from the service; this layer adds only the raw-body size ceiling
+    (``CREW_MAX_BODY_BYTES``, PN-11b S1).
     """
     crew_service = service if service is not None else CrewService(
         roster_loader, handlers, join_tokens=join_tokens, now=now
@@ -423,6 +779,14 @@ def create_crew_app(
         body: Optional[dict] = None
         if request.method in ("POST", "PUT", "PATCH"):
             raw = await request.body()
+            # PN-11b S1: the wire-level size bound — a hostile or
+            # broken peer cannot push bytes past the parser at all.
+            if len(raw) > CREW_MAX_BODY_BYTES:
+                return JSONResponse(
+                    {"detail": "payload too large"},
+                    status_code=413,
+                    headers={PROTOCOL_VERSION_HEADER: str(CREW_PROTOCOL_VERSION)},
+                )
             if raw:
                 try:
                     parsed = json.loads(raw.decode("utf-8"))

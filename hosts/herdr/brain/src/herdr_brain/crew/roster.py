@@ -287,6 +287,22 @@ class CrewRoster:
 
     # -- the crew secret -----------------------------------------------------
 
+    def grace_window_deadline(
+        self, now: Optional[float] = None
+    ) -> Optional[float]:
+        """Whether a secret-rotation grace window is open RIGHT NOW, as
+        the operator surfaces it (PN-11b S4): the epoch deadline until
+        which the previous secret still works, or ``None`` when no
+        window is open (nothing was rotated yet, or the deadline has
+        passed). The window LENGTH is the named constant
+        :data:`ROTATE_GRACE_S`; this accessor only reads its state."""
+        if not self.previous_secret_hash:
+            return None
+        moment = self._now() if now is None else now
+        if moment >= self.previous_secret_deadline:
+            return None
+        return self.previous_secret_deadline
+
     def secret_matches(self, secret: object, now: Optional[float] = None) -> bool:
         """Whether ``secret`` is the crew secret — the current one, or
         the previous one inside the rotation grace window.

@@ -1334,9 +1334,40 @@ peer):
   (PWA buttons, ntfy actions) forwards the decision to the owner, whose
   answer travels back verbatim. The lead never resolves a remote gate
   locally.
+- **Event relay, peer→lead** (PN-11b): on a peer, the watcher offers
+  every announced transition (done / blocked / error — the ones the
+  local SSE already announces) to the lead over the pinned link
+  (`POST /crew/v1/events/relay`, same two factors + protocol version
+  header as every crew route). The lead surfaces the event on its own
+  SSE stream and push with an additive `host` field naming the
+  enrolled peer — local events carry no `host`, so their payloads are
+  unchanged byte for byte. The event id is stable, so a retry never
+  duplicates on the lead; peer text is masked before it is published,
+  pushed or audited; the lead never forwards a relayed event again.
+  The peer side can never harm its own watcher: the relay runs on a
+  dedicated sender thread with a short per-attempt timeout, bounded
+  backoff (3 attempts, then dropped with one warning), a bounded
+  drop-oldest queue, and a lead that predates the route (404) is an
+  honest permanent drop — a hanging lead costs the relay thread, never
+  the watcher's poll. A host promoted to lead mid-run stops relaying
+  without a restart; solo hosts never grow the seam at all.
 
 Name discipline: member names are routing prefixes — never name a peer
 after a local window prefix (`w1`, `w2`…).
+
+### Secret rotation and the grace window (explicit)
+
+`crew rotate-secret` replaces the crew secret and keeps the PREVIOUS
+one valid for a bounded grace window so the operator can walk the new
+secret across every member without splitting the crew. The window
+length is the named constant `ROTATE_GRACE_S` (600 s) in
+`crew/roster.py`; the deadline is stored in the roster
+(`previous_secret_deadline`). Behaviour is pinned by tests: inside the
+window the previous secret is accepted, after it, refused — nothing
+guesses a new semantic. `grace_window_deadline()` answers whether a
+window is open right now and until when (epoch seconds); the `crew` row
+of `herdr-brain doctor` surfaces it — whether a grace window is open
+and until when (a solo host's row stays byte-identical).
 
 ## PWA: offline shell, updates, language and settings
 

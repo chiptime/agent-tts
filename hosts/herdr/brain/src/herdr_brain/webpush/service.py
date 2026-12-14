@@ -26,6 +26,7 @@ from ..audit import AuditLog
 from ..secrets_mask import mask_text, masking_enabled
 from .cachewarn import CacheWarnEngine
 from .coordinator import (
+    HERD_TAG,
     TEST_TAG,
     NotificationCoordinator,
     cache_tag,
@@ -43,6 +44,12 @@ logger = logging.getLogger(__name__)
 #: Collapse tag for held-permission pushes (f7e S3): sendable shape
 #: (base64url, <=32 chars, length not ≡ 1 mod 4 — see topic_sendable).
 HELD_PERMISSION_TAG = "hookperm"
+
+#: Ceiling of the relayed-pane host registry (PN-11b S2): pane_id →
+#: originating peer for transitions that arrived through the crew
+#: relay. Bounded FIFO; local panes never enter it, so their payloads
+#: stay byte-identical to base.
+RELAY_HOST_MAX_ENTRIES = 64
 
 #: A gate push's summary is bounded AFTER masking (PN-10 S3): mask
 #: first so a placeholder is never cut in half, then clamp.
@@ -137,6 +144,11 @@ class WebPushService:
             sink=self._dispatch,
         )
         self._gate_feed = _GateFeed()
+        # PN-11b S2: the hosts of relayed panes, recorded at intake and
+        # stamped onto the payload at THIS facade's delivery seam. Only
+        # herd-slot payloads of relayed panes are ever touched.
+        self._relay_hosts_lock = threading.Lock()
+        self._relay_hosts: Dict[str, str] = {}
         if self._store.corrupt:
             logger.error(
                 "push subscriptions are corrupt; refusing sends until repaired"
@@ -224,8 +236,16 @@ class WebPushService:
         question: Optional[str] = None,
         gate_id: Optional[str] = None,
         label: Optional[str] = None,
+        host: Optional[str] = None,
     ) -> None:
-        """Feeds a watcher transition into the coalescing window."""
+        """Feeds a watcher transition into the coalescing window.
+
+        ``host`` marks a transition that arrived through the crew relay
+        (PN-11b S2): the payload is stamped with the originating peer
+        name at dispatch. Local transitions never carry it, so their
+        payloads stay byte-identical to base."""
+        if host is not None:
+            self._record_relay_host(pane_id, host)
         self._coordinator.transition(
             pane_id,
             label or agent,
@@ -234,6 +254,30 @@ class WebPushService:
             question=question,
             gate_id=gate_id,
         )
+
+    def _record_relay_host(self, pane_id: str, host: str) -> None:
+        """One relayed pane's host, FIFO-bounded (defence against a
+        pathological churn of remote panes)."""
+        with self._relay_hosts_lock:
+            self._relay_hosts[str(pane_id)] = str(host)
+            while len(self._relay_hosts) > RELAY_HOST_MAX_ENTRIES:
+                self._relay_hosts.pop(next(iter(self._relay_hosts)))
+
+    def _stamp_relay_host(self, payload: dict) -> dict:
+        """Adds ``host`` to a relayed pane's HERD-slot payload at the
+        delivery seam — additive only, and only for panes whose event
+        arrived through the crew relay (S2). Every other payload kind
+        (gates, tracked sends, cache warnings, test) passes untouched."""
+        if payload.get("tag") != HERD_TAG:
+            return payload
+        pane_id = payload.get("pane_id")
+        if not pane_id:
+            return payload  # plural summaries carry no single host
+        with self._relay_hosts_lock:
+            host = self._relay_hosts.pop(str(pane_id), None)
+        if host is None:
+            return payload
+        return {**payload, "host": host}
 
     def notify_handled(
         self, pane_id: str, agent: Optional[str] = None, label: Optional[str] = None
@@ -373,7 +417,10 @@ class WebPushService:
     def _dispatch(self, payload: dict, topic: str) -> int:
         """Encrypts and sends to every subscription; keeps the store
         honest about who is gone. Sends nothing when soft-off, when the
-        store is corrupt, or on a store read failure — never a guess."""
+        store is corrupt, or on a store read failure — never a guess.
+        A relayed pane's payload is host-stamped here, at the facade's
+        own delivery seam (PN-11b S2)."""
+        payload = self._stamp_relay_host(payload)
         if self._sender is None:
             return 0
         if self._store.corrupt:

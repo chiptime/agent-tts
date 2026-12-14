@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import socket
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -285,10 +286,20 @@ def check_crew(state_dir) -> CheckResult:
     if not roster.has_crew:
         return CheckResult("crew", True, "solo (no crew declared)")
     names = ", ".join(sorted(roster.peers)) or "no peers yet"
-    return CheckResult(
-        "crew", True,
-        f"role {roster.role} as {roster.self_name or '?'}; peers: {names}",
-    )
+    detail = f"role {roster.role} as {roster.self_name or '?'}; peers: {names}"
+    # PN-11b S4: the secret-rotation grace window is EXPLICIT where the
+    # operator looks — whether one is open right now, and until when.
+    # Additive only: a solo / no-crew row keeps its exact base output.
+    deadline = roster.grace_window_deadline()
+    if deadline is not None:
+        detail += (
+            "; secret rotation grace window: open, "
+            f"{max(0, int(deadline - time.time()))} s left "
+            f"(until {int(deadline)})"
+        )
+    else:
+        detail += "; secret rotation grace window: none open"
+    return CheckResult("crew", True, detail)
 
 
 # ── operator config ────────────────────────────────────────────────────────
