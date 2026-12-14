@@ -2009,6 +2009,13 @@
       border-color: var(--accent);
       background: var(--chip-bg);
     }
+    /* PN-07: the on-demand scrollback block sits ABOVE the live mirror
+     * (what scrolled past, then what is on screen now). The .view-screen
+     * class carries the terminal look; the block itself scrolls alone so
+     * a long tail never pushes the live mirror out of view. */
+    #screen-backlog { margin-bottom: 8px; }
+    #screen-backlog.hidden { display: none !important; }
+    #screen-backlog-text { max-height: 40vh; overflow-y: auto; }
     /* Ficheros (W3-P2): read-only workspace explorer inside the agent
      * drawer. The tree and the viewers scroll independently under one
      * toolbar; the palette rides the existing theme variables. */
@@ -4223,8 +4230,23 @@
       <div id="history-empty" class="hidden" data-i18n="history.empty">Sin historial de este agente todavía</div>
     </div>
     <!-- Terminal (doc 05): the LIVE pane mirror — the visible window as
-         ANSI runs, repainted on the 5s poll while this tab is shown. -->
+         ANSI runs, repainted on the 5s poll while this tab is shown.
+         PN-07 adds the on-demand scrollback block above it: /screen's
+         ~120 masked lines of what scrolled past, fetched only when the
+         operator asks (never at boot), kept across tab switches until
+         the pane changes. -->
     <div id="terminal-panel" class="agent-panel hidden" role="tabpanel" aria-labelledby="tab-terminal" tabindex="0">
+      <!-- The tools row lives OUTSIDE #mirror-wrap on purpose: a blank
+           mirror (alt-screen TUI agents) must not hide the scrollback
+           loader — exactly the agents whose past is unreachable. -->
+      <div class="terminal-toolbar">
+        <span class="terminal-tools">
+          <button id="terminal-scrollback" type="button" class="term-tool-btn" title="Cargar el scrollback de la pantalla" aria-label="Cargar el scrollback de la pantalla" data-i18n="terminal.scrollback" data-i18n-title="terminal.scrollback_title" data-i18n-aria-label="terminal.scrollback_title">↑ scrollback</button>
+        </span>
+      </div>
+      <div id="screen-backlog" class="hidden">
+        <pre id="screen-backlog-text" class="view-screen" aria-label="Scrollback de la terminal del agente" data-i18n-aria-label="terminal.scrollback_aria"></pre>
+      </div>
       <div class="gscreen-wrap hidden" id="mirror-wrap">
         <div class="terminal-toolbar">
           <span class="terminal-badge"><span class="terminal-dot"></span><span class="glabel" data-i18n="panel.terminal">terminal en vivo</span></span>

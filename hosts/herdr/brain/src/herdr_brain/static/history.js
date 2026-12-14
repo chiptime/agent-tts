@@ -210,6 +210,14 @@
     return runs;
   }
 
+  /* PN-07: /screen serves the pane's ~120 scrollback tail (masked
+   * server-side). Pane-addressed like the mirror; no pane, no read.
+   * The loader itself lives in app.js — user-invoked, never boot-time. */
+  function screenUrl(paneId) {
+    if (paneId == null) return null;
+    return "/screen?pane_id=" + encodeURIComponent(paneId);
+  }
+
   /* The mirror reads the pane's visible window; naming no line count
    * takes the server's clamped default (mirror.py). No pane, no read. */
   function mirrorUrl(paneId) {
@@ -274,6 +282,7 @@
     historyUrl: historyUrl,
     mirrorUrl: mirrorUrl,
     historyRuns: historyRuns,
+    screenUrl: screenUrl,
     HISTORY_PAGE_LIMIT: HISTORY_PAGE_LIMIT,
   };
   if (typeof module !== "undefined" && module.exports) {

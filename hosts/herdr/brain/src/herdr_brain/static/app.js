@@ -2633,6 +2633,9 @@
      * the explicit selection, or the focused pane when nobody picked:
      * a cursor page and a pane-addressed mirror never mix panes. */
     historyFollowPane();
+    /* PN-07: the held scrollback tail is pane-addressed the same way —
+     * a pane change drops it before it can name another pane. */
+    syncScreenBacklog();
 
     var existing = {};
     var existingHeads = {};
@@ -6481,6 +6484,80 @@
   }
 
   var termNowrap = localStorage.getItem("herdr-brain-terminal-nowrap") === "true";
+
+  /* ---------------- Terminal scrollback loader (PN-07, hueco #9) ------
+   * /screen already served ~120 masked scrollback lines but no JS
+   * consumed them: what scrolled past was unreachable from the phone.
+   * The loader is USER-INVOKED (never a boot-time fetch), paints the
+   * masked text as DATA (textContent only), keeps the live mirror
+   * painting, and its state survives tab switches within the session —
+   * until the pane changes, when the stale tail must not survive. */
+
+  var screenBacklog = $("screen-backlog");
+  var screenBacklogText = $("screen-backlog-text");
+  var termScrollbackBtn = $("terminal-scrollback");
+  var screenBacklogState = null;   /* { paneId, text, failed } */
+  var screenBacklogSeq = 0;
+
+  function paintScreenBacklog() {
+    if (!screenBacklog || !screenBacklogState) return;
+    screenBacklog.classList.remove("hidden");
+    if (screenBacklogState.failed) {
+      screenBacklogText.textContent = t("terminal.scrollback_fail");
+    } else if (screenBacklogState.text) {
+      screenBacklogText.textContent = screenBacklogState.text;
+    } else {
+      screenBacklogText.textContent = t("terminal.scrollback_empty");
+    }
+  }
+
+  /* Drops (or repaints) the held tail so it never names another pane. */
+  function syncScreenBacklog() {
+    if (!screenBacklog || !screenBacklogState) return;
+    if (screenBacklogState.paneId !== effectivePaneForReads()) {
+      screenBacklogState = null;
+      screenBacklogText.textContent = "";
+      screenBacklog.classList.add("hidden");
+      return;
+    }
+    paintScreenBacklog();
+  }
+
+  function loadScreenBacklog() {
+    if (!screenBacklog) return;
+    var paneId = effectivePaneForReads();
+    var url = window.HistoryView ? HistoryView.screenUrl(paneId) : null;
+    if (!url) return;
+    var seq = ++screenBacklogSeq;
+    if (termScrollbackBtn) termScrollbackBtn.disabled = true;
+    readFetch(url)
+      .then(function (resp) {
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        return resp.json();
+      })
+      .then(function (data) {
+        /* The pane moved mid-read: not this pane's scrollback. */
+        if (seq !== screenBacklogSeq || effectivePaneForReads() !== paneId) return;
+        screenBacklogState = { paneId: paneId, text: (data && data.screen) || null, failed: false };
+        paintScreenBacklog();
+      })
+      .catch(function () {
+        /* A failed read keeps what is on screen; the button retries. */
+        if (seq !== screenBacklogSeq || effectivePaneForReads() !== paneId) return;
+        if (!screenBacklogState || screenBacklogState.paneId !== paneId) {
+          screenBacklogState = { paneId: paneId, text: null, failed: true };
+        } else {
+          screenBacklogState.failed = true;
+        }
+        paintScreenBacklog();
+      })
+      .then(function () {
+        if (termScrollbackBtn) termScrollbackBtn.disabled = false;
+      });
+  }
+  if (termScrollbackBtn) {
+    termScrollbackBtn.addEventListener("click", loadScreenBacklog);
+  }
 
   function applyTerminalWrap(nowrap) {
     termNowrap = !!nowrap;

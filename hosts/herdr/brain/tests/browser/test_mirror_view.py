@@ -110,3 +110,158 @@ def test_the_mirror_refreshes_while_visible_and_stops_when_hidden(karaoke_app):
     # Coming back re-reads immediately instead of waiting a whole beat.
     page.locator("#tab-terminal").click()
     assert _fetch_count(page) == before + 1
+
+
+# --- PN-07: the Terminal scrollback loader (/screen) ---------------------
+#
+# /screen already serves ~120 masked scrollback lines but no JS consumed
+# it: what scrolled past was unreachable from the phone. The loader is
+# USER-INVOKED (no boot-time fetch — the conftest harness fails closed on
+# undeclared traffic and boot must stay silent), paints the masked text
+# as data (textContent), keeps the live mirror painting, and its state
+# survives tab switches within the session until the pane changes.
+
+SCREEN_PATH = "/screen"
+SCREENBACK_TEXT = "scrolled past line one\nscrolled past line two\nlast visible line"
+
+
+def _screen_payload(text):
+    return {"pane_id": "w1:p1", "agent": "opencode", "screen": text}
+
+
+def _screen_count(page):
+    return page.evaluate(
+        "p => __karaokeHarness.fetchCalls.filter(x => x === p).length", SCREEN_PATH)
+
+
+def _screen_harness(karaoke_app, screen_payload, status=200):
+    harness = karaoke_app()
+    harness.respond("/herd", AGENT)
+    harness.respond(MIRROR_PATH, _mirror(RUNS_V1), query=("lines",))
+    harness.respond(SCREEN_PATH, screen_payload, status=status, query=("pane_id",))
+    return harness.load()
+
+
+def _open_terminal(page):
+    page.locator("#tab-terminal").click()
+    expect(page.locator("#terminal-panel")).to_be_visible()
+    expect(page.locator("#mirror-screen")).to_have_text("ok bold\nsel plain")
+
+
+def test_the_loader_is_user_invoked_and_never_loses_the_live_mirror(karaoke_app):
+    harness = _screen_harness(karaoke_app, _screen_payload(SCREENBACK_TEXT))
+    page = harness.page
+    _open_terminal(page)
+
+    # Boot stays silent: no /screen fetch until the operator asks.
+    assert _screen_count(page) == 0
+    page.locator("#terminal-scrollback").click()
+
+    expect(page.locator("#screen-backlog")).to_be_visible()
+    expect(page.locator("#screen-backlog-text")).to_have_text(SCREENBACK_TEXT)
+    assert _screen_count(page) == 1
+    # The live mirror keeps its runs; a further poll beat repaints it.
+    expect(page.locator("#mirror-screen")).to_have_text("ok bold\nsel plain")
+    harness.respond(MIRROR_PATH, _mirror(RUNS_V2), query=("lines",))
+    page.wait_for_function(
+        "([p, text]) => __karaokeHarness.fetchCalls.filter(x => x === p).length >= 2"
+        " && document.getElementById('mirror-screen').textContent.includes(text)",
+        arg=[MIRROR_PATH, "after refresh"], timeout=15000)
+    expect(page.locator("#screen-backlog-text")).to_have_text(SCREENBACK_TEXT)
+    # The scrollback text is painted as DATA: no markup from the payload.
+    assert page.evaluate(
+        "() => document.querySelectorAll('#screen-backlog-text img,"
+        " #screen-backlog-text script').length") == 0
+
+
+def test_the_scrollback_state_survives_tab_switches_within_the_session(karaoke_app):
+    harness = _screen_harness(karaoke_app, _screen_payload(SCREENBACK_TEXT))
+    page = harness.page
+    _open_terminal(page)
+
+    page.locator("#terminal-scrollback").click()
+    expect(page.locator("#screen-backlog-text")).to_have_text(SCREENBACK_TEXT)
+
+    page.locator("#tab-agent").click()
+    expect(page.locator("#terminal-panel")).to_be_hidden()
+    page.locator("#tab-terminal").click()
+    expect(page.locator("#terminal-panel")).to_be_visible()
+    # Still there, and no refetch: the session state was kept.
+    expect(page.locator("#screen-backlog-text")).to_have_text(SCREENBACK_TEXT)
+    assert _screen_count(page) == 1
+
+
+def test_an_empty_or_failing_screen_is_an_ordinary_soft_state(karaoke_app):
+    harness = _screen_harness(karaoke_app, _screen_payload(None))
+    page = harness.page
+    _open_terminal(page)
+
+    page.locator("#terminal-scrollback").click()
+    expect(page.locator("#screen-backlog")).to_be_visible()
+    expect(page.locator("#screen-backlog-text")).to_contain_text("Sin scrollback")
+    expect(page.locator("#mirror-screen")).to_have_text("ok bold\nsel plain")
+
+    # A failing read keeps everything on screen and reports softly.
+    harness.respond(SCREEN_PATH, {"detail": "boom"}, status=500, query=("pane_id",))
+    page.locator("#terminal-scrollback").click()
+    expect(page.locator("#screen-backlog-text")).to_contain_text("No se pudo")
+    expect(page.locator("#mirror-screen")).to_have_text("ok bold\nsel plain")
+
+
+def test_selecting_another_pane_drops_the_previous_scrollback(karaoke_app):
+    other = [{
+        "pane_id": "w1:p2", "agent": "pi", "agent_status": "working",
+        "title": "PI | Otro", "cwd": "/repo", "session_id": "ses_p2",
+        "focused": True, "last_turn": None,
+    }]
+    harness = _screen_harness(karaoke_app, _screen_payload(SCREENBACK_TEXT))
+    harness.respond("/herd", AGENT + other)
+    harness.respond("/pane/w1%3Ap2/mirror", _mirror(RUNS_V1), query=("lines",))
+    harness.respond("/history", {"pane_id": "w1:p2", "agent": "pi",
+                                 "session_id": "ses_p2", "title": None,
+                                 "turns": [], "reason": "no-session",
+                                 "cursor": None, "has_more": False, "limit": 60},
+                    query=("pane_id", "cursor", "limit"))
+    page = harness.page
+    _open_terminal(page)
+
+    page.locator("#terminal-scrollback").click()
+    expect(page.locator("#screen-backlog-text")).to_have_text(SCREENBACK_TEXT)
+
+    page.locator('.conv-row[data-pane="w1:p2"]').click()
+    # The pane changed: the stale scrollback must not survive into the
+    # other pane's terminal view.
+    expect(page.locator("#screen-backlog")).to_be_hidden()
+    assert _screen_count(page) == 1
+
+
+def test_the_scrollback_button_and_block_measure_right_at_phone_size(karaoke_app):
+    """PN-05 S4 lesson: layout claims need real measurements. At the
+    phone viewport (390×844) the new touch target keeps the 44 px floor
+    and the backlog sits ABOVE the live mirror (what scrolled past,
+    then what is on screen now)."""
+    harness = _screen_harness(karaoke_app, _screen_payload(SCREENBACK_TEXT))
+    page = harness.page
+    page.set_viewport_size({"width": 390, "height": 844})
+    _open_terminal(page)
+
+    box = page.evaluate("""() => {
+        const r = document.getElementById('terminal-scrollback')
+          .getBoundingClientRect();
+        return { w: r.width, h: r.height };
+    }""")
+    assert box["w"] >= 44 and box["h"] >= 44, box
+
+    page.locator("#terminal-scrollback").click()
+    expect(page.locator("#screen-backlog-text")).to_have_text(SCREENBACK_TEXT)
+    order = page.evaluate("""() => {
+        const back = document.getElementById('screen-backlog')
+          .getBoundingClientRect();
+        const mirror = document.getElementById('mirror-wrap')
+          .getBoundingClientRect();
+        return { backTop: back.top, backBottom: back.bottom, mirrorTop: mirror.top };
+    }""")
+    assert order["backBottom"] <= order["mirrorTop"] + 1, order
+    # The live mirror stays fully on the phone viewport: the backlog's
+    # 40vh cap keeps the mirror reachable without scrolling past it.
+    assert order["mirrorTop"] < 844, order

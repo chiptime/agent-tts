@@ -17,6 +17,9 @@ EXPECTED_DIGESTS = {
     # served static files (the sheet grouping and the typed-reply input),
     # so these three hashes have to be recomputed from disk after every
     # merge that touches index.html, app.js or herd-group.js.
+    # PN-07 (D13 V1 + scrollback loader): "/", "/app.js", "/history.js"
+    # and both i18n re-pinned for the typed history cards (the glance's
+    # rendered route, read-only) and the /screen scrollback loader.
     # "/" and "/app.js" re-pinned for device pairing (F1): the Ajustes
     # card, the bearer on write fetches and pairing.js wiring; then for the
     # destructive-command guard (destructive.js + composer confirmation);
@@ -159,7 +162,7 @@ EXPECTED_DIGESTS = {
     # body.detail.reason (probe-verified wire shape) and app.js
     # re-applies the unavailable row state on same-fingerprint
     # repaints; app.js + dialogs.js re-pinned.
-    "/": "69ac1523e614176357342773332cd1d3887a8fe42d508ac38021c10f8f1d9cd3",
+    "/": "9ef1c9a64a60581536e571555246f5eb30cda96e7d3a7f235bd2d36734972a68",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -236,8 +239,8 @@ EXPECTED_DIGESTS = {
     # card styles ride index.html, and app.js boot-injects confirm.js
     # (no index tag: the offline-shell pin keeps index-referenced
     # assets inside sw.js's SHELL precache, untouched per S6).
-    "/app.js": "a3b3e3b7bee87a1cfcf617b60a53444e01b9fbe36edb6b33ef8cb873bde03537",
-    "/history.js": "fa3526827b3e791bdc8f5950e398f3e318a2bff1c85ba684f0231d22d74e08d9",
+    "/app.js": "7783d65df926a58187b066fee8083ec0b76f03f02acfc6caf462f8205670ded4",
+    "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
     # dialogs.js re-pinned for the parity-f7d follow-up: MODEL_SWITCH_COMMANDS
@@ -303,8 +306,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "caec396ae0a5a88e0fd1af3192c1c144d0ce235315e6c33fa8aca7a636c3b715",
-    "/i18n/es.js": "be46b603dc1d0df8a57459dbe8dc2164df01cd1164a258c6ee6764a73421692b",
+    "/i18n/en.js": "2a2d115b7d19d26600db7afd028d446ddf2708bfd067608f5c4081bdfc3618e8",
+    "/i18n/es.js": "3ab07453ef5ec99ca2ef659ebbd0c545fe84756a8360643ffc65a11176c149fe",
     "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",
