@@ -320,6 +320,50 @@ _RECURSIVE_FLAG_RE = re.compile(r"^-[a-z]*r[a-z]*$")
 _MKFS_RE = re.compile(r"^mkfs($|[^a-z0-9_])", re.IGNORECASE)
 
 
+#: PN-35 normalization — the same three steps destructive.js runs
+#: before segmenting, with the same semantics: markup, quotes glued
+#: inside a word, and Cyrillic homoglyphs must not hide a command word.
+#: A tag match consumes its quoted attribute values whole, so the quote
+#: pairing the segment-splitter relies on is never disturbed; the tag
+#: pattern needs a letter (or / + letter) right after ``<`` and a
+#: closing ``>``, which keeps comparisons, arrows and an unclosed ``<``
+#: out of its way.
+_TAG_LIKE_RE = re.compile(r"</?[a-zA-Z](?:[^<>\"']|\"[^\"]*\"|'[^']*')*>")
+
+#: Cyrillic look-alikes mapped to Latin after lowercasing. Only the
+#: letters of the pinned destructive vocabulary (rm, sudo, git push,
+#: mkfs, dd, --force, -r, -f, if=) have a look-alike here; everything
+#: else passes through untouched, and exact word matching keeps
+#: sudoku/assume look-alikes clean.
+_HOMOGLYPHS = str.maketrans({
+    "а": "a", "е": "e", "і": "i", "к": "k", "м": "m", "н": "h",
+    "о": "o", "р": "p", "с": "c", "ѕ": "s", "т": "t", "у": "y",
+    "х": "x",
+})
+
+
+def _strip_markup(text: str, replacement: str) -> str:
+    """Replaces every tag-like span with ``replacement``."""
+    return _TAG_LIKE_RE.sub(replacement, text)
+
+
+def _canon(word: str) -> str:
+    """A word as the rules compare it: shell punctuation peeled off the
+    edges (:func:`_bare`), quotes the shell would concatenate removed
+    from the middle, lowercased, homoglyphs mapped to Latin.
+
+    Idempotent, and the exact twin of ``canon`` in destructive.js. The
+    redirect rule deliberately does NOT use this: a path operand is
+    case-sensitive (``/DEV/NULL`` is not the ``/dev/null`` silencer),
+    so it compares raw :func:`_bare` words — canonicalizing a path
+    could only ever turn a flagged write into an exempt one.
+    """
+    stripped = _BARE_TRAILING_RE.sub("", _BARE_LEADING_RE.sub("", word))
+    return (
+        stripped.replace("'", "").replace('"', "").lower().translate(_HOMOGLYPHS)
+    )
+
+
 def _split_segments(text: str) -> list[str]:
     """One candidate command per segment; quotes guard their content."""
     segments: list[str] = []
@@ -349,21 +393,21 @@ def _bare(word: str) -> str:
 
 
 def _is_program(word: str, name: str) -> bool:
-    return _bare(word).lower() == name
+    return _canon(word) == name
 
 
 def _is_recursive_flag(word: str) -> bool:
-    flag = _bare(word).lower()
+    flag = _canon(word)
     return flag == "--recursive" or _RECURSIVE_FLAG_RE.match(flag) is not None
 
 
 def _is_long_force_flag(word: str) -> bool:
-    flag = _bare(word).lower()
+    flag = _canon(word)
     return flag == "--force" or flag.startswith("--force=")
 
 
 def _is_push_force_flag(word: str) -> bool:
-    flag = _bare(word).lower()
+    flag = _canon(word)
     return (
         flag == "-f"
         or _is_long_force_flag(word)
@@ -414,7 +458,7 @@ _DESTRUCTIVE_RULES: tuple[tuple[str, str, object], ...] = (
         "dd if= (escritura cruda en disco)",
         lambda words: any(
             _is_program(word, "dd")
-            and any(_bare(later).lower().startswith("if=") for later in words[pos + 1:])
+            and any(_canon(later).startswith("if=") for later in words[pos + 1:])
             for pos, word in enumerate(words)
         ),
     ),
@@ -422,7 +466,13 @@ _DESTRUCTIVE_RULES: tuple[tuple[str, str, object], ...] = (
         "mkfs",
         "mkfs (formatea un sistema de ficheros)",
         lambda words: any(
-            _MKFS_RE.match(_bare(word)) is not None for word in words
+            # Union, not replacement: the base matched on the RAW word
+            # (a quote was a boundary char, `mkfs'x` fired), _canon only
+            # adds homoglyph catches (`mkfѕ.ext4`). Dropping the raw
+            # half would flip a base flag off.
+            _MKFS_RE.match(_bare(word)) is not None
+            or _MKFS_RE.match(_canon(word)) is not None
+            for word in words
         ),
     ),
     (
@@ -448,19 +498,34 @@ def destructive_text_reason(text: str):
     """The first destructive rule's reason for this text, or None.
 
     The server-side twin of the PWA's ``destructive.js``
-    (``DestructiveGuard.isDestructiveInput``): segments split on shell
+    (``DestructiveGuard.isDestructiveInput``): the text is classified
+    in three views — raw first, then PN-35 markup-stripped (tags as
+    spaces, tags removed); quotes glued inside words are dropped and
+    Cyrillic homoglyphs mapped to Latin in every view, always in the
+    direction of flagging more — then segments split on shell
     separators outside quotes, words split on whitespace (quotes do NOT
-    hide words), every rule sees every segment, rule priority over
-    segment order. Non-strings and empty text are never destructive.
+    hide words), every rule sees every segment of every view, rule
+    priority over segment order. Non-strings and empty text are never
+    destructive.
     """
     if not isinstance(text, str) or not text:
         return None
-    segments = [
-        [word for word in segment.split() if word]
-        for segment in _split_segments(text)
-    ]
+    # Views: the RAW text first, then the two markup-stripped views.
+    # Raw first keeps every base-visible VERDICT (markup stripping
+    # rewrites operands — a quoted path like '/dev/null<tag>' must
+    # still flag as the base did); the stripped views only ever ADD
+    # flags. The REASON can sharpen: a stripped view may expose a more
+    # specific rule (sudo x; <b>rm</b> -rf build answers as the rm,
+    # per rule priority). Rule priority spans all three views,
+    # mirroring destructive.js.
+    segment_lists: list[list[str]] = []
+    for view in (text, _strip_markup(text, " "), _strip_markup(text, "")):
+        for segment in _split_segments(view):
+            words = [word for word in segment.split() if word]
+            if words:
+                segment_lists.append(words)
     for _name, reason, test in _DESTRUCTIVE_RULES:
-        for words in segments:
-            if words and test(words):
+        for words in segment_lists:
+            if test(words):
                 return reason
     return None
