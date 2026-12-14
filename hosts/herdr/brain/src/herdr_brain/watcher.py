@@ -38,6 +38,10 @@ Behavioral guarantees:
   crew herd sweep join this cycle instead of growing a second thread,
   a timer, or an inline probe on a request path. A job that raises
   never breaks polling (the same resilience rule as the notifier).
+- Event relay (PN-11b S1/S3): OPTIONAL duck type (``offer``) attached
+  after construction — on a crew PEER every announced transition is
+  offered to the lead, non-blocking, so a hanging lead never delays
+  this poll; the relay owns timeouts, backoff and its bounded queue.
 """
 
 from __future__ import annotations
@@ -250,6 +254,11 @@ class AgentWatcher:
         # sweep ride THIS loop; attached after construction through
         # :meth:`attach_cycle_job` so bare test watchers keep working.
         self._cycle_jobs: List[Callable[[], None]] = []
+        # Event relay (PN-11b S1/S3): on a crew PEER, every announced
+        # transition is offered to the lead's relay. Optional duck type
+        # with the same attach-after-construction convention; offer()
+        # is non-blocking, so the poll never waits on the lead.
+        self._relay = None
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -264,6 +273,14 @@ class AgentWatcher:
         it runs once per loop iteration, AFTER the poll, never on a
         request thread — the one serial path, no second timer."""
         self._cycle_jobs.append(job)
+
+    def attach_relay(self, relay) -> None:
+        """Wires the crew event relay onto this watcher (PN-11b S1):
+        every announced transition is offered to the relay with the
+        blocking question, so a crew peer surfaces its states on the
+        lead. ``offer`` must be non-blocking and never raising; the
+        same resilience rule as the notifier applies here."""
+        self._relay = relay
 
     def run_cycle_jobs(self) -> None:
         """One pass over the attached cycle jobs. A job that raises is
@@ -419,6 +436,10 @@ class AgentWatcher:
                 text=text,
                 question=question,
             )
+            # Same transition, offered to the crew relay (PN-11b S1) —
+            # a debounced repeat stays silent here too, exactly as it
+            # does for SSE and push.
+            self._relay_announcement(announcement, question)
 
         # State-driven handled (S5 retraction): a pane that no longer
         # needs the operator closes its push slot — also when its
@@ -472,6 +493,15 @@ class AgentWatcher:
             return
         try:
             getattr(self._notifier, method)(*args, **kwargs)
+        except Exception:  # noqa: BLE001 — resilience rule of this hook
+            return
+
+    def _relay_announcement(self, announcement: dict, question) -> None:
+        """One relay offer that can never break the poll cycle (S3)."""
+        if self._relay is None:
+            return
+        try:
+            self._relay.offer(announcement, question=question)
         except Exception:  # noqa: BLE001 — resilience rule of this hook
             return
 

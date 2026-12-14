@@ -60,9 +60,16 @@ from . import workspace
 from .audit import AuditLog
 from .config import Settings
 from .consult import ConsultService
-from .crew.aggregate import split_pane_id
+from .crew.aggregate import remote_pane_id, split_pane_id
 from .crew.client import CrewProtocolMismatch, CrewRemoteRefused, CrewUnreachable
-from .crew_runtime import CrewGateway, create_crew_app, load_roster as load_crew_roster
+from .crew_runtime import (
+    ROLE_PEER,
+    CrewEventInbox,
+    CrewEventRelay,
+    CrewGateway,
+    create_crew_app,
+    load_roster as load_crew_roster,
+)
 from .herdr import MAX_SEND_KEYS, SEND_KEY_ALLOWLIST, HerdrError
 from .history import HistoryStore, default_history_path
 from .history_view import HISTORY_DEFAULT_LIMIT, clamp_limit
@@ -1459,13 +1466,13 @@ class HerdNotifier:
         self._gate_tick = gate_tick
 
     def transition(self, pane_id, label, status, text=None, question=None,
-                   gate_id=None) -> None:
+                   gate_id=None, host=None) -> None:
         if self._push is None:
             return
         try:
             self._push.notify_transition(
                 pane_id, label, status, text=text, question=question,
-                gate_id=gate_id,
+                gate_id=gate_id, host=host,
             )
         except Exception:  # noqa: BLE001 — push is an advisory channel
             logger.warning("web push transition hook failed", exc_info=True)
@@ -2163,6 +2170,27 @@ def create_app(
     app.state.speech_jobs = speech_jobs
     app.state.sse_heartbeat_s = sse_heartbeat_s
     app.state.sse_stream_limit = sse_stream_limit
+
+    # The peer→lead event relay (PN-11b S1/S3): on a crew PEER, the
+    # watcher's announced transitions are relayed to the lead over the
+    # pinned link. Solo wires nothing (zero crew bytes); a LEAD never
+    # relays (it has no upstream, and the lead's inbox never forwards
+    # a relayed event again — no loops). The relay re-reads the roster
+    # per attempt, so a promote/leave mid-run lands without a restart.
+    app.state.crew_event_relay = None
+    if crew_gateway is not None and hasattr(watcher, "attach_relay"):
+        try:
+            boot_roster = crew_gateway.roster()
+        except Exception:  # noqa: BLE001 — a broken crew stays a no-op here
+            boot_roster = None
+        if (
+            boot_roster is not None
+            and boot_roster.role == ROLE_PEER
+            and boot_roster.lead_name
+        ):
+            event_relay = CrewEventRelay(crew_gateway)
+            watcher.attach_relay(event_relay)
+            app.state.crew_event_relay = event_relay
 
     build = version if version is not None else resolve_version()
     app.state.build = build
@@ -6014,6 +6042,41 @@ def create_app(
 
     crew_handlers: Optional[dict] = None
     if crew_gateway is not None:
+        # The relay inbox (PN-11b S1/S2): strictly validates the relayed
+        # event, dedupes on its stable id, masks peer text (C4), then
+        # surfaces it on THIS host's own SSE hub and push seam with the
+        # authenticated peer name as `host`. It never forwards the event
+        # to another host — a relay can never loop (S3).
+        event_inbox = CrewEventInbox(
+            getattr(watcher.hub, "publish", None) or (lambda announcement: None),
+            lambda *, pane_id, label, status, text, question, host: (
+                herd_notifier.transition(
+                    pane_id, label, status, text=text, question=question,
+                    host=host,
+                )
+            ),
+        )
+
+        def _h_event_relay(member, payload):
+            status, body = event_inbox.accept(member, payload)
+            if status == 200 and isinstance(payload, dict) \
+                    and not body.get("duplicate"):
+                # The host-local trail of the surfaced event — display
+                # facts only, no peer text (it was never persisted here).
+                audit_log.record({
+                    "action": "crew.event.relay",
+                    "pane_id": remote_pane_id(
+                        member, str(payload.get("pane_id") or "")
+                    ),
+                    "detail": {
+                        "host": member,
+                        "status": str(payload.get("status") or ""),
+                        "event_id": str(payload.get("event_id") or "")[:128],
+                        "crew": True,
+                    },
+                })
+            return status, body
+
         def _safe_int(raw, default):
             try:
                 return int(raw)
@@ -6219,6 +6282,7 @@ def create_app(
             "dialog_answer": _h_dialog_answer,
             "approval_current": _h_approval_current,
             "approval_action": _h_approval_action,
+            "event_relay": _h_event_relay,
         }
         if msg_service_ is not None and hasattr(msg_service_, "crew_handlers"):
             crew_handlers.update(msg_service_.crew_handlers())

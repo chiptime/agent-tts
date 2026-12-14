@@ -270,3 +270,65 @@ def test_tick_honors_a_configured_longer_ttl(tmp_path, clock, keys_env):
     assert transport.requests == []
     service.tick(panes=[("p1", "claude-1", 1740.0)])  # inside the margin
     assert len(transport.requests) == 1
+
+
+# ── PN-11b S2: relayed transitions carry `host`; local ones unchanged ────────
+
+
+class _PayloadSpy:
+    """Stands in for the sender, capturing the exact payload at the
+    delivery seam — after the relayed-host stamp, before encryption."""
+
+    def __init__(self):
+        self.payloads: list = []
+
+    def send(self, record, payload, topic):
+        self.payloads.append(dict(payload))
+        return 200
+
+
+def test_relayed_transition_is_stamped_with_its_host(tmp_path, clock, keys_env):
+    service = _service(tmp_path, FakeTransport(), clock)
+    _subscribe(service)
+    service._sender = _PayloadSpy()
+    service.notify_transition(
+        "host-b:p1", "claude-1", "blocked", question="¿A?", host="host-b"
+    )
+    service.tick()
+    assert service._sender.payloads
+    (payload,) = service._sender.payloads
+    assert payload["host"] == "host-b"
+    assert payload["pane_id"] == "host-b:p1"
+    assert payload["tag"] == "brain-herd"
+
+
+def test_local_transition_payloads_gain_no_host_key(tmp_path, clock, keys_env):
+    service = _service(tmp_path, FakeTransport(), clock)
+    _subscribe(service)
+    service._sender = _PayloadSpy()
+    service.notify_transition("p1", "claude-1", "blocked", question="¿A?")
+    service.tick()
+    (payload,) = service._sender.payloads
+    assert "host" not in payload  # byte-identical to base (differential)
+
+
+def test_host_stamp_only_touches_herd_slot_payloads(tmp_path, clock, keys_env):
+    service = _service(tmp_path, FakeTransport(), clock)
+    _subscribe(service)
+    service._sender = _PayloadSpy()
+    service.notify_transition("host-b:p1", "claude", "done", host="host-b")
+    service.tick()
+    service._coordinator.send_track("host-b:p1", "claude", "stalled")
+    kinds = [p["kind"] for p in service._sender.payloads]
+    assert kinds == ["done", "send-stalled"]
+    send_payload = service._sender.payloads[-1]
+    assert "host" not in send_payload  # the stamp never leaks off the herd slot
+
+
+def test_relayed_host_registry_is_bounded(tmp_path, clock, keys_env):
+    service = _service(tmp_path, FakeTransport(), clock)
+    for n in range(200):
+        service.notify_transition(
+            f"host-b:p{n}", "claude", "done", host="host-b"
+        )
+    assert len(service._relay_hosts) <= 64  # bounded, never unbounded memory

@@ -195,6 +195,34 @@ def test_no_grace_before_first_rotation(state_dir: Path) -> None:
     assert not roster.secret_matches("anything-else", now=1_000.0)
 
 
+# ── PN-11b S4: the grace window is EXPLICIT ──────────────────────────────────
+
+
+def test_grace_window_has_one_named_constant() -> None:
+    """S4: the window is NAMED — one constant, not a magic number at the
+    call site. 600 s is the shipped semantic, unchanged."""
+    from herdr_brain.crew.roster import ROTATE_GRACE_S
+
+    assert ROTATE_GRACE_S == 600.0
+
+
+def test_grace_window_deadline_names_whether_it_is_open_and_until_when(
+    state_dir: Path,
+) -> None:
+    """S4: the operator-facing accessor — None when no window is open,
+    the epoch deadline while the previous secret still works."""
+    roster = load(state_dir)
+    roster.init_lead("host-a", "old-secret-0", now=1_000.0)
+    assert roster.grace_window_deadline(now=1_500.0) is None  # never rotated
+
+    roster.rotate_secret("new-secret-0", now=2_000.0)  # default window
+    assert roster.grace_window_deadline(now=1_999.0 + 0.5) == 2_600.0
+    assert roster.grace_window_deadline(now=2_599.9) == 2_600.0  # open…
+    assert roster.grace_window_deadline(now=2_600.0) is None     # …until here
+    assert not roster.secret_matches("old-secret-0", now=2_600.1)  # refused after
+    assert roster.secret_matches("old-secret-0", now=2_599.9)      # accepted inside
+
+
 # ── manual promotion ─────────────────────────────────────────────────────────
 
 
