@@ -126,13 +126,22 @@ CORPUS = {
 # (adapter, fixture) pairs that must answer UNREAD: the harness's own
 # dialog, in a state whose keyboard a button cannot be trusted with.
 UNREAD_CORPUS = {
-    "codex": ("codex-ask-notes.txt",),
     "grok": ("grok-ask-parked.txt",),
     "pi": ("pi-ask-multi.txt",),
-    "muse": ("muse-notes-open.txt",),
     # parity-f7e S2: Cursor's two REAL captured dialogs — claimed as the
     # harness's own, but never made tappable (see TestCursor).
     "cursor": ("cursor-permission-shell.txt", "cursor-ask-question.txt"),
+}
+
+# PN-21 S2 (feedback.focused): pairs whose dialog is the harness's own
+# and READABLE, but whose keyboard a notes field owns — the model rides
+# with the focused-feedback cause, every answer recipe stripped, and
+# the PWA renders the options DISABLED with that cause (ficha 04
+# crit.9). A state the recognizer cannot classify keeps today's honest
+# UNREAD fallback (see TestFocusedFeedback).
+FOCUSED_CORPUS = {
+    "codex": ("codex-ask-notes.txt",),
+    "muse": ("muse-notes-open.txt",),
 }
 
 # A hand-drawn shape Cursor never drew (numbered Yes/No rows): not the
@@ -963,11 +972,23 @@ class TestCodex:
         assert model.options[0].description == "Indent code with tab characters."
         assert recipes(model) == [("1",), ("2",), ("3",)]
 
-    def test_ask_with_the_notes_box_open_is_unread(self):
+    def test_ask_with_the_notes_box_open_is_focused(self):
+        """PN-21 S2: the notes box owns the keyboard, but the dialog is
+        the harness's own and readable — the model rides the focused
+        cause with every answer recipe stripped (disabled buttons +
+        cause in the PWA), never the unread card, never a key."""
         model = detect("codex", fixture("codex-ask-notes.txt"))
 
-        assert model is not None and model.unread
-        assert "note" in model.detail.lower()
+        assert model is not None and not model.unread
+        assert model.kind == "wizard_step"
+        assert model.feedback_focused == "notes_own_keyboard"
+        assert labels(model) == ["Tabs (Recommended)", "Spaces"]
+        # Nothing executable survives.
+        assert recipes(model) == [(), ()]
+        assert model.nav_keys == ()
+        assert model.commit_keys == ()
+        assert model.selected is None
+        assert all(not option.free_text for option in model.options)
 
 
 class TestGrok:
@@ -1783,12 +1804,20 @@ class TestMuse:
         assert labels(model) == ["Trust and continue", "Quit"]
         assert recipes(model) == [("1",), ("2",)]
 
-    def test_open_notes_row_is_unread(self):
-        """While the note row is open it owns the keyboard: every digit
-        becomes text, so no button may fire."""
+    def test_open_notes_row_is_focused(self):
+        """PN-21 S2: the note row owns the keyboard, but the dialog is
+        readable — the model rides the focused cause, every recipe
+        stripped, labels intact."""
         model = detect("muse", fixture("muse-notes-open.txt"))
 
-        assert model is not None and model.unread
+        assert model is not None and not model.unread
+        assert model.kind == "select"
+        assert model.feedback_focused == "notes_own_keyboard"
+        assert labels(model) == ["Red", "Green"]
+        assert recipes(model) == [(), ()]
+        assert model.nav_keys == ()
+        assert model.commit_keys == ()
+        assert model.selected is None
 
 
 class TestCursor:
@@ -2465,3 +2494,78 @@ class TestOpencodeVariantPicker:
         lines = fixture("opencode-models-picker.txt").splitlines()
 
         assert detect_variant_picker("opencode", lines) is None
+
+
+class TestFocusedFeedback:
+    """PN-21 S2: ``feedback.focused`` — the notes-owned keyboard rides
+    the model as a cause with every answer recipe stripped.
+
+    The contract is ADDITIVE: payloads without the field load and
+    serialize exactly as today (no fixture outside FOCUSED_CORPUS
+    grows a ``feedback`` key), and the answer endpoint's own
+    ``no_commit_key`` refusal keeps a focused dialog unanswerable
+    (nothing executable rides the payload or the guard model)."""
+
+    @pytest.mark.parametrize(
+        "agent,fixture_name",
+        [(a, n) for a, names in FOCUSED_CORPUS.items() for n in names],
+    )
+    def test_the_focused_corpus_answers_readably_but_unanswerable(
+        self, agent, fixture_name
+    ):
+        model = detect(agent, fixture(fixture_name))
+
+        assert model is not None and not model.unread
+        assert model.feedback_focused == "notes_own_keyboard"
+        # The options stay visible (the PWA renders them disabled).
+        assert model.options
+        # Nothing executable survives.
+        assert recipes(model) == [() for _ in model.options]
+        assert model.nav_keys == ()
+        assert model.commit_keys == ()
+        assert model.selected is None
+
+    def test_the_payload_states_the_cause_additively(self):
+        model = detect("codex", fixture("codex-ask-notes.txt"))
+        payload = model.payload()
+
+        assert payload["feedback"] == {
+            "focused": True, "cause": "notes_own_keyboard",
+        }
+        assert payload["recipe"] == "walk"  # no option carries a key
+
+    def test_every_payload_without_the_field_serializes_exactly_as_today(self):
+        """The additive differential over the whole conformance corpus:
+        no fixture outside FOCUSED_CORPUS grows a ``feedback`` key."""
+        focused = {
+            name for names in FOCUSED_CORPUS.values() for name in names
+        }
+        readable = {
+            name: agent
+            for agent, names in
+            list(CORPUS.items()) + list(UNREAD_CORPUS.items())
+            for name in names
+        }
+        for name, agent in readable.items():
+            if name in focused:
+                continue
+            model = detect(agent, fixture(name))
+            if model is None or model.unread:
+                continue
+            assert "feedback" not in model.payload(), name
+
+    def test_an_unclassifiable_notes_state_keeps_the_unread_fallback(self):
+        """The honest fallback: a notes-owned screen the recognizer
+        cannot classify stays today's explicit unread card."""
+        screen = "\n".join([
+            "  Question 1/1 (1 unanswered)",
+            "  › 1. Tabs",
+            "    2. Spaces",
+            "  › Add notes",
+            "  tab or esc to clear notes",
+        ])
+
+        model = detect("codex", screen)
+
+        assert model is not None and model.unread
+        assert "note" in model.detail.lower()

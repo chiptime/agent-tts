@@ -83,6 +83,25 @@
     );
   }
 
+  /* PN-21 S2 (feedback.focused): a notes-class field owns the agent's
+   * keyboard, so no button can answer. The payload states a stable
+   * cause KEY; the note is this module's chrome line in the page
+   * language — the same key + translation pattern the unavailable
+   * checkbox rides. Absent field, unread card or focused=false: null
+   * and everything renders exactly as before. */
+  function focusedFeedbackOf(structured) {
+    var feedback = structured && !structured.unread ? structured.feedback : null;
+    if (!feedback || feedback.focused !== true) return null;
+    var cause = String(feedback.cause || "");
+    return {
+      cause: cause,
+      note: tr(
+        "dialogs.focused_" + cause,
+        "El campo de notas del agente tiene el foco: ningún botón puede responder con seguridad."
+      ),
+    };
+  }
+
   /* The local selection state, seeded from the terminal's own checked
    * glyphs. Rows without a checkbox (the submit row, checked == null)
    * are never selectable. Owns no payload or network surface of its
@@ -261,7 +280,13 @@
    * wizard — anything else (no key, malformed numbers, a current step
    * beyond the total) renders as the plain dialog it always was. */
   function wizardOf(structured) {
-    var wizard = structured && !structured.unread ? structured.wizard : null;
+    /* PN-21 S2: a focused payload is never a wizard — its keyboard is
+     * owned by the notes field, so the stepper must neither start on
+     * it nor keep one alive through it (feed's own !meta branches
+     * then abort or reset honestly). */
+    var wizard = structured && !structured.unread &&
+                 !focusedFeedbackOf(structured)
+      ? structured.wizard : null;
     if (!wizard) return null;
     var step = Number(wizard.step);
     var steps = Number(wizard.steps);
@@ -547,12 +572,20 @@
       return false;
     }
 
+    /* PN-21 S2: every capture path refuses a focused step (the belt
+     * behind the feed seam — the machine aborts before a focused
+     * payload can normally be captured at all). */
+    function captureFocused() {
+      return !!(capture && focusedFeedbackOf(capture.structured));
+    }
+
     return {
       feed: feed,
 
       /* Local capture — the same answering shapes, held locally. */
       pick: function (index) {
         if (mode !== "capturing" || !capture || capture.selection) return false;
+        if (captureFocused()) return false;
         var option = (capture.structured.options || [])[index];
         if (!option) return false;
         capture.pick = index;
@@ -561,12 +594,14 @@
       },
       toggle: function (index) {
         if (mode !== "capturing" || !capture || !capture.selection) return false;
+        if (captureFocused()) return false;
         capture.selection.toggle(index);
         marksRev++;
         return true;
       },
       setText: function (value) {
         if (mode !== "capturing" || !capture || !capture.freeText) return false;
+        if (captureFocused()) return false;
         capture.freeText.value = String(value || "").trim();
         marksRev++;
         return true;
@@ -1074,6 +1109,7 @@
     statusFor: statusFor,
     useTranslator: useTranslator,
     isMultiselect: isMultiselect,
+    focusedFeedbackOf: focusedFeedbackOf,
     selectionModel: selectionModel,
     choicesPayload: choicesPayload,
     submitLabel: submitLabel,

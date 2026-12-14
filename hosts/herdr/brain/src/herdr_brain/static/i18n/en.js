@@ -148,6 +148,7 @@
     "dialogs.submit_selection": "Send selection",
     "dialogs.none_selected": "Check at least one option before sending.",
     "dialogs.unavailable_checkbox": "This checkbox cannot be changed from here; mark it in the terminal.",
+    "dialogs.focused_notes_own_keyboard": "The agent's notes field has focus: no button can answer safely. Close it in the terminal first.",
     "dialogs.free_text_placeholder": "Type your answer…",
     "dialogs.free_text_send": "Send answer",
     "dialogs.changed": "The dialog changed before answering; nothing was sent. Look at the screen and answer the new dialog, or use the keypad.",

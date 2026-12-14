@@ -55,9 +55,21 @@ class MuseAdapter(AdapterBase):
     agent = "muse"
 
     def detect(self, lines: List[str], styled) -> Optional[StructuredDialog]:
-        if any(_NOTES_ROW.search(line) for line in lines):
-            return unread(self.agent, "the note row owns the keyboard", lines)
+        model = self._classify(lines, styled)
 
+        # PN-21 S2: the note row owns the keyboard, but the dialog is
+        # the harness's own and readable — the focused cause rides the
+        # model with every answer recipe stripped (the PWA renders
+        # disabled options with the cause; the answer endpoint's own
+        # no_commit_key refusal keeps them unanswerable). A shape the
+        # recognizer cannot classify keeps today's honest unread card.
+        if not any(_NOTES_ROW.search(line) for line in lines):
+            return model
+        if model is None:
+            return unread(self.agent, "the note row owns the keyboard", lines)
+        return model.as_focused("notes_own_keyboard")
+
+    def _classify(self, lines: List[str], styled) -> Optional[StructuredDialog]:
         footer = footer_line(lines)
         block = collect_numbered_block(lines)
         if block is None:

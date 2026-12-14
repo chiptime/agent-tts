@@ -3123,6 +3123,7 @@
   replyForm.addEventListener("submit", function (event) {
     event.preventDefault();
     if (steerJustSent) { steerJustSent = false; return; }
+    closePalette();  /* PN-21: a send always dismisses the palette. */
     sendComposerReply(false);
   });
 
@@ -4359,6 +4360,11 @@
       return true;
     }
     var buttons = window.Dialogs.buttonsFor(structured);
+    /* PN-21 S2 (feedback.focused): a notes field owns the agent's
+     * keyboard — every option renders DISABLED with the stated cause,
+     * and every answer route refuses (the click guard below). Absent
+     * field: null and everything paints exactly as before. */
+    var focusedFeedback = window.Dialogs.focusedFeedbackOf(structured);
     if (buttons && structured && structured.fingerprint) {
       var identity = paneId + "|" + structured.fingerprint;
       if (identity !== lastDialogIdentity) {
@@ -4381,6 +4387,12 @@
           var button = document.createElement("button");
           button.type = "button";
           button.setAttribute("data-index", String(option.index));
+          if (focusedFeedback) {
+            /* PN-21 S2: the stated cause disables the row — the DOM
+             * never invites a tap the notes field would swallow. */
+            button.disabled = true;
+            button.setAttribute("aria-disabled", "true");
+          }
           var structuredOption = (structured.options || [])[option.index];
           if (dialogMultiSelection) {
             if (!structuredOption || structuredOption.checked == null) {
@@ -4451,6 +4463,11 @@
           submit.setAttribute("data-submit", "1");
           submit.className = "dlg-submit";
           submit.textContent = window.Dialogs.submitLabel();
+          if (focusedFeedback) {
+            /* PN-21 S2: the selection cannot be sent from here either. */
+            submit.disabled = true;
+            submit.setAttribute("aria-disabled", "true");
+          }
           dialogButtonsBox.appendChild(submit);
         }
         /* An aborted wizard keeps the plain card (the dialog stays
@@ -4470,6 +4487,16 @@
             abortCard, dialogButtonsBox.firstChild);
           setDialogStatus(window.Dialogs.wizardAbortMessage(
             wizardView.error));
+        }
+        if (focusedFeedback) {
+          /* PN-21 S2: the stated cause, topmost — the one-line why
+           * for every disabled row (the abort notice rides below it). */
+          var focusedNote = document.createElement("div");
+          focusedNote.className = "dlg-focused-note";
+          focusedNote.setAttribute("role", "status");
+          focusedNote.textContent = focusedFeedback.note;
+          dialogButtonsBox.insertBefore(
+            focusedNote, dialogButtonsBox.firstChild);
         }
       } else if (dialogMultiSelection &&
                  window.Dialogs.isMultiselect(structured)) {
@@ -4983,6 +5010,14 @@
     dialogButtonsBox.addEventListener("click", function (event) {
       var node = event.target;
       var closest = node && node.closest ? node.closest.bind(node) : null;
+      /* PN-21 S2, fail-closed: a focused card (a notes field owns the
+       * agent's keyboard) answers NOTHING from here — the paint above
+       * disables every row, and this guard refuses whatever still
+       * reaches the handler (a stale listener, a synthetic event). */
+      if (window.Dialogs &&
+          window.Dialogs.focusedFeedbackOf(lastStructured)) {
+        return;
+      }
       if (closest) {
         /* The wizard stepper's own controls route first: its option
          * rows also carry data-index, but inside a wizard every tap is

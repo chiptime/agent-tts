@@ -52,11 +52,25 @@ class CodexAdapter(AdapterBase):
         first, last, rows = block
         above = "\n".join(lines[:first])
 
+        model = self._classify(lines, above, rows, footer, first)
+
+        # PN-21 S2: the notes box owns the keyboard, but the dialog is
+        # the harness's own and readable — the focused cause rides the
+        # model with every answer recipe stripped (the PWA renders
+        # disabled options with the cause; the answer endpoint's own
+        # no_commit_key refusal keeps them unanswerable). A shape the
+        # recognizer cannot classify keeps today's honest unread card.
         if _NOTES_FOOTER.search(footer) or any(
             _NOTES_ROW.match(line) for line in lines
         ):
-            return unread(self.agent, "the notes box owns the keyboard", lines)
+            if model is None:
+                return unread(self.agent, "the notes box owns the keyboard", lines)
+            return model.as_focused("notes_own_keyboard")
+        return model
 
+    def _classify(
+        self, lines, above, rows, footer, first
+    ) -> Optional[StructuredDialog]:
         if _TRUST_QUESTION.search(above) and _looks_like_trust(rows):
             return self._model(
                 lines, first, rows, "confirm", footer,
