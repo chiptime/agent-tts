@@ -177,7 +177,15 @@ function pushNotificationOptions(payload) {
   var data = payload || {};
   var options = {
     tag: data.tag || "brain-herd",
-    data: { paneId: data.pane_id || null, gate: null },
+    data: {
+      paneId: data.pane_id || null,
+      gate: null,
+      /* PN-09 S4: a relayed crew event carries the originating peer
+       * name (additive, PN-11b — local events never do). Opaque
+       * display data for the click plan: no credential ever rides the
+       * payload or this worker. */
+      host: data.host ? String(data.host) : null,
+    },
     /* blocked and error both mean an agent stopped and needs the human. */
     requireInteraction: data.kind === "blocked" || data.kind === "error"
   };
@@ -289,13 +297,22 @@ function clickPlan(event) {
   }
   /* A body tap opens the chat the notification is about: the pane id
    * rides the notification data, so the deep link lands the PWA on
-   * that conversation — and the focus path carries it as a message. */
+   * that conversation — and the focus path carries it as a message.
+   * PN-09 S4: a relayed event also names its machine — /?pane_id=<id>
+   * &h=<member> so the boot can VERIFY the host before switching (a
+   * payload without host produces exactly the pre-PN-09 URL). The tap
+   * still only focuses or opens the PWA; nothing is ever sent. */
   if (data.paneId) {
-    return {
+    var plan = {
       focus: true,
       url: "/?pane_id=" + encodeURIComponent(String(data.paneId)),
       paneId: String(data.paneId),
     };
+    if (data.host) {
+      plan.url += "&h=" + encodeURIComponent(String(data.host));
+      plan.hostId = String(data.host);
+    }
+    return plan;
   }
   return { focus: true, url: "/" };
 }

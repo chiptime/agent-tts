@@ -77,6 +77,7 @@
     "status.blocked": "blocked",
     "status.done": "done",
     "status.error": "error",
+    "status.unreachable": "offline",
     "status.error_title": "stopped on an error: {message}",
 
     /* ---- reply composer ---- */
@@ -309,6 +310,20 @@
     "spaces.focus_failed": "Could not switch space — try again",
     "spaces.unsupported": "The active multiplexer ({names}) does not handle herdr spaces",
 
+    /* ---- mux explanation + dead child (PN-09 S1/S2) ---- */
+    "mux.active": "Active multiplexer: {name}",
+    "mux.no_pane_grid": "This multiplexer cannot list panes",
+    "mux.no_ansi_screen": "No screen reads: the live mirror is unavailable for these panes",
+    "mux.no_scrollback": "No history: this multiplexer cannot read the terminal scrollback",
+    "mux.no_prompt_submit": "No prompt submits: the composer cannot type into these panes",
+    "mux.no_keys": "No keys: dialogs cannot answer with keystrokes here",
+    "mux.no_tabs": "No new sessions: this multiplexer cannot create tabs",
+    "mux.no_agent_start": "No agent starts: it cannot launch agents in these panes",
+    "mux.no_agent_detection": "No agent statuses: working/blocked indicators are unavailable here",
+    "mux.no_session_ref": "No stable session reference for these panes",
+    "herd.mux_child_unreachable": "offline — the multiplexer is not answering",
+    "herd.host_prefix": "[{host}] ",
+
     /* ---- new session sheet (parity-f7c S1) ---- */
     "newsession.aria": "New session",
     "newsession.title": "New session",
@@ -525,6 +540,9 @@
     "push.test_none": "Nothing was sent — is another device subscribed?",
     "push.test_failed": "The test never reached the brain — no connection",
     "push.gate_gone": "That approval is no longer active — it was probably resolved or expired.",
+    "push.host_unknown": "The host “{host}” is not in your crew — the conversation was not opened.",
+    "push.host_unreachable": "The host “{host}” is offline — the conversation was not opened.",
+    "push.host_unverified": "Could not verify the host “{host}” — the conversation was not opened.",
     "push.prefs_title": "What to notify",
     "push.prefs_hint": "Changes apply on this device.",
     "push.kind_blocked": "Blocked",

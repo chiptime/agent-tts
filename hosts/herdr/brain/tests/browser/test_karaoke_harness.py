@@ -187,7 +187,14 @@ EXPECTED_DIGESTS = {
     # loaded before app.js and added to the offline shell; "/" (the new
     # script tag), "/app.js" (module creation + glue only) and the new
     # "/cockpit.js" re-pinned.
-    "/": "4ad765d7985b05d3c47fe4e566c6206ac537c3ea3522f50efe25094304a11563",
+    # PN-09 (mux/crew UI): "/" (the unreachable chip classes),
+    # "/app.js" (the host-aware boot deep link + the announcer host
+    # label), "/herd-sheet.js" (the mux explanation note, the localized
+    # unreachable chip and the mux-child rows) and both i18n (mux.*,
+    # status.unreachable, herd.mux_child_unreachable, herd.host_prefix,
+    # push.host_*) re-pinned. sw.js (the &h= click plan) rides the same
+    # change but is not served in this harness.
+    "/": "e8569af9a72471e211b62987da9e0ae001a5b3266aadc4854470864b87376ec1",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -264,14 +271,14 @@ EXPECTED_DIGESTS = {
     # card styles ride index.html, and app.js boot-injects confirm.js
     # (no index tag: the offline-shell pin keeps index-referenced
     # assets inside sw.js's SHELL precache, untouched per S6).
-    "/app.js": "11edab07fd96988e6696c6e668be0a13e986bd0aa1b0139d5625860a8f4a7de7",
+    "/app.js": "3dccee2f6ff26f33d89e678fc77bd911f964a4d86397e6ccb6385eb11e4381e2",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "014d8d1ae36ea61e30e9b845522b715acfa587521be6143f8d1e9aa463ae1e73",
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.
-    "/herd-sheet.js": "f3155ba5324cee4fe8d7599abcea1ecfaac0450ee5ba6ab0331e977d3171827a",
+    "/herd-sheet.js": "abeb215ff3be846fe760f6755b36ae65d8a6143eb25d55310a8e746c8d98830a",
     # PN-22 phase 1: the call engine module itself (call state machine,
     # pill/strip render, drawer, audio queue + karaoke, voice engines,
     # barge-in, ask pipeline, voice diag), extracted verbatim; the
@@ -344,8 +351,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "468df48877fe867e04a6875828ae7dbc8134f7da1fbecb9ede2c504e9c59861e",
-    "/i18n/es.js": "54a66b08552ffd792d38104724b40bfa65dfd3d2563bae6ba025841c88d1b347",
+    "/i18n/en.js": "f1d0087bf4b07de6e5001abcf2ac1d7881162ae38303fcc7c092efe3f638ba9d",
+    "/i18n/es.js": "7fcbe306cf7cb64dfa5b2ec66431dd77aa806c132930df7704035a80c21e98d0",
     "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",

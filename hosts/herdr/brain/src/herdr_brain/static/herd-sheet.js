@@ -62,6 +62,10 @@
     function lastPeersGet() { return lastPeers; }
     function convSheetOpenGet() { return convSheetOpen; }
     function convSheetOpenSet(v) { convSheetOpen = !!v; }
+    /* PN-09 S4: the deep-link host verdict must wait for a REAL /herd
+     * answer (PN-01 D1) before judging a host unknown — an offline boot
+     * is not an unknown crew. */
+    function herdKnownGet() { return herdKnown; }
 
 
   /* ---------------- POST-03 adaptive rail (pure model) ----------------
@@ -177,6 +181,8 @@
      * fetch discipline — the same payload, no second endpoint. */
     refreshHerd();
     refreshSpaces();
+    /* PN-09 S1: the mux explanation rides the same on-open discipline. */
+    refreshMux();
     try { history.pushState({ herdrConvSheet: true }, ""); } catch (err) { /* non-http origins */ }
     try { convCloseBtn.focus({ preventScroll: true }); } catch (err) { /* no focus API */ }
   }
@@ -370,7 +376,100 @@
   }
   /* @spaces-pure-end */
 
+  /* ---------------- PN-09 S1/S2/S4: mux facts, child naming, host verdicts
+   * Pure shaping for the active multiplexer's declared capabilities, the
+   * child a dead pane belongs to, and a crew host-name verdict. No
+   * closures, no DOM: the wiring below injects the results. */
+
+  /* @mux-pure-start */
+  /* The capability cells this PWA can explain, each with its i18n note
+   * key (the mux cannot do this for the operator). The vocabulary is
+   * CLOSED here on purpose: a cell the PWA does not know is never
+   * iterated, so a future server key can never render raw. */
+  var MUX_CELL_NOTE_KEYS = {
+    pane_grid: "mux.no_pane_grid",
+    ansi_screen: "mux.no_ansi_screen",
+    scrollback: "mux.no_scrollback",
+    prompt_submit: "mux.no_prompt_submit",
+    keys: "mux.no_keys",
+    tabs: "mux.no_tabs",
+    agent_start: "mux.no_agent_start",
+    agent_detection: "mux.no_agent_detection",
+    session_ref: "mux.no_session_ref"
+  };
+
+  function muxCapsModel() {
+    /* notes(mux): the note KEYS for every KNOWN capability cell the mux
+     * does not declare. An absent mux, a payload without capability
+     * facts, or a mux that declares everything yields [] — absence is
+     * the null, nothing is claimed either way (S1). */
+    function notes(mux) {
+      if (!mux || typeof mux !== "object") return [];
+      var caps = mux.capabilities;
+      var supported = caps && Array.isArray(caps.supported) ? caps.supported : null;
+      if (!supported) return [];
+      var have = {};
+      for (var i = 0; i < supported.length; i++) {
+        if (typeof supported[i] === "string") have[supported[i]] = true;
+      }
+      var out = [];
+      for (var cell in MUX_CELL_NOTE_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(MUX_CELL_NOTE_KEYS, cell) && !have[cell]) {
+          out.push(MUX_CELL_NOTE_KEYS[cell]);
+        }
+      }
+      return out;
+    }
+    return { notes: notes };
+  }
+
+  /* The mux child a pane belongs to (S2): the pane id's origin prefix
+   * first (composite.py's ORIGIN_PREFIXES — tmux:/zellij:; herdr ids
+   * are bare by contract), then the snapshot's unreachable child. No
+   * evidence means "" — a name is never guessed. */
+  function muxChildOf(paneId, mux) {
+    var id = typeof paneId === "string" ? paneId : "";
+    if (id.indexOf("tmux:") === 0) return "tmux";
+    if (id.indexOf("zellij:") === 0) return "zellij";
+    if (mux && Array.isArray(mux.children)) {
+      for (var i = 0; i < mux.children.length; i++) {
+        var child = mux.children[i];
+        if (child && child.name && child.reachable === false) return String(child.name);
+      }
+    }
+    return "";
+  }
+
+  /* A crew host name's verdict (S4): "unreachable" when a peer names it
+   * and its sweep cannot reach it, "known" when any herd row or a
+   * reachable peer names it, "unknown" otherwise (a bare pane id never
+   * counts — hosts are machine names, not pane ids). */
+  function hostState(host, herd, peers) {
+    var name = typeof host === "string" ? host : "";
+    if (!name) return "unknown";
+    if (Array.isArray(peers)) {
+      for (var i = 0; i < peers.length; i++) {
+        var peer = peers[i];
+        if (peer && peer.name === name) {
+          return peer.state === "unreachable" ? "unreachable" : "known";
+        }
+      }
+    }
+    if (Array.isArray(herd)) {
+      for (var j = 0; j < herd.length; j++) {
+        if (herd[j] && herd[j].host === name) return "known";
+      }
+    }
+    return "unknown";
+  }
+  /* @mux-pure-end */
+
   var spModel = spacesSwitchModel();
+  var muxCaps = muxCapsModel();
+  /* PN-09 S1/S2: the sheet-open /state snapshot of the active mux
+   * (children reachability + declared capabilities). Absent until the
+   * first fetch answers — the sheet then claims nothing. */
+  var lastMuxState = null;
   var convSpacesEl = null;
   var convSpacesBody = null;
 
@@ -488,6 +587,76 @@
       .then(renderSpaces)
       .catch(function () { /* keep the last render */ });
   }
+
+  /* ---------------- PN-09 S1: the mux explanation note ----------------
+   * The conversation sheet answers to the operator LOOKING at it, so
+   * the mux's own facts ride the SAME on-open discipline as the spaces
+   * section: one /state read per open, never a boot-time or polled
+   * fetch. The note is an EXPLANATION, not an error: the localized
+   * "what this multiplexer cannot do" lines derived from the declared
+   * capabilities, shown only when there is something to say. */
+
+  var convMuxEl = null;
+  var convMuxTitle = null;
+  var convMuxBody = null;
+
+  function ensureMuxNote() {
+    if (convMuxEl) return;
+    /* The spaces section is created first so the note always sits
+     * AFTER it, whatever order the two on-open fetches answer in. */
+    ensureSpacesSection();
+    convMuxEl = document.createElement("div");
+    convMuxEl.id = "conv-mux";
+    convMuxEl.style.cssText =
+      "flex:0 0 auto;padding:10px 14px;border-bottom:1px solid var(--line);display:none;";
+    convMuxTitle = document.createElement("div");
+    convMuxTitle.style.cssText =
+      "font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;";
+    convMuxEl.appendChild(convMuxTitle);
+    convMuxBody = document.createElement("div");
+    convMuxBody.style.cssText = "margin-top:6px;";
+    convMuxEl.appendChild(convMuxBody);
+    convList.parentNode.insertBefore(convMuxEl, convList);
+  }
+
+  function renderMuxNote(mux) {
+    ensureMuxNote();
+    var notes = muxCaps.notes(mux);
+    if (!notes.length) {
+      /* An older server, a fully-capable mux, or no capability facts:
+       * nothing is rendered and nothing breaks (S1). */
+      convMuxEl.style.display = "none";
+      return;
+    }
+    var name = mux && typeof mux.name === "string" && mux.name ? mux.name : "";
+    convMuxTitle.textContent = t("mux.active", { name: name });
+    while (convMuxBody.firstChild) {
+      convMuxBody.removeChild(convMuxBody.firstChild);
+    }
+    for (var i = 0; i < notes.length; i++) {
+      var line = document.createElement("div");
+      line.style.cssText =
+        "padding:2px 0;font-size:var(--fs-sm);color:var(--muted);font-style:italic;";
+      /* Text node only: note keys are this file's own closed vocabulary. */
+      line.textContent = t(notes[i]);
+      convMuxBody.appendChild(line);
+    }
+    convMuxEl.style.display = "";
+  }
+
+  function refreshMux() {
+    readFetch("/state")
+      .then(function (resp) { return resp.json(); })
+      .then(function (body) {
+        lastMuxState = body && typeof body === "object" &&
+          body.mux && typeof body.mux === "object" ? body.mux : null;
+        renderMuxNote(lastMuxState);
+        /* The snapshot may name (or clear) an unreachable child: the
+         * informational rows re-key through the ordinary render. */
+        safeRender("herd", renderHerd, lastHerd, lastPeers);
+      })
+      .catch(function () { /* keep the last render, like refreshSpaces */ });
+  }
   /* ---------------- herd + selected agent ---------------- */
 
   function effectiveSelected(herd) {
@@ -579,9 +748,13 @@
     return used ? used + "/" + limit : limit;
   }
 
-  /* Small Spanish label for a sheet row's status pill (idle hides it). */
+  /* Small Spanish label for a sheet row's status pill (idle hides it).
+   * PN-09 S2: a dead mux child's panes arrive "unreachable"
+   * (mux/composite.py) and get their own localized entry — the raw
+   * English string is never painted. */
   var AGENT_STATUS_TEXT = {
-    working: "status.working", blocked: "status.blocked", done: "status.done", error: "status.error"
+    working: "status.working", blocked: "status.blocked", done: "status.done", error: "status.error",
+    unreachable: "status.unreachable"
   };
 
   /* A pane whose last turn ended on an error (agent_error from /herd)
@@ -727,8 +900,16 @@
         })(id));
       }
       var status = displayStatus(agent);
+      /* PN-09 S2: an unreachable pane names its dead child when the
+       * evidence exists (the pane id's origin prefix, or the mux
+       * snapshot's unreachable child) — «sin conexión (tmux)». No
+       * evidence, no suffix: a name is never guessed. */
+      var chipChild = status === "unreachable"
+        ? muxChildOf(agent.pane_id, lastMuxState) : "";
       var statusText = status && status !== "idle"
-        ? (AGENT_STATUS_TEXT[status] ? t(AGENT_STATUS_TEXT[status]) : status) : "";
+        ? (AGENT_STATUS_TEXT[status]
+          ? t(AGENT_STATUS_TEXT[status]) + (chipChild ? " (" + chipChild + ")" : "")
+          : status) : "";
       var dotCls = "st " + status;
       var ariaNow = id === effective ? "true" : "false";
       var dotNode = el.firstChild;
@@ -821,6 +1002,23 @@
         if (rowById[paneRowId(herd[i])]) ordered.push(rowById[paneRowId(herd[i])]);
       }
     }
+    /* PN-09 S2: a dead mux child is named the same way an unreachable
+     * crew peer is — one informational row with a plain explanation,
+     * never a silent absence. The evidence rides the sheet-open /state
+     * snapshot; with no snapshot yet (or an older server) nothing is
+     * claimed and no row renders. */
+    if (lastMuxState && Array.isArray(lastMuxState.children)) {
+      for (i = 0; i < lastMuxState.children.length; i++) {
+        var muxChild = lastMuxState.children[i];
+        if (muxChild && muxChild.name && muxChild.reachable === false) {
+          ordered.push(headNode(
+            "mux-child:" + muxChild.name, "conv-peer",
+            muxChild.name + " \u00b7 " + t("herd.mux_child_unreachable")
+          ));
+        }
+      }
+    }
+
     /* Unreachable crew peers land AFTER every pane: an informational
      * header row naming the machine, never a silent absence and never a
      * phantom selectable pane (T1/S1). Reachable peers are already
@@ -938,6 +1136,9 @@
       applyVoiceSwitch: applyVoiceSwitch,
       refreshHerd: refreshHerd,
       refreshSpaces: refreshSpaces,
+      refreshMux: refreshMux,
+      herdKnownGet: herdKnownGet,
+      hostState: hostState,
       blockedAgents: blockedAgents,
       herdEntry: herdEntry,
       herdRowMatches: herdRowMatches,

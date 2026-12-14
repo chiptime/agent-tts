@@ -535,6 +535,8 @@
     .conv-row .st.blocked { color: var(--danger); }
     .conv-row .st.done    { color: var(--accent); }
     .conv-row .st.error   { color: var(--danger); }
+    /* PN-09 S2: a dead mux child's pane — its own unreachable class. */
+    .conv-row .st.unreachable { color: var(--danger); }
     .cr-main {
       flex: 1;
       min-width: 0;
@@ -620,6 +622,8 @@
     .cr-status.blocked { color: var(--danger); }
     .cr-status.done    { color: var(--accent); }
     .cr-status.error   { color: var(--danger); }
+    /* PN-09 S2: the unreachable chip («sin conexión (tmux)»). */
+    .cr-status.unreachable { color: var(--danger); }
     .cr-check { flex: 0 0 auto; color: var(--accent); font-weight: 800; }
     .conv-row.current {
       /* 2px inset accent rail marks the current conversation. */

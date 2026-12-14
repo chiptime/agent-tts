@@ -77,6 +77,7 @@
     "status.blocked": "bloqueado",
     "status.done": "listo",
     "status.error": "error",
+    "status.unreachable": "sin conexión",
     "status.error_title": "se detuvo por un error: {message}",
 
     /* ---- reply composer ---- */
@@ -309,6 +310,20 @@
     "spaces.focus_failed": "No se pudo cambiar de espacio — prueba otra vez",
     "spaces.unsupported": "El multiplexer activo ({names}) no maneja espacios de herdr",
 
+    /* ---- mux explanation + dead child (PN-09 S1/S2) ---- */
+    "mux.active": "Multiplexer activo: {name}",
+    "mux.no_pane_grid": "Este multiplexer no puede listar los paneles",
+    "mux.no_ansi_screen": "Sin lectura de pantalla: el espejo en vivo no está disponible para estos paneles",
+    "mux.no_scrollback": "Sin historial: este multiplexer no puede leer el scrollback del terminal",
+    "mux.no_prompt_submit": "Sin envío de prompts: el compositor no puede escribir en estos paneles",
+    "mux.no_keys": "Sin teclas: los diálogos no pueden responder con teclas aquí",
+    "mux.no_tabs": "Sin sesiones nuevas: este multiplexer no puede crear pestañas",
+    "mux.no_agent_start": "Sin arranque de agentes: no puede iniciar agentes en estos paneles",
+    "mux.no_agent_detection": "Sin estados de agente: los indicadores trabajando/bloqueado no están disponibles aquí",
+    "mux.no_session_ref": "Sin referencia de sesión estable para estos paneles",
+    "herd.mux_child_unreachable": "sin conexión — el multiplexer no responde",
+    "herd.host_prefix": "[{host}] ",
+
     /* ---- new session sheet (parity-f7c S1) ---- */
     "newsession.aria": "Nueva sesión",
     "newsession.title": "Nueva sesión",
@@ -525,6 +540,9 @@
     "push.test_none": "No se envió nada — ¿hay otro dispositivo suscrito?",
     "push.test_failed": "La prueba no llegó al brain — sin conexión",
     "push.gate_gone": "Esa aprobación ya no está activa — quizá fue resuelta o caducó.",
+    "push.host_unknown": "El host «{host}» no está en tu crew — no se abrió la conversación.",
+    "push.host_unreachable": "El host «{host}» está sin conexión — no se abrió la conversación.",
+    "push.host_unverified": "No se pudo verificar el host «{host}» — no se abrió la conversación.",
     "push.prefs_title": "Qué notificar",
     "push.prefs_hint": "Los cambios se aplican en este dispositivo.",
     "push.kind_blocked": "Bloqueado",
