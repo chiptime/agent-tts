@@ -218,6 +218,12 @@ test("markup stripping never un-flags a base-visible pattern (PN-35 verifier rou
   // raw half because the base read a quote as the boundary char.
   assert.ok(isDestructiveInput("cmd > '/dev/null<tag>'").includes("redirect"));
   assert.ok(isDestructiveInput("echo mkfs'x").includes("mkfs"));
+  // the verdict is never lost, but the reason can sharpen: the base
+  // answered sudo, the stripped view exposes the more specific rm rule
+  assert.ok(
+    isDestructiveInput("sudo x; <b>rm</b> -rf build").includes("rm -r"),
+    "rule priority spans the markup views",
+  );
   // and the stripped views still catch the evasions around them
   assert.ok(isDestructiveInput("<img src=x>rm -rf build").includes("rm -r"));
   assert.strictEqual(isDestructiveInput("grep -r \"<div>\" src/"), null);

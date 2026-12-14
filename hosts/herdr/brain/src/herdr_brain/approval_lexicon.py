@@ -511,11 +511,13 @@ def destructive_text_reason(text: str):
     if not isinstance(text, str) or not text:
         return None
     # Views: the RAW text first, then the two markup-stripped views.
-    # Raw first keeps every base-visible verdict and reason exactly
-    # (markup stripping rewrites operands — a quoted path like
-    # '/dev/null<tag>' must still flag as the base did); the stripped
-    # views only ever ADD flags for inputs the base missed. Rule
-    # priority spans all three views, mirroring destructive.js.
+    # Raw first keeps every base-visible VERDICT (markup stripping
+    # rewrites operands — a quoted path like '/dev/null<tag>' must
+    # still flag as the base did); the stripped views only ever ADD
+    # flags. The REASON can sharpen: a stripped view may expose a more
+    # specific rule (sudo x; <b>rm</b> -rf build answers as the rm,
+    # per rule priority). Rule priority spans all three views,
+    # mirroring destructive.js.
     segment_lists: list[list[str]] = []
     for view in (text, _strip_markup(text, " "), _strip_markup(text, "")):
         for segment in _split_segments(view):

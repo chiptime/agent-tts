@@ -319,11 +319,13 @@
   /* Returns the reason of the first rule that fires on any segment of
    * any view of the text, or null when none does (non-strings are
    * never destructive). Views: the RAW text first, then the two
-   * markup-stripped views. Raw first keeps every base-visible verdict
-   * and reason exactly (markup stripping rewrites operands — a quoted
-   * path like '/dev/null<tag>' must still flag as the base did), the
-   * stripped views only ever ADD flags for inputs the base missed.
-   * Rule priority spans all three views. */
+   * markup-stripped views. Raw first keeps every base-visible VERDICT
+   * (markup stripping rewrites operands — a quoted path like
+   * '/dev/null<tag>' must still flag as the base did); the stripped
+   * views only ever ADD flags. The REASON can sharpen: a stripped
+   * view may expose a more specific rule (sudo x; <b>rm</b> -rf build
+   * answers as the rm, per rule priority). Rule priority spans all
+   * three views. */
   function isDestructiveInput(text) {
     if (typeof text !== "string" || !text) return null;
     var views = [text, stripMarkup(text, " "), stripMarkup(text, "")];

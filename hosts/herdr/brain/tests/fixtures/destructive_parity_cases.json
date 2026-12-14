@@ -59,6 +59,7 @@
     { "id": "redirect-devnull-uppercase-spaced", "family": "redirect", "text": "cmd > /DEV/NULL", "expect": "flagged", "note": "PN-35 verifier regression pin: the standalone-operator target stays case-sensitive bare(), never canonicalized" },
     { "id": "redirect-quoted-path-with-tag", "family": "markup", "text": "cmd > '/dev/null<tag>'", "expect": "flagged", "note": "PN-35 verifier regression pin 2: markup stripping must not rewrite a quoted path operand into the /dev/null exemption — the RAW view keeps the base verdict (the path /dev/null<tag> is not /dev/null)" },
     { "id": "mkfs-quoted-glued-letter", "family": "quoting", "text": "echo mkfs'x", "expect": "flagged", "note": "PN-35 verifier regression pin 3: the base read the quote as the mkfs boundary char; the mkfs rule keeps the raw bare() half so the flag survives canonicalization" },
+    { "id": "markup-sharpened-reason-over-segments", "family": "markup", "text": "sudo x; <b>rm</b> -rf build", "expect": "flagged", "note": "PN-35 verifier documentation pin: base answered sudo, PN-35 answers the more specific rm -r — the flag is kept, the reason sharpens per rule priority spanning all views" },
     { "id": "redirect-stdout-devnull", "family": "redirect", "text": "cmd >/dev/null" },
     { "id": "redirect-relative-out", "family": "lookalike-benign", "text": "echo hi > out.txt" },
     { "id": "redirect-relative-append-deep", "family": "lookalike-benign", "text": "echo hi >> log/out.txt" },
