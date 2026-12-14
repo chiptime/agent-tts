@@ -11,7 +11,7 @@ trap 'rm -rf "$SANDBOX_ROOT"' EXIT
 
 sandbox_setup() {
   SANDBOX="$SANDBOX_ROOT/$1"
-  mkdir -p "$SANDBOX/data/herdr-tts/venv/bin" "$SANDBOX/config/herdr-tts" "$SANDBOX/state/herdr-tts"
+  mkdir -p "$SANDBOX/data/herdr-tts/venv/bin" "$SANDBOX/config/herdr-tts" "$SANDBOX/state/herdr-tts" "$SANDBOX/watchlocks"
   STUB_LOG="$SANDBOX/stub.log"
   cat > "$SANDBOX/data/herdr-tts/venv/bin/python" <<'STUB'
 #!/usr/bin/env bash
@@ -35,6 +35,10 @@ in_host() {
   HERDR_TTS_SUPERVISOR_STOP_FILE="$SANDBOX/state/herdr-tts/daemon-supervisor.stop" \
   HERDR_TTS_DAEMON_LOG="$SANDBOX/state/herdr-tts/daemon.log" \
   HERDR_TTS_AUDIO_RETENTION_DAYS="${HERDR_TTS_AUDIO_RETENTION_DAYS:-0}" \
+  HERDR_TTS_LOCK_FILE="$SANDBOX/engine.lock" \
+  HERDR_TTS_PID_FILE="$SANDBOX/engine.pid" \
+  HERDR_TTS_IPC_SOCKET="$SANDBOX/engine.sock" \
+  HERDR_TTS_WATCHER_LOCK_DIR="$SANDBOX/watchlocks" \
   bash -c 'HOST="$1"; shift; ARGS=("$@"); set --; source "$HOST/bin/herdr-tts"; set -- "${ARGS[@]}"; '"$snippet" \
     _ "$REPO_HOST_DIR" "$@"
 }
@@ -126,6 +130,70 @@ case__daemon_audio_prune_throttled() {
   local count3
   count3="$(grep -c 'audio_store.prune_expired' "$STUB_LOG")"
   [[ "$count3" -eq 2 ]] || return 1
+}
+
+# ── PN-38: stop_audio must not touch the watcher fleet ──
+# Root cause of duplicated announcements: stop_audio ran
+# `pkill -f "herdr agent wait"` + removed the watcher liveness locks on
+# EVERY audio stop (speak/play), so the run_daemon sweep respawned a
+# second watch_agent_pane per pane and both watchers announced the next
+# pane event (the gate's debounce has no cross-process lock).
+case__stop_audio_spares_watchers_and_locks() {
+  sandbox_setup stop_spares_watchers
+  # Stub the herdr CLI so notify_herdr stays local (no desktop/ntfy side effects).
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/herdr"
+  chmod +x "$SANDBOX/bin/herdr"
+
+  # A live watcher waiter: cmdline matches the historic pkill pattern,
+  # like the real `herdr agent wait` child of a watch_agent_pane subshell.
+  bash -c 'exec -a "herdr agent wait 99:1 --until done" sleep 60' &
+  local waiter_pid=$!
+  # A watcher subshell (any live pid) recorded in its liveness lock.
+  sleep 60 &
+  local watcher_pid=$!
+  printf '%s\n' "$watcher_pid" > "$SANDBOX/watchlocks/herdr-tts-watcher-99_1.lock"
+
+  # Engine playback state the stop must still clear (stop semantics kept).
+  sleep 60 &
+  local engine_pid=$!
+  printf '%s\n' "$engine_pid" > "$SANDBOX/engine.pid"
+  : > "$SANDBOX/engine.lock"
+
+  PATH="$SANDBOX/bin:$PATH" in_host 'stop_audio >/dev/null' || {
+    kill "$waiter_pid" "$watcher_pid" "$engine_pid" 2>/dev/null || true
+    return 1
+  }
+
+  local failed=0
+  # 1. The watcher liveness lock SURVIVES (the sweep must not respawn).
+  [[ -f "$SANDBOX/watchlocks/herdr-tts-watcher-99_1.lock" ]] || failed=1
+  # 2. The recorded watcher subshell is still alive.
+  kill -0 "$watcher_pid" 2>/dev/null || failed=1
+  # 3. The waiting child was not pkilled.
+  kill -0 "$waiter_pid" 2>/dev/null || failed=1
+  # 4. Engine stop semantics preserved: pidfile + lock cleared, engine TERM'd.
+  [[ ! -e "$SANDBOX/engine.pid" && ! -e "$SANDBOX/engine.lock" ]] || failed=1
+
+  kill "$waiter_pid" "$watcher_pid" "$engine_pid" 2>/dev/null || true
+  return $failed
+}
+
+case__stop_audio_has_no_watcher_cleanup() {
+  # Structural pin (same trust level as the sibling event gates): the
+  # audio-stop path never reaps watchers or sweeps their locks; only the
+  # daemon-exit cleanup owns watcher reaping. Comment lines are stripped:
+  # the pin asserts executable code, not prose.
+  local body cleanup_body
+  body="$(sed -n '/^stop_audio() {/,/^}/p' "$REPO_HOST_DIR/bin/herdr-tts" | sed '/^\s*#/d')"
+  ! grep -q 'herdr agent wait' <<<"$body" || return 1
+  ! grep -q 'herdr-tts-watcher' <<<"$body" || return 1
+
+  cleanup_body="$(sed -n '/^  cleanup() {/,/^  }$/p' "$REPO_HOST_DIR/bin/herdr-tts")"
+  grep -q 'herdr agent wait' <<<"$cleanup_body" || return 1
+  grep -q 'herdr-tts-watcher' <<<"$cleanup_body" || return 1
+  # The sweep builds locks through the shared helper (env-overridable dir).
+  grep -q 'watcher_lock_file' "$REPO_HOST_DIR/bin/herdr-tts" || return 1
 }
 
 main() {
