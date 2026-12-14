@@ -181,5 +181,69 @@ and dispositions:
 - S4 concern resolved by the S5 fix (operand canonicalization was the
   concrete case).
 
-Recheck of the blockers (same verifier session, resumed, after
-0aa5eba): pending — filled below.
+Recheck round 1 (same verifier session, resumed, after 0aa5eba):
+redirect regression RESOLVED, JS/Python divergence RESOLVED, S1
+disposition ACCEPTED — but it surfaced a second regression in the same
+family: markup stripping rewrote a quoted path operand
+(`cmd > '/dev/null<tag>'` lost its base redirect flag) and the mkfs
+rule lost the base's quote-as-boundary match (`echo mkfs'x`).
+Confirmed with base-vs-new probes before touching anything. Fix
+(commit 0e0b5a8): the RAW text is the FIRST classification view in
+both twins — every base-visible verdict is kept by construction and
+the stripped views only ever ADD flags — and the mkfs rule is a union
+of raw bare() and canon() matches. Adversarial differential (14
+hostile inputs, base vs new, both engines): zero flagged->benign
+flips, parity intact. Corpus pins `redirect-quoted-path-with-tag` and
+`mkfs-quoted-glued-letter` added.
+
+Recheck round 2 (same verifier session, after 0e0b5a8): all blockers
+RESOLVED; **overall pass**. One documentation concern: the raw-first
+comment claimed reason preservation too — a stripped view can sharpen
+the REASON by exposing a more specific rule (`sudo x; <b>rm</b> -rf
+build`: base answered sudo, PN-35 answers rm -r; the flag is kept,
+per the spec's own rule priority). Confirmed by probe; comments
+corrected in both twins, corpus case `markup-sharpened-reason-over-segments`
+and a JS reason pin added, digest re-pinned (commit f6f85e1).
+
+### Final verifier verdict per S#
+
+- S1 pass (with the accepted deliberate boundary: markup fragments
+  INSIDE one word, `x<b>r</b>m`, are not reconstructed — no
+  shell-executable nor human-readable command exists in such input;
+  reported to the lead for the record).
+- S2 pass (benign angle brackets pinned in both languages; the
+  `r<String>m` glue is an intended catch — tags do not render).
+- S3 pass (balanced quote concatenation flagged shell-faithfully;
+  unbalanced quotes flagged conservatively, documented).
+- S4 pass (13-letter Cyrillic map, post-lowercase, identical in both
+  engines; look-alike protection preserved).
+- S5 pass (equivalence + corpus + JS pins + RED/GREEN evidence + docs;
+  zero flagged->benign flips vs base, structurally guaranteed by the
+  raw-first view and adversarially sampled).
+- S6 pass (allowed surfaces only; card, no-censoring rule and i18n
+  untouched; digest matches final bytes).
+
+Independent verifier overall: **pass** (round 2, 2026-12-14).
+
+### Final verification (exact final HEAD f6f85e1)
+
+- parity suite: **165 passed**.
+- `node --test tests/js/`: **998 tests, 998 pass, 0 fail**.
+- karaoke harness (own process): **12 passed** (digest
+  `c08b3cbb355dc732575cdf87c477b23374fbfe102ba0260dd8153f6e09cc07c1`).
+- unit/API suite: **5984 passed, 2 skipped, 1 warning in 174.71s**.
+- adversarial base-vs-new differential: 81 corpus + 14 hostile inputs,
+  zero flagged->benign flips, parity intact everywhere.
+
+Commits: 11a26c1 fix + corpus/tests, fa5cde1 docs + digest,
+0aa5eba redirect case-sensitivity, 0e0b5a8 raw-first view +
+mkfs union, f6f85e1 comment qualification + pins. Branch
+`fix/pn-35-destructive-guard-evasion`, 5 commits ahead of the base,
+worktree clean, no merge, no push.
+
+Scratch paths for the lead: `/tmp/pn35-PC5RyM` (removed by me — /tmp
+was full from other sessions' leftovers, none touched),
+`/dev/shm/pn35-5NULbL`, `/dev/shm/pn35-MIzrC8` and siblings
+`/dev/shm/pn35-*` (test isolation; /dev/shm was also wiped externally
+mid-session once — recreated as needed; leftovers may or may not
+exist for the lead to remove).
