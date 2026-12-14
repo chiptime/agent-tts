@@ -4463,7 +4463,14 @@ daemon_takeover() {
       # arm the stop flag BEFORE the kill (it consumes the flag and exits).
       { : > "$SUPERVISOR_STOP_FLAG"; } 2>/dev/null || true
       kill "$old_pid" 2>/dev/null || true
-      sleep 0.3
+      # PN-40: wait for the old daemon to be GONE before writing ours. Its
+      # EXIT cleanup removes $DAEMON_PID_FILE, so a write while it is still
+      # dying can be deleted by that late rm — a live daemon left with no
+      # pid file, and the brain's /health probe (which reads exactly this
+      # file) reports degraded while the daemon is alive. The blind 0.3s
+      # grace lost that race under load; daemon_wait_gone (zombie-aware,
+      # ~2s budget) orders our write strictly after the old cleanup.
+      daemon_wait_gone "$old_pid" || true
     fi
   fi
   printf '%s\n' "$$" > "$DAEMON_PID_FILE"
