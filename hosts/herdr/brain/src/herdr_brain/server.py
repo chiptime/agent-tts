@@ -548,6 +548,14 @@ _VERSIONED_REFS = (
     # cached cache-first by sw.js under a stable URL (L55), so a page
     # still controlled by the previous worker would serve the OLD helper.
     ('src="/palette.js"', 'src="/palette.js?v={v}"'),
+    # PN-22: the three app.js partitions load BEFORE app.js (index.html
+    # script order: call-engine, cockpit, herd-sheet). app.js creates them
+    # with injected deps at boot, so a stale cached module next to a NEW
+    # app.js means a factory or api member that does not exist — the same
+    # L55 mixed-shell failure consult.js and dock.js are stamped against.
+    ('src="/call-engine.js"', 'src="/call-engine.js?v={v}"'),
+    ('src="/cockpit.js"', 'src="/cockpit.js?v={v}"'),
+    ('src="/herd-sheet.js"', 'src="/herd-sheet.js?v={v}"'),
     ('src="/mermaid.min.js"', 'src="/mermaid.min.js?v={v}"'),
     ('src="/mermaid-viewer.js"', 'src="/mermaid-viewer.js?v={v}"'),
     # herd-group.js loads BEFORE app.js (same reason as consult.js): the

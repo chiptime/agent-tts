@@ -21,8 +21,10 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
+/* PN-22 phase 1: the herd render moved verbatim into herd-sheet.js —
+ * this read is the moved import path, nothing else changed. */
 const appSrc = fs.readFileSync(
-  path.join(__dirname, "../../src/herdr_brain/static/app.js"), "utf8");
+  path.join(__dirname, "../../src/herdr_brain/static/herd-sheet.js"), "utf8");
 
 function fnBody(source, name) {
   const start = source.indexOf("function " + name + "(");

@@ -21,8 +21,10 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 
+/* PN-22 phase 1: the tab wiring moved verbatim into cockpit.js — this
+ * read is the moved import path, nothing else changed. */
 const appSrc = fs.readFileSync(
-  path.join(__dirname, "../../src/herdr_brain/static/app.js"), "utf8");
+  path.join(__dirname, "../../src/herdr_brain/static/cockpit.js"), "utf8");
 const htmlSrc = fs.readFileSync(
   path.join(__dirname, "../../src/herdr_brain/static/index.html"), "utf8");
 

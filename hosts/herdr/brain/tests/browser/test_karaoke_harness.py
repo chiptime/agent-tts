@@ -182,7 +182,12 @@ EXPECTED_DIGESTS = {
     # .dock-marked/.dock-danger/.dock-confirm dock styles; both i18n
     # gain dock.marked_confirm_title / dock.marked_danger_title /
     # dock.confirm_reason. /, /dock.js and both i18n re-pinned.
-    "/": "20187810b8f73e48c341c48d1f86a73b007016b989491f42d29c5370c0ecebb8",
+    # PN-22 phase 1 (appjs partition, cockpit): the cockpit view moved
+    # verbatim into cockpit.js (tabs/glance/terminal/files/history),
+    # loaded before app.js and added to the offline shell; "/" (the new
+    # script tag), "/app.js" (module creation + glue only) and the new
+    # "/cockpit.js" re-pinned.
+    "/": "4ad765d7985b05d3c47fe4e566c6206ac537c3ea3522f50efe25094304a11563",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -259,7 +264,19 @@ EXPECTED_DIGESTS = {
     # card styles ride index.html, and app.js boot-injects confirm.js
     # (no index tag: the offline-shell pin keeps index-referenced
     # assets inside sw.js's SHELL precache, untouched per S6).
-    "/app.js": "64453ef9e77599833e95a65e2e8ed6e4194621e7e217cb76de200530c20bfb12",
+    "/app.js": "11edab07fd96988e6696c6e668be0a13e986bd0aa1b0139d5625860a8f4a7de7",
+    # PN-22 phase 1: the cockpit view module itself (extracted verbatim
+    # from app.js; behaviour byte-identical, deps injected).
+    "/cockpit.js": "014d8d1ae36ea61e30e9b845522b715acfa587521be6143f8d1e9aa463ae1e73",
+    # PN-22 phase 1: the herd sheet module itself (conversation sheet +
+    # herd render + adaptive rail pure block + Espacios), extracted
+    # verbatim; the rail/spaces/crew-herd JS suites re-point here.
+    "/herd-sheet.js": "f3155ba5324cee4fe8d7599abcea1ecfaac0450ee5ba6ab0331e977d3171827a",
+    # PN-22 phase 1: the call engine module itself (call state machine,
+    # pill/strip render, drawer, audio queue + karaoke, voice engines,
+    # barge-in, ask pipeline, voice diag), extracted verbatim; the
+    # speech/announce-wiring/header-new-dedup JS suites re-point here.
+    "/call-engine.js": "ec708314c5bd8036c291cc536fc050b62aebe9e75eec90307d1fe3f506156bf3",
     "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
     "/push.js": "c114b764e69f2c23ccb8a32bb637b608903d9625d296c9034f8e3d5b17956d09",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",

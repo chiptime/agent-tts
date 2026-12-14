@@ -49,7 +49,9 @@ test("the page listens for the worker's brain-open-pane message", () => {
   assert.ok(appSrc.includes('data.type !== "brain-open-pane"'),
     "the serviceWorker message listener filters brain-open-pane");
   assert.ok(
-    appSrc.includes("if (!lastHerd.length || herdEntry(target)) selectAgent(target);"),
+    /* PN-22 phase 1: lastHerd moved into herd-sheet.js; the handler reads
+     * it through the module accessor. Same guard, same strictness. */
+    appSrc.includes("if (!HerdSheetUI.lastHerdGet().length || herdEntry(target)) selectAgent(target);"),
     "a pane switch only applies when the herd knows the pane (or has not " +
     "loaded yet) — a stale notification cannot hijack the shared selection");
 });
@@ -102,7 +104,9 @@ test("the gate link rides the shared-context boot, before refreshState", () => {
 });
 
 test("the boot uses recoverGate for the requested gate id", () => {
-  const call = appSrc.indexOf("recoverGate(gateId, sessionId)");
+  /* PN-22 phase 1: the shared call identity is engine-owned now; the
+   * same call reads it through the module accessor. Same guard. */
+  const call = appSrc.indexOf("recoverGate(gateId, CallEngineUI.sessionIdGet())");
   assert.ok(call !== -1, "openGateDeepLink calls approvalFlow.recoverGate");
   const honest = appSrc.indexOf("push.gate_gone");
   assert.ok(honest !== -1, "the honest localized message key is wired");

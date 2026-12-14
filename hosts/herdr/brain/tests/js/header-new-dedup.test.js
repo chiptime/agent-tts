@@ -20,6 +20,10 @@ const appSrc = fs.readFileSync(
   path.join(__dirname, "../../src/herdr_brain/static/app.js"), "utf8");
 const htmlSrc = fs.readFileSync(
   path.join(__dirname, "../../src/herdr_brain/static/index.html"), "utf8");
+/* PN-22 phase 1: the #call-new wiring moved verbatim into call-engine.js
+ * (the #conv-new wiring below still lives in app.js). */
+const engineSrc = fs.readFileSync(
+  path.join(__dirname, "../../src/herdr_brain/static/call-engine.js"), "utf8");
 
 /* The conversation sheet slice isolates #conv-new so the entry point is
  * pinned where it belongs, not merely somewhere in the document. */
@@ -56,9 +60,9 @@ test("#conv-new opens the launch sheet, never a POST /reset", () => {
 test("the mid-call reset/fresh-call flow survives on #call-new", () => {
   assert.ok(htmlSrc.includes('id="call-new"'),
     "the drawer-head Nueva llamada button must stay");
-  const callAt = appSrc.indexOf("callNewBtn.addEventListener");
+  const callAt = engineSrc.indexOf("callNewBtn.addEventListener");
   /* +30 skips this very `callNewBtn.addEventListener` occurrence. */
-  const callSlice = appSrc.slice(callAt, appSrc.indexOf("addEventListener", callAt + 30));
+  const callSlice = engineSrc.slice(callAt, engineSrc.indexOf("addEventListener", callAt + 30));
   assert.ok(callSlice.includes('"/reset"'),
     "the fresh-call path must still POST /reset (it is now the ONLY reset trigger)");
   assert.ok(callSlice.includes("startCall()"),

@@ -16,6 +16,11 @@ const Speech = require("../../src/herdr_brain/static/speech.js");
 
 const STATIC = path.join(__dirname, "../../src/herdr_brain/static");
 const appSrc = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
+/* PN-22 phase 1: the ask pipeline, the audio playback queue (stopAudio,
+ * onAudioEnded, handlePlayFailure, enqueueAudio, segmentPlayer) and the
+ * call teardown moved verbatim into call-engine.js — the reads below that
+ * name it are the moved import path; openEvents/pendingStore stay in app.js. */
+const engineSrc = fs.readFileSync(path.join(STATIC, "call-engine.js"), "utf8");
 const indexSrc = fs.readFileSync(path.join(STATIC, "index.html"), "utf8");
 
 /* ---- doubles ---------------------------------------------------------- */
@@ -816,11 +821,11 @@ test("late continuations after a stop or restart never touch the new state", asy
 /* ---- app.js wiring (shape pins; behavior is E2E territory) --------------- */
 
 test("wiring: ask() mints the identity before /ask and sends it in the body", () => {
-  const match = /function ask\s*\(\s*text(?:\s*,\s*opts)?\s*\)/.exec(appSrc);
+  const match = /function ask\s*\(\s*text(?:\s*,\s*opts)?\s*\)/.exec(engineSrc);
   assert.ok(match, "ask must accept the turn text");
   const start = match.index;
-  const end = appSrc.indexOf("speech recognition: browser engine");
-  const region = appSrc.slice(start, end);
+  const end = engineSrc.indexOf("speech recognition: browser engine");
+  const region = engineSrc.slice(start, end);
   assert.ok(region.includes("speechCtl.begin(sessionId)"));
   assert.ok(/requestAsk\([\s\S]*?speech:\s*speech[\s\S]*?\)/.test(region),
     "the minted fields ride Consult.requestAsk into the /ask body");
@@ -835,9 +840,9 @@ test("wiring: ask() mints the identity before /ask and sends it in the body", ()
 });
 
 test("wiring: stopAudio cancels server-side, purges by id, lets foreign audio continue", () => {
-  const start = appSrc.indexOf("function stopAudio()");
-  const end = appSrc.indexOf("function onAudioError()");
-  const region = appSrc.slice(start, end);
+  const start = engineSrc.indexOf("function stopAudio()");
+  const end = engineSrc.indexOf("function onAudioError()");
+  const region = engineSrc.slice(start, end);
   assert.ok(region.includes("segmentPlayer.stop()"),
     "a streamed job stops polling when the user stops the audio");
   assert.ok(region.includes("speechCtl.cancel()"));
@@ -854,12 +859,12 @@ test("wiring: stopAudio cancels server-side, purges by id, lets foreign audio co
 });
 
 test("wiring: enqueueAudio tags items; ended/failure release ONLY legacy items", () => {
-  assert.ok(appSrc.includes("speechRequestId: speechRequestId || null"));
-  assert.ok(appSrc.includes('seq: typeof seq === "number" ? seq : null'),
+  assert.ok(engineSrc.includes("speechRequestId: speechRequestId || null"));
+  assert.ok(engineSrc.includes('seq: typeof seq === "number" ? seq : null'),
     "segment items keep their seq through the backwards-compatible signature");
-  assert.ok(appSrc.includes("enqueueAudio(item.url, null, item.speechRequestId, item.seq)"),
+  assert.ok(engineSrc.includes("enqueueAudio(item.url, null, item.speechRequestId, item.seq)"),
     "the player's enqueue hook feeds the same sequential queue");
-  assert.ok(appSrc.includes("segmentPlayer.onEnded(finished.seq)"),
+  assert.ok(engineSrc.includes("segmentPlayer.onEnded(finished.seq)"),
     "a finished segment advances the ack watermark");
 
   /* Identity lifetime (VS2 remediation, PRD01 FR-02/T2/T6): onAudioEnded
@@ -867,10 +872,10 @@ test("wiring: enqueueAudio tags items; ended/failure release ONLY legacy items",
    * and the seq branch NEVER releases: the segment player owns the
    * identity until a terminal status, or a mid-stream stop could neither
    * POST the cancel nor purge by id. */
-  const endedStart = appSrc.indexOf("function onAudioEnded()");
-  const endedEnd = appSrc.indexOf("function stopAudio()");
+  const endedStart = engineSrc.indexOf("function onAudioEnded()");
+  const endedEnd = engineSrc.indexOf("function stopAudio()");
   assert.ok(endedStart !== -1 && endedEnd !== -1, "onAudioEnded region not found");
-  const endedRegion = appSrc.slice(endedStart, endedEnd);
+  const endedRegion = engineSrc.slice(endedStart, endedEnd);
   assert.ok(
     /if \(finished && finished\.seq === null\) \{\s*speechCtl\.release\(finished\.speechRequestId\);\s*\}/.test(endedRegion),
     "the ended release is gated to legacy (no-seq) items only");
@@ -881,10 +886,10 @@ test("wiring: enqueueAudio tags items; ended/failure release ONLY legacy items",
 
   /* Same split on the shared play-failure handler (onAudioError routes
    * announcement failures here; everything else runs onAudioEnded). */
-  const failStart = appSrc.indexOf("function handlePlayFailure(item)");
-  const failEnd = appSrc.indexOf("function onAudioEnded()");
+  const failStart = engineSrc.indexOf("function handlePlayFailure(item)");
+  const failEnd = engineSrc.indexOf("function onAudioEnded()");
   assert.ok(failStart !== -1, "handlePlayFailure region not found");
-  const failRegion = appSrc.slice(failStart, failEnd);
+  const failRegion = engineSrc.slice(failStart, failEnd);
   assert.ok(
     /if \(item\.seq === null\) \{\s*speechCtl\.release\(item\.speechRequestId\);\s*\}/.test(failRegion),
     "handlePlayFailure releases only legacy items too");
@@ -892,10 +897,10 @@ test("wiring: enqueueAudio tags items; ended/failure release ONLY legacy items",
 });
 
 test("wiring: the segment player's terminal statuses release the controller identity", () => {
-  const start = appSrc.indexOf("var segmentPlayer = Speech.createSegmentPlayer({");
-  const end = appSrc.indexOf("function enqueueAudio(");
+  const start = engineSrc.indexOf("var segmentPlayer = Speech.createSegmentPlayer({");
+  const end = engineSrc.indexOf("function enqueueAudio(");
   assert.ok(start !== -1 && end !== -1, "segmentPlayer wiring region not found");
-  const region = appSrc.slice(start, end);
+  const region = engineSrc.slice(start, end);
   /* The player's terminal set — complete / server-* (cancelled, degraded,
    * failed, expired-unconsumed) / local degraded — is the segment path's
    * ONLY release: the job is terminal, nothing is left to cancel. */
@@ -911,8 +916,8 @@ test("wiring: the segment player's terminal statuses release the controller iden
 });
 
 test("wiring: endCall reaches the same cancel path and index loads speech.js first", () => {
-  const start = appSrc.indexOf("function endCall()");
-  assert.ok(appSrc.slice(start, start + 600).includes("stopAudio();"));
+  const start = engineSrc.indexOf("function endCall()");
+  assert.ok(engineSrc.slice(start, start + 600).includes("stopAudio();"));
   const speechAt = indexSrc.indexOf('<script src="/speech.js"></script>');
   const appAt = indexSrc.indexOf('<script src="/app.js"></script>');
   assert.ok(speechAt !== -1 && appAt !== -1 && speechAt < appAt);

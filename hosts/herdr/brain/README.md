@@ -1225,6 +1225,29 @@ action route, because ntfy is a third party that cannot send headers.
 The brain also serves its mobile PWA same-origin at `/` (static assets in
 `src/herdr_brain/static/`, mounted after the API routes): no CORS anywhere.
 
+#### PWA shell modules (PN-22, phase 1 of the `app.js` partition)
+
+The page is plain `<script>` tags, no bundler: each module is an IIFE that
+exposes a `window.X` factory (`module.exports` for `node --test`) and is
+loaded BEFORE `app.js`. `app.js` creates them just before boot with every
+dependency injected — a module never reaches into `app.js` locals; shared
+mutable state crosses the seam through accessor closures, and `app.js`
+keeps only same-name glue forwards for the call sites that stayed.
+
+| Module | Global | Owns |
+|---|---|---|
+| `call-engine.js` | `CallEngine.createCallEngine` | the live call: state machine + pill/strip, drawer, timer, audio queue + karaoke + glance replay state, the three voice engines, barge-in, ask pipeline, voice diagnostics, consult UI |
+| `cockpit.js` | `Cockpit.createCockpit` | the cockpit view: agent tabs, glance turn list, terminal mirror, workspace files, Historial, fullscreen |
+| `herd-sheet.js` | `HerdSheet.createHerdSheet` | the conversation sheet: herd render + selection, the adaptive left rail (`@rail-pure`), Espacios (`@spaces-pure`) |
+
+Load order in `index.html`: `call-engine.js` → `cockpit.js` → `herd-sheet.js`
+→ … → `app.js`; all three are in `sw.js` `SHELL_ASSETS`, in
+`tests/browser/pwa_static.py`, and pinned in `EXPECTED_DIGESTS`. The pane
+cards (composer, receipts, dialogs, wizard), the events hub, pairing, the
+approval gate and the new-session sheets stay in `app.js` (phase 2).
+Contracts: `tests/js/pn22-modules.test.js`; base-vs-candidate byte
+stability: `tests/browser/test_pn22_differential.py`.
+
 ## Multiplexers
 
 `HERDR_BRAIN_MUX` chooses the multiplexer: `herdr` (default), `tmux` or

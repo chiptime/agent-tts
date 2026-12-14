@@ -18,7 +18,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const staticDir = path.join(__dirname, "../../src/herdr_brain/static");
-const appSrc = fs.readFileSync(path.join(staticDir, "app.js"), "utf8");
+/* PN-22 phase 1: the spaces pure block + focusSpace moved verbatim into
+ * herd-sheet.js — this read is the moved import path, nothing else. */
+const appSrc = fs.readFileSync(path.join(staticDir, "herd-sheet.js"), "utf8");
 const esDict = require(path.join(staticDir, "i18n/es.js"));
 const enDict = require(path.join(staticDir, "i18n/en.js"));
 
