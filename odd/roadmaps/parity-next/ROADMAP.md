@@ -7,7 +7,7 @@
 - **Worktree root:** `/home/bruno/Code/personal/agent-tts-worktrees/`
 - **Política de integración:** `manual-per-milestone` (verificar ≠ integrar; merge solo bajo autorización explícita del operador)
 - **Última actualización:** `2026-12-14`
-- **Estado:** aprobado por el operador el 2026-12-11 («Aprobar y lanzar la oleada 1»); 27/37 hitos integrados, relevo a nueva sesión orquestadora en curso.
+- **Estado:** **CERRADO por decisión del operador el 2026-12-15** («ya terminamos el roadmap»): todos los hitos con worker están `integrated` (último: PN-22, merge `ab4793b`); flota `parity-next-r4` y workers cerrados, ledger cerrado. Quedan fuera sin lanzar: PN-09 (`backlog`, desbloqueado) y la validación externa EXT-1..EXT-4 y el CORTE, del operador. Historial de estados anteriores en las tablas y el log de abajo.
 
 > **Regla Single-Writer:** SOLO la sesión Orquestador (`roadmap`) edita este archivo. Los workers escriben únicamente en su propio `odd/tasks/<hito-slug>.md` dentro de su worktree.
 
