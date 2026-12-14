@@ -71,7 +71,7 @@ Worker pn-palette-r2 (fleet parity-next-r2) · Branch `feat/pn-21-palette-focuse
 
 ## Signed closure (appended per dossier)
 
-- Date: 2026-12-15 (Mon, commit window open).
-- Commits/Files: pending the three work-unit commits on `feat/pn-21-palette-focused-cursor` (unit 1: `static/palette.js`, `tests/js/palette*.test.js`, `tests/browser/test_command_palette.py`, `tests/browser/pwa_static.py`, dock/sw/index/app palette parts, i18n palette keys, README palette paragraph, digest pins; unit 2: `dialogs/model.py`, `dialogs/adapters/{codex,muse}.py`, `static/dialogs.js`, app/index dialog parts, i18n dialog keys, `tests/test_harness_dialogs.py`, `tests/js/dialogs.test.js`, `tests/browser/test_dialog_focused_feedback.py`, README dialog section; unit 3: `history_view.py`, `tests/test_history_page.py`, README history section).
-- Verification: the eight command lines above with observed results; unit/API suite 6044 passed / 2 skipped; one known environmental failure documented with base-`f247e8a` proof.
-- Status: S1/S2/S3 + S4 differentials DONE; verifier PENDING (lead dispatches); worktree left with the three commits on the branch; no push, no merge, no service restart.
+- Date: 2026-12-15 00:57 CET (commit window open).
+- Commits: `8531977` feat(palette) — unit 1 / S1; `acb903f` feat(dialogs) — unit 2 / S2; `060ff62` feat(history) — unit 3 / S3 (+ this task doc); `8bd0docs` this signed-block update. Branch `feat/pn-21-palette-focused-cursor`, worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-21-palette`, base `ccf19a5`. NOTE: the shared `EXPECTED_DIGESTS` file (unit 1) pins the TIP's bytes — intermediate commit trees are not digest-consistent by construction; the branch tip is the verified state.
+- Verification: the eight command lines under "Verification evidence" with observed results; unit/API suite 6044 passed / 2 skipped; one known environmental failure (`test_sw_offline` offline test) documented with pristine-base `f247e8a` proof.
+- Status: S1/S2/S3 + S4 differentials DONE; verifier PENDING (lead dispatches); worktree clean (everything committed on the branch); no push, no merge, no service restart.
