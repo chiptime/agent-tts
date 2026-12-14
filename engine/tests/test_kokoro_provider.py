@@ -20,6 +20,23 @@ try:
 except ImportError:
     NUMPY_AVAILABLE = False
 
+try:
+    import onnxruntime  # noqa: F401  (_get_session validates this import even for a fake session)
+
+    ORT_AVAILABLE = True
+except ImportError:
+    ORT_AVAILABLE = False
+
+# Only the synthesis tests that reach _get_session need the kokoro extra:
+# that method validates the onnxruntime import even when a fake
+# session_factory is injected. The short-circuit/caching tests must stay
+# runnable with numpy alone (baseline [dev]-only CI behavior).
+_SYNTHESIS_AVAILABLE = NUMPY_AVAILABLE and ORT_AVAILABLE
+_SYNTHESIS_SKIP_REASON = (
+    "onnxruntime (kokoro extra) required: _get_session validates the import "
+    "even for a fake session"
+)
+
 
 SAMPLES = 32  # fake float32 samples produced by the fake session
 
@@ -121,6 +138,31 @@ class TestKokoroVoiceResolution(unittest.TestCase):
 
 
 class TestKokoroLazyDependencies(unittest.TestCase):
+    def test_short_circuit_synthesis_tests_stay_runnable_without_onnxruntime(self):
+        """Regression pin (PN-36): only the _get_session tests may need ort.
+
+        With numpy present but onnxruntime absent, the synthesis class must
+        stay unskipped and the tests that never reach _get_session (caching,
+        stop-checker, empty-text short-circuits) must remain runnable: the
+        class guard must not widen beyond numpy.
+        """
+        if not (NUMPY_AVAILABLE and not ORT_AVAILABLE):
+            self.skipTest("only meaningful with numpy present and onnxruntime absent")
+        self.assertFalse(
+            getattr(TestKokoroSynthesis, "__unittest_skip__", False),
+            "TestKokoroSynthesis must not skip when numpy is available",
+        )
+        for name in (
+            "test_token_input_name_is_cached_per_session",
+            "test_stop_checker_discards_synthesis",
+            "test_empty_text_short_circuits",
+        ):
+            test = getattr(TestKokoroSynthesis, name)
+            self.assertFalse(
+                getattr(test, "__unittest_skip__", False),
+                f"{name} must stay runnable without onnxruntime",
+            )
+
     def test_missing_model_raises_install_hint(self):
         prov = KokoroTTSProvider(model_path="/nonexistent/kokoro.onnx")
         with self.assertRaises(RuntimeError) as ctx:
@@ -388,6 +430,7 @@ class TestFloatsToWav(unittest.TestCase):
 
 @unittest.skipUnless(NUMPY_AVAILABLE, "numpy required for inference input building")
 class TestKokoroSynthesis(unittest.TestCase):
+    @unittest.skipUnless(_SYNTHESIS_AVAILABLE, _SYNTHESIS_SKIP_REASON)
     def test_happy_path_produces_wav_with_boundaries(self):
         with tempfile.TemporaryDirectory() as tmp:
             _make_store(tmp)
@@ -413,6 +456,7 @@ class TestKokoroSynthesis(unittest.TestCase):
             self.assertEqual(tokens, [0, 50, 57, 54, 43, 0])  # pad + hola + pad
             self.assertEqual(float(feed["speed"][0]), 1.0)
 
+    @unittest.skipUnless(_SYNTHESIS_AVAILABLE, _SYNTHESIS_SKIP_REASON)
     def test_long_text_is_split_into_chunks_within_model_context(self):
         # The real model's BERT encoder has 512 positions (510 ids + 2 pads);
         # a whole agent message in one run failed with "invalid expand shape".
@@ -441,6 +485,7 @@ class TestKokoroSynthesis(unittest.TestCase):
             # The audio of every run is concatenated into one WAV.
             self.assertEqual(len(result) - 44, len(session.calls) * SAMPLES * 2)
 
+    @unittest.skipUnless(_SYNTHESIS_AVAILABLE, _SYNTHESIS_SKIP_REASON)
     def test_long_text_without_separators_is_hard_split(self):
         with tempfile.TemporaryDirectory() as tmp:
             _make_store(tmp)
@@ -455,6 +500,7 @@ class TestKokoroSynthesis(unittest.TestCase):
             chunks = [c["input_ids"].tolist()[0] for c in session.calls]
             self.assertEqual([len(c) for c in chunks], [512, 512, 182])
 
+    @unittest.skipUnless(_SYNTHESIS_AVAILABLE, _SYNTHESIS_SKIP_REASON)
     def test_legacy_tokens_export_falls_back_to_tokens_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             _make_store(tmp)
@@ -468,6 +514,7 @@ class TestKokoroSynthesis(unittest.TestCase):
             self.assertIn("tokens", session.calls[0])
             self.assertNotIn("input_ids", session.calls[0])
 
+    @unittest.skipUnless(_SYNTHESIS_AVAILABLE, _SYNTHESIS_SKIP_REASON)
     def test_non_introspectable_session_falls_back_to_tokens_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             _make_store(tmp)
@@ -480,6 +527,7 @@ class TestKokoroSynthesis(unittest.TestCase):
             asyncio.run(prov.synthesize("Hola", "ef_dora", "+0%"))
             self.assertIn("tokens", session.calls[0])
 
+    @unittest.skipUnless(_SYNTHESIS_AVAILABLE, _SYNTHESIS_SKIP_REASON)
     def test_speed_rank_matches_declared_model_shape(self):
         # Shipped export: speed declared [1] -> rank-1 feed.
         with tempfile.TemporaryDirectory() as tmp:
@@ -532,6 +580,7 @@ class TestKokoroSynthesis(unittest.TestCase):
             session.introspectable = False  # would raise on a second introspection
             self.assertEqual(prov._token_input_name_for(session), name_first)
 
+    @unittest.skipUnless(_SYNTHESIS_AVAILABLE, _SYNTHESIS_SKIP_REASON)
     @unittest.skipUnless(NUMPY_AVAILABLE, "numpy required for real session output shape")
     def test_numpy_session_output_is_normalized_to_f32_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -556,6 +605,7 @@ class TestKokoroSynthesis(unittest.TestCase):
             )
             self.assertEqual(bytes(result)[44:], expected)
 
+    @unittest.skipUnless(_SYNTHESIS_AVAILABLE, _SYNTHESIS_SKIP_REASON)
     def test_rate_maps_to_speed_multiplier(self):
         with tempfile.TemporaryDirectory() as tmp:
             _make_store(tmp)
