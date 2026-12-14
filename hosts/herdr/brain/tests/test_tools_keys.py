@@ -80,3 +80,40 @@ def test_a_refused_key_list_is_reported_not_raised(settings, make_stub):
 
     assert result["outcome"] == "error"
     assert "unsupported key" in result["detail"]
+
+
+def test_preset_flag_rides_the_preset_door_never_the_dialog_door(settings, make_stub):
+    """PN-20 (seam #2, lead-adjudicated): ``preset=True`` routes to
+    ``send_preset_keys`` exactly like ``recipe=True`` routes to
+    ``send_recipe_keys`` — the dialog surface sees NOTHING, so the
+    probed harness grammar can never leak into the dialog door."""
+    class PresetCapable(type(make_stub())):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.preset_calls = []
+            self.preset_result = {"ok": True, "error": ""}
+
+        def send_preset_keys(self, pane_id, keys):
+            self.preset_calls.append({"pane_id": pane_id, "keys": list(keys)})
+            return self.preset_result
+
+    stub = PresetCapable(agents=[_blocked_agent()])
+
+    result = BrainTools(settings, herdr=stub).send_keys_to_pane(
+        "w1:p2", ["shift+tab"], preset=True
+    )
+
+    assert result["outcome"] == "sent"
+    assert stub.preset_calls == [{"pane_id": "w1:p2", "keys": ["shift+tab"]}]
+    assert stub.key_calls == [], "the dialog door must see nothing"
+
+
+def test_without_the_preset_flag_the_dialog_door_serves_as_always(settings, make_stub):
+    """A plain send_keys_to_pane call (dialog answering) keeps routing
+    through send_keys — the preset flag is opt-in, never inferred."""
+    stub = make_stub(agents=[_blocked_agent()])
+
+    result = BrainTools(settings, herdr=stub).send_keys_to_pane("w1:p2", ["enter"])
+
+    assert result["outcome"] == "sent"
+    assert stub.key_calls == [{"pane_id": "w1:p2", "keys": ["enter"]}]

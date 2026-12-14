@@ -170,6 +170,85 @@ keys = ["Enter", "C-c"]
     assert [issue.row for issue in issues_for(cfg, "keys.toml")] == [2]
 
 
+def test_key_presets_admit_the_live_probed_grammar(writer):
+    """PN-20 S2: names proven accepted by the live herdr dialect (S1
+    probes, 2026-12-14, herdr 0.9.1) validate end-to-end, with author
+    spellings normalized to the canonical lowercase forms; the spellings
+    the dialect REJECTED stay out with the same rejection message as any
+    other outside name, and the key budget stays 8."""
+    writer("keys.toml", '''
+[[keys]]
+label = "Harness chord"
+keys = ["Shift+Tab", "escape", "enter"]
+
+[[keys]]
+label = "Function keys"
+keys = ["f1", "F5", "f12"]
+
+[[keys]]
+label = "Alt chords"
+keys = ["ALT +F1", "alt+f12"]
+
+[[keys]]
+label = "Dialect rejected spelling"
+keys = ["S-Tab"]
+
+[[keys]]
+label = "Dialect rejected glued"
+keys = ["shifttab"]
+
+[[keys]]
+label = "Never probed"
+keys = ["PageUp"]
+''')
+    cfg = oc.OperatorConfig()
+    assert [(row.id, row.keys) for row in cfg.key_presets()] == [
+        ("harness-chord", ("shift+tab", "esc", "enter")),
+        ("function-keys", ("f1", "f5", "f12")),
+        ("alt-chords", ("alt+f1", "alt+f12")),
+    ]
+    reasons = {i.row: i.reason for i in issues_for(cfg, "keys.toml")}
+    assert reasons[4] == "key 'S-Tab' is outside the send-key allowlist"
+    assert reasons[5] == "key 'shifttab' is outside the send-key allowlist"
+    assert reasons[6] == "key 'PageUp' is outside the send-key allowlist"
+    assert MAX_SEND_KEYS == 8
+
+
+def test_markings_must_be_booleans(writer):
+    """PN-20: a lying marking (not exactly a bool) discards the row —
+    the same fail-closed shape discipline as no_prompts — while a
+    healthy sibling row keeps serving."""
+    writer("commands.toml", '''
+[[commands]]
+label = "Liar"
+command = "/compact"
+confirm = "yes"
+
+[[commands]]
+label = "Honest"
+command = "/status"
+''')
+    writer("keys.toml", '''
+[[keys]]
+label = "Liar"
+keys = ["enter"]
+danger = 1
+
+[[keys]]
+label = "Honest"
+keys = ["shift+tab"]
+''')
+    cfg = oc.OperatorConfig()
+    assert [(c.id, c.confirm) for c in cfg.commands()] == [("honest", False)]
+    assert [(k.id, k.danger) for k in cfg.key_presets()] == [("honest", False)]
+    reasons = {}
+    for report in cfg.check():
+        if report.file in ("commands.toml", "keys.toml") and report.issues:
+            reasons[report.file] = report.issues[0].reason
+    assert reasons["commands.toml"] == "confirm must be a boolean"
+    assert reasons["keys.toml"] == "danger must be a boolean"
+
+
 def test_control_characters_reject_rows_never_sanitize(writer):
     writer(
         "quick-replies.toml",

@@ -312,6 +312,45 @@ class TestSendKeys:
 
         assert runner.calls == []
 
+    @pytest.mark.parametrize(
+        "key",
+        ["shift+tab", "f1", "f5", "f12", "alt+f1", "alt+f12"],
+    )
+    def test_pn20_grammar_rides_the_preset_door_not_the_dialog_door(self, key):
+        """PN-20 S2: names proven accepted by the LIVE dialect (S1 probes,
+        2026-12-14, herdr 0.9.1) ride ``send_preset_keys`` — the preset
+        door — with the exact production argv. The DIALOG door stays
+        closed to them: ``send_keys`` still refuses what it always
+        refused, because the mux adapters, recipes and menu_hints derive
+        from the dialog set and their translation was never probed."""
+        preset_runner = FakeRunner(results=[(0, "", "")])
+        preset_client = HerdrClient(make_settings(), runner=preset_runner)
+        assert preset_client.send_preset_keys("w1:p2", [key])["ok"] is True
+        assert preset_runner.calls[0]["cmd"] == [
+            "herdr-fake", "agent", "send-keys", "w1:p2", key,
+        ]
+
+        dialog_runner = FakeRunner(results=[])
+        dialog_client = HerdrClient(make_settings(), runner=dialog_runner)
+        with pytest.raises(HerdrError, match="unsupported key"):
+            dialog_client.send_keys("w1:p2", [key])
+        assert dialog_runner.calls == []
+
+    @pytest.mark.parametrize("keys", [["S-Tab"], ["shifttab"], ["f13"], ["shift+enter"]])
+    def test_pn20_dialect_rejected_or_unprobed_names_stay_out(self, keys):
+        """PN-20 S1: the live dialect rejected ``S-Tab`` and ``shifttab``
+        verbatim (``invalid_key``); ``f13`` and ``shift+enter`` were never
+        probed, so they were never admitted. The preset guard refuses all
+        of them BEFORE any CLI run — admission is the dialect's decision,
+        not ours."""
+        runner = FakeRunner(results=[])
+        client = HerdrClient(make_settings(), runner=runner)
+
+        with pytest.raises(HerdrError, match="unsupported key"):
+            client.send_preset_keys("w1:p2", keys)
+
+        assert runner.calls == []
+
     def test_refuses_an_empty_key_sequence(self):
         runner = FakeRunner(results=[])
         client = HerdrClient(make_settings(), runner=runner)

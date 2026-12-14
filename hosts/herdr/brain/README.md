@@ -755,9 +755,12 @@ with `createElement` + `textContent`: a faithful mirror that interprets
 nothing, and that cannot let terminal output inject markup.
 
 `keys` is a **closed set** (`up`, `down`, `left`, `right`, `enter`, `esc`,
-`tab`, and the digits `0`–`9` — the dialogs that print numbered options
-commit on the digit); anything else, an empty list, or more than 8 keys is a
-`422` before any CLI work. An unknown `pane_id` is a `404` and is never
+`tab`, `ctrl+u`, `ctrl+k`, and the digits `0`–`9` — the dialogs that print
+numbered options commit on the digit); anything else, an empty list, or more
+than 8 keys is a `422` before any CLI work. The harness grammar PN-20 probed
+(`shift+tab`, `f1`–`f12`, `alt+f1`–`alt+f12`) rides the **preset door**
+(`POST /operator/preset`) only — this dialog route stays exactly as closed as
+it ever was. An unknown `pane_id` is a `404` and is never
 redirected — answering the *wrong* agent's permission dialog would be silent
 and hard to undo. Any herdr failure is a `502`.
 
@@ -991,8 +994,8 @@ is not a dock catalog and fails closed as well.
 | File | Rows | Serves |
 |---|---|---|
 | `quick-replies.toml` | `[[replies]]` `label`+`text` (+`scope`) | the PWA reply dock (sent via `POST /pane/reply`) |
-| `commands.toml` | `[[commands]]` `label`+`command` (starts `/`) | the slash palette (a trailing space leaves the composer open) |
-| `keys.toml` | `[[keys]]` `label`+`keys` (send-key allowlist only) | labelled key presets |
+| `commands.toml` | `[[commands]]` `label`+`command` (starts `/`) (+`confirm`) | the slash palette (a trailing space leaves the composer open) |
+| `keys.toml` | `[[keys]]` `label`+`keys` (send-key allowlist only) (+`danger`) | labelled key presets |
 | `launchers.toml` | `[[launchers]]` `label`+`argv` (+`cwd`,`no_prompts`) | the launch allowlist — shells only |
 
 Rows are identified by `id` (explicit) or a slug of the label, and
@@ -1001,18 +1004,33 @@ that family (substitution, not fusion).
 
 Preset key names are normalized at load time (for example, `Down` →
 `down` and `Escape` → `esc`), still subject to the existing eight-key
-limit and send-key allowlist. A failed preset request shows a localized
+limit and send-key allowlist. The preset grammar is the harness grammar
+probed live against herdr (PN-20): arrows, `enter`/`esc`/`tab`,
+`ctrl+u`/`ctrl+k`, digits `0`–`9`, plus `shift+tab` (the harness chord),
+`f1`–`f12` and `alt+f1`–`alt+f12`. A name the live dialect rejects
+never enters the allowlist — admission is the dialect's decision, not
+the catalog's. A failed preset request shows a localized
 error in the PWA without retrying automatically. Launcher arguments
 containing control characters (including bidi controls), line separators
 or paragraph separators cause the whole row to be skipped, not rewritten.
+
+**Operator markings (PN-20).** A `[[commands]]` row may set
+`confirm = true`: the dock then sends it ONLY through the confirmation
+card — every send gets the deliberate second tap, even when the
+destructive lexicon would pass the text (the lexicon still runs on the
+verified reply path; both guards stand). A `[[keys]]` row may set
+`danger = true`: the dock arms it on the first tap and sends on the
+second, and a server `409 confirmation_required` re-arms it. Rows
+without the markings load and behave exactly as before, and the dock
+renders marked rows with an honest badge and title.
 
 Routes (the launcher/key shapes are a frozen contract for the PWA):
 
 ```text
 GET  /operator/config?agent=<family>
 #  → {"quick_replies":[{"id","label","text"}],
-#      "commands":[{"id","label","command"}],
-#      "key_presets":[{"id","label","keys"}],
+#      "commands":[{"id","label","command","confirm"}],
+#      "key_presets":[{"id","label","keys","danger"}],
 #      "launchers":[{"id","label","no_prompts"}]}   ← argv NEVER crosses
 POST /operator/launch  {"id", "confirm"?}
 #  names a launcher row by id — 404 unknown, 409 "confirmation_required"

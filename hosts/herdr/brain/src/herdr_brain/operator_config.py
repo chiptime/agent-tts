@@ -38,7 +38,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, NamedTuple, Optional, Tuple
 
-from .herdr import MAX_SEND_KEYS, SEND_KEY_ALLOWLIST
+from .herdr import MAX_SEND_KEYS, PRESET_KEY_ALLOWLIST
 
 logger = logging.getLogger(__name__)
 
@@ -96,22 +96,28 @@ class QuickReply:
 class Command:
     """A slash palette entry; the command text starts with ``/`` and may
     keep a trailing space as an argument hint (the composer then stays
-    on ``/cmd `` instead of sending)."""
+    on ``/cmd `` instead of sending). PN-20: ``confirm`` marks a row the
+    operator wants ALWAYS confirmed before it sends — additive, plain
+    rows load and behave exactly as before."""
 
     id: str
     label: str
     command: str
     scope: str
+    confirm: bool = False
 
 
 @dataclass(frozen=True)
 class KeyPreset:
-    """A labelled sequence over the existing send-key allowlist."""
+    """A labelled sequence over the existing send-key allowlist.
+    PN-20: ``danger`` marks a row the dock arms before it sends —
+    additive, plain rows keep today's one-tap behavior."""
 
     id: str
     label: str
     keys: Tuple[str, ...]
     scope: str
+    danger: bool = False
 
 
 @dataclass(frozen=True)
@@ -345,13 +351,17 @@ def validate_commands(
             return None, reason
         if not command.startswith("/"):
             return None, "command must start with '/'"
-        return Command(id=row_id, label=label, command=command, scope=scope), None
+        confirm = row.get("confirm", False)
+        if not isinstance(confirm, bool):
+            return None, "confirm must be a boolean"
+        return Command(id=row_id, label=label, command=command, scope=scope,
+                       confirm=confirm), None
 
     return _validated_rows(
         doc,
         table=TABLE_COMMANDS,
         file_name=file_name,
-        allowed_fields=frozenset({"id", "label", "command", "scope"}),
+        allowed_fields=frozenset({"id", "label", "command", "scope", "confirm"}),
         build=build,
     )
 
@@ -367,8 +377,9 @@ def _normalize_preset_key(raw: str) -> str:
 def validate_keys(
     doc: object, file_name: str = FILE_KEYS
 ) -> Tuple[Tuple[KeyPreset, ...], Tuple[Issue, ...]]:
-    """``[[keys]]`` — presets that MUST stay inside the existing send-key
-    allowlist and its key budget (the dialog-answer discipline)."""
+    """``[[keys]]`` — presets that MUST stay inside the preset send-key
+    allowlist (the dialog set plus the PN-20 live-probed harness
+    grammar) and its key budget (the dialog-answer discipline)."""
 
     def build(row: dict, row_id: str, label: str, scope: str):
         keys = row.get("keys")
@@ -379,18 +390,22 @@ def validate_keys(
         normalized = []
         for raw in keys:
             key = _normalize_preset_key(raw) if isinstance(raw, str) else None
-            if key not in SEND_KEY_ALLOWLIST:
+            if key not in PRESET_KEY_ALLOWLIST:
                 return None, f"key {raw!r} is outside the send-key allowlist"
             normalized.append(key)
         if len(keys) > MAX_SEND_KEYS:
             return None, f"keys must use at most {MAX_SEND_KEYS} keys"
-        return KeyPreset(id=row_id, label=label, keys=tuple(normalized), scope=scope), None
+        danger = row.get("danger", False)
+        if not isinstance(danger, bool):
+            return None, "danger must be a boolean"
+        return KeyPreset(id=row_id, label=label, keys=tuple(normalized), scope=scope,
+                         danger=danger), None
 
     return _validated_rows(
         doc,
         table=TABLE_KEYS,
         file_name=file_name,
-        allowed_fields=frozenset({"id", "label", "keys", "scope"}),
+        allowed_fields=frozenset({"id", "label", "keys", "scope", "danger"}),
         build=build,
     )
 

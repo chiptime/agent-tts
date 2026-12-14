@@ -117,6 +117,246 @@ test("other statuses are plain errors", () => {
   assert.deepEqual(launchOutcome(500, null), { error: "http" });
 });
 
+/* ---- PN-20: operator markings (confirm on commands, danger on presets) ---- */
+
+const MARKED_CONFIG = {
+  quick_replies: [],
+  commands: [
+    { id: "c1", label: "Compactar", command: "/compact", confirm: true },
+    { id: "c2", label: "Buscar", command: "/grep " },
+    { id: "c3", label: "Simple", command: "/clear" },
+  ],
+  key_presets: [
+    { id: "k1", label: "Reintentar", keys: ["up", "enter"] },
+    { id: "k2", label: "Limpiar", keys: ["ctrl+u"], danger: true },
+  ],
+  launchers: [],
+};
+
+/* A fake ConfirmCard with the real card's fail-closed surface. */
+function makeFakeCard() {
+  const calls = { requests: [], cancels: 0 };
+  let pending = null;
+  const card = {
+    calls,
+    request(opts) {
+      if (!opts || typeof opts.onConfirm !== "function") return false;
+      calls.requests.push(opts);
+      pending = opts;
+      return true;
+    },
+    confirmTap() {
+      if (!pending) return false;
+      const cb = pending.onConfirm;
+      pending = null;
+      if (cb) cb();
+      return true;
+    },
+    cancelTap() {
+      if (!pending) return false;
+      const cb = pending.onCancel;
+      pending = null;
+      calls.cancels += 1;
+      if (typeof cb === "function") cb();
+      return true;
+    },
+    closePendingWhere(prefix) {
+      if (!pending) return false;
+      if (prefix != null && pending.id.indexOf(prefix) !== 0) return false;
+      return card.cancelTap();
+    },
+    pendingId() { return pending ? pending.id : ""; },
+    active() { return !!pending; },
+  };
+  return card;
+}
+
+test("markings ride the model additively; unmarked rows stay byte-identical", () => {
+  const model = dockModel(MARKED_CONFIG);
+  assert.deepEqual(model.commands[0], { id: "c1", label: "Compactar", command: "/compact", confirm: true });
+  assert.deepEqual(model.commands[1], { id: "c2", label: "Buscar", command: "/grep " });
+  assert.deepEqual(model.key_presets[0], { id: "k1", label: "Reintentar", keys: ["up", "enter"] });
+  assert.deepEqual(model.key_presets[1], { id: "k2", label: "Limpiar", keys: ["ctrl+u"], danger: true });
+  /* The old FULL_CONFIG shape must pass through untouched. */
+  assert.deepEqual(dockModel(FULL_CONFIG), FULL_CONFIG);
+  /* A lying marking (not exactly true) is dropped. */
+  const liar = dockModel({
+    commands: [{ id: "x", label: "x", command: "/x", confirm: "yes" }],
+    key_presets: [{ id: "y", label: "y", keys: ["enter"], danger: 1 }],
+    launchers: [],
+  });
+  assert.deepEqual(liar.commands[0], { id: "x", label: "x", command: "/x" });
+  assert.deepEqual(liar.key_presets[0], { id: "y", label: "y", keys: ["enter"] });
+});
+
+/* ---- preset tap policy (danger two-tap) ---- */
+
+test("a danger preset arms on the first tap and sends on the second", () => {
+  const { presetTap } = require("../../src/herdr_brain/static/dock.js");
+  assert.deepEqual(presetTap({ danger: true }, "idle"), { next: "armed" });
+  assert.deepEqual(presetTap({ danger: true }, "armed"), { next: "send" });
+});
+
+test("an unmarked preset sends on the first tap", () => {
+  const { presetTap } = require("../../src/herdr_brain/static/dock.js");
+  assert.deepEqual(presetTap({ danger: false }, "idle"), { next: "send" });
+  assert.deepEqual(presetTap({}, "idle"), { next: "send" });
+});
+
+/* ---- preset outcome policy (409 tolerance) ---- */
+
+test("preset 409 confirmation_required re-arms only what the dock can arm", () => {
+  const { presetOutcome } = require("../../src/herdr_brain/static/dock.js");
+  assert.deepEqual(presetOutcome(200, null), { ok: true });
+  assert.deepEqual(presetOutcome(409, { detail: "confirmation_required" }), {
+    retry: "confirmation_required",
+  });
+  assert.deepEqual(presetOutcome(404, { detail: "pane no encontrado" }), { error: "http" });
+  assert.deepEqual(presetOutcome(502, null), { error: "http" });
+});
+
+/* ---- createDock: marked rendering and wiring ---- */
+
+test("marked rows render distinguishable with honest titles, labels stay text", async () => {
+  const { deps } = makeDeps();
+  const dock = createDock(Object.assign(deps, {
+    getConfig: () => Promise.resolve(MARKED_CONFIG),
+    card: makeFakeCard(),
+  }));
+  await dock.update("claude", "w1:p1");
+  const buttons = deps.root.querySelectorAll("button");
+  const cmd = buttons.find((b) => b.attributes["data-row"] === "cmd:c1");
+  assert.equal(cmd.textContent, "Compactar");
+  assert.equal(cmd.classList.contains("dock-marked"), true);
+  assert.equal(cmd.classList.contains("dock-confirm"), true);
+  assert.equal(cmd.title, "T:dock.marked_confirm_title");
+  const preset = buttons.find((b) => b.attributes["data-row"] === "preset:k2");
+  assert.equal(preset.textContent, "Limpiar");
+  assert.equal(preset.classList.contains("dock-marked"), true);
+  assert.equal(preset.classList.contains("dock-danger"), true);
+  assert.equal(preset.title, "T:dock.marked_danger_title");
+  /* Unmarked rows carry neither class nor a marking title. */
+  const plainCmd = buttons.find((b) => b.attributes["data-row"] === "cmd:c3");
+  assert.equal(plainCmd.classList.contains("dock-marked"), false);
+  const plainPreset = buttons.find((b) => b.attributes["data-row"] === "preset:k1");
+  assert.equal(plainPreset.classList.contains("dock-marked"), false);
+});
+
+test("a confirm-marked command ALWAYS opens the card first and sends only on its confirm", async () => {
+  const { deps, calls } = makeDeps();
+  const card = makeFakeCard();
+  const dock = createDock(Object.assign(deps, {
+    getConfig: () => Promise.resolve(MARKED_CONFIG),
+    card,
+  }));
+  await dock.update("claude", "w1:p1");
+  const cmd = deps.root.querySelectorAll("button").find((b) => b.attributes["data-row"] === "cmd:c1");
+  cmd.click();
+  assert.deepEqual(calls.sends, [], "no send before the card's confirm");
+  assert.equal(card.calls.requests.length, 1);
+  assert.equal(card.calls.requests[0].text, "/compact");
+  assert.equal(card.calls.requests[0].id, "dockcmd:w1:p1:c1");
+  cmd.click();  /* a second tap while the card is open re-requests: still zero sends */
+  card.confirmTap();
+  assert.deepEqual(calls.sends, ["/compact"], "exactly the card's confirm sends");
+});
+
+test("a confirm-marked command with a trailing space still only fills the composer", async () => {
+  const { deps, calls } = makeDeps();
+  const card = makeFakeCard();
+  const dock = createDock(Object.assign(deps, {
+    getConfig: () => Promise.resolve(MARKED_CONFIG),
+    card,
+  }));
+  await dock.update("claude", "w1:p1");
+  const cmd = deps.root.querySelectorAll("button").find((b) => b.attributes["data-row"] === "cmd:c2");
+  cmd.click();
+  assert.deepEqual(calls.fills, ["/grep "]);
+  assert.deepEqual(calls.sends, []);
+  assert.equal(card.calls.requests.length, 0, "filling sends nothing, so no card");
+});
+
+test("a failed or missing card sends nothing and says so (fail-closed)", async () => {
+  const { deps, calls } = makeDeps();
+  const dock = createDock(Object.assign(deps, {
+    getConfig: () => Promise.resolve(MARKED_CONFIG),
+    /* No card injected and no window.ConfirmCard in node: the guard
+     * stays closed. */
+  }));
+  await dock.update("claude", "w1:p1");
+  const cmd = deps.root.querySelectorAll("button").find((b) => b.attributes["data-row"] === "cmd:c1");
+  cmd.click();
+  assert.deepEqual(calls.sends, []);
+  assert.deepEqual(calls.toasts, ["T:confirm.not_sent"]);
+});
+
+test("a danger preset needs two taps before it posts", async () => {
+  const { deps, calls } = makeDeps();
+  const dock = createDock(Object.assign(deps, {
+    getConfig: () => Promise.resolve(MARKED_CONFIG),
+    card: makeFakeCard(),
+  }));
+  await dock.update("opencode", "w2:p3");
+  const preset = deps.root.querySelectorAll("button").find((b) => b.attributes["data-row"] === "preset:k2");
+  preset.click();
+  assert.deepEqual(calls.posts, [], "first tap only arms");
+  assert.equal(preset.classList.contains("dock-armed"), true);
+  preset.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(calls.posts, [{ url: "/operator/preset", body: { pane_id: "w2:p3", id: "k2" } }]);
+});
+
+test("an unmarked preset keeps today's one-tap behavior", async () => {
+  const { deps, calls } = makeDeps();
+  const dock = createDock(Object.assign(deps, {
+    getConfig: () => Promise.resolve(MARKED_CONFIG),
+    card: makeFakeCard(),
+  }));
+  await dock.update("opencode", "w2:p3");
+  deps.root.querySelectorAll("button").find((b) => b.attributes["data-row"] === "preset:k1").click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(calls.posts, [{ url: "/operator/preset", body: { pane_id: "w2:p3", id: "k1" } }]);
+  assert.deepEqual(calls.toasts, []);
+});
+
+test("a 409 confirmation_required on a danger preset re-arms without an error toast", async () => {
+  const { deps, calls } = makeDeps();
+  let reply = { status: 200, json: () => Promise.resolve({}) };
+  const dock = createDock(Object.assign(deps, {
+    getConfig: () => Promise.resolve(MARKED_CONFIG),
+    card: makeFakeCard(),
+    post: (url, body) => {
+      calls.posts.push({ url, body });
+      return Promise.resolve(reply);
+    },
+  }));
+  await dock.update("opencode", "w2:p3");
+  const preset = deps.root.querySelectorAll("button").find((b) => b.attributes["data-row"] === "preset:k2");
+  preset.click();
+  preset.click();  /* armed → posts, server answers 409 confirmation_required */
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  reply = { status: 409, json: () => Promise.resolve({ detail: "confirmation_required" }) };
+  preset.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(preset.classList.contains("dock-armed"), true, "re-armed for the second tap");
+  assert.deepEqual(calls.toasts, []);
+});
+
+test("a pending marked-command card dies when the dock answers to a new pane", async () => {
+  const { deps, calls } = makeDeps();
+  const card = makeFakeCard();
+  const dock = createDock(Object.assign(deps, {
+    getConfig: () => Promise.resolve(MARKED_CONFIG),
+    card,
+  }));
+  await dock.update("claude", "w1:p1");
+  deps.root.querySelectorAll("button").find((b) => b.attributes["data-row"] === "cmd:c1").click();
+  assert.equal(card.active(), true);
+  await dock.update("claude", "w9:p9");
+  assert.deepEqual(calls.sends, [], "the stale confirmation never sends");
+  assert.equal(card.active(), false, "the stale confirmation was cancelled");
+});
+
 /* ---- createDock: rendering and wiring against fakes ---- */
 
 function matchesSel(node, sel) {

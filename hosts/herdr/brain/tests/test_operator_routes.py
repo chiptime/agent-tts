@@ -109,8 +109,8 @@ class LaunchTools:
             "cwd": None,
         }
 
-    def send_keys_to_pane(self, pane_id, keys):
-        self.key_sends.append((pane_id, list(keys)))
+    def send_keys_to_pane(self, pane_id, keys, *, preset=False):
+        self.key_sends.append((pane_id, list(keys), preset))
         return {"outcome": "sent", "pane_id": pane_id, "detail": ""}
 
 
@@ -161,11 +161,16 @@ class TestOperatorConfigRoute:
         assert body["quick_replies"] == [
             {"id": "detente", "label": "Detente", "text": "para ahora"}
         ]
+        # PN-20: the operator markings ride the payload additively, in
+        # the no_prompts style (an explicit boolean per row). Unmarked
+        # rows carry false — the dock and old clients read them as
+        # "no marking".
         assert body["commands"][0] == {
-            "id": "status", "label": "Status", "command": "/status"
+            "id": "status", "label": "Status", "command": "/status", "confirm": False
         }
         assert body["key_presets"] == [
-            {"id": "rechazar", "label": "Rechazar", "keys": ["left", "enter"]}
+            {"id": "rechazar", "label": "Rechazar", "keys": ["left", "enter"],
+             "danger": False}
         ]
         # Launchers publish identity ONLY — the argv never crosses the
         # wire, and no_prompts tells the PWA to confirm twice.
@@ -175,6 +180,65 @@ class TestOperatorConfigRoute:
             {"id": "tty-shell", "label": "TTY shell", "no_prompts": False},
         ]
         assert "argv" not in json.dumps(body)
+
+    def test_serves_the_pn20_markings_from_the_operator_toml(
+        self, tmp_path, monkeypatch
+    ):
+        """PN-20 (B1 seam, lead-adjudicated): `confirm` on a command and
+        `danger` on a key preset cross the /operator/config payload as
+        explicit booleans; every other section keeps its exact shape."""
+        directory = tmp_path / "operator"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "commands.toml").write_text('''
+[[commands]]
+label = "Compactar"
+command = "/compact"
+confirm = true
+
+[[commands]]
+label = "Status"
+command = "/status"
+''')
+        (directory / "keys.toml").write_text('''
+[[keys]]
+label = "Limpiar"
+keys = ["shift+tab"]
+
+[[keys]]
+label = "Peligroso"
+keys = ["ctrl+u"]
+danger = true
+''')
+        (directory / "launchers.toml").write_text(LAUNCHERS_TOML)
+        monkeypatch.setattr(server_module, "BrainTools", lambda cfg: LaunchTools())
+        settings = Settings(**{
+            **SETTINGS_KWARGS,
+            "state_dir": str(tmp_path / "state"),
+            "audio_dir": str(tmp_path / "audio"),
+        })
+        app = create_app(
+            settings=settings,
+            operator_config=OperatorConfig(config_dir=directory),
+        )
+        client = TestClient(app)
+        body = client.get("/operator/config", params={"agent": "claude"}).json()
+        assert body["commands"] == [
+            {"id": "compactar", "label": "Compactar", "command": "/compact",
+             "confirm": True},
+            {"id": "status", "label": "Status", "command": "/status",
+             "confirm": False},
+        ]
+        assert body["key_presets"] == [
+            {"id": "limpiar", "label": "Limpiar", "keys": ["shift+tab"],
+             "danger": False},
+            {"id": "peligroso", "label": "Peligroso", "keys": ["ctrl+u"],
+             "danger": True},
+        ]
+        # The marking never leaks into the sections it does not belong to.
+        assert all("danger" not in row for row in body["commands"])
+        assert all("confirm" not in row for row in body["key_presets"])
+        assert all("confirm" not in row and "danger" not in row
+                   for row in body["launchers"])
 
     def test_scope_resolution_without_agent_serves_global_rows(self, tmp_path, monkeypatch):
         client = make_client(tmp_path, monkeypatch)
@@ -307,14 +371,44 @@ class TestOperatorPreset:
         resp = self._post(client, {"pane_id": "w2:p1", "id": "rechazar"})
         assert resp.status_code == 200
         assert resp.json() == {"ok": True, "pane_id": "w2:p1"}
-        assert tools.key_sends == [("w2:p1", ["left", "enter"])]
+        assert tools.key_sends == [("w2:p1", ["left", "enter"], True)]
 
     def test_scoped_preset_resolves_for_its_family(self, tmp_path, monkeypatch):
         tools = LaunchTools()
         client = make_client(tmp_path, monkeypatch, tools=tools)
         resp = self._post(client, {"pane_id": "w1:p9", "id": "aprobar-todo"})
         assert resp.status_code == 200
-        assert tools.key_sends == [("w1:p9", ["right", "enter"])]
+        assert tools.key_sends == [("w1:p9", ["right", "enter"], True)]
+
+    def test_preset_route_rides_the_preset_door_with_a_probed_harness_name(
+        self, tmp_path, monkeypatch
+    ):
+        """PN-20 (seam #2, lead-adjudicated): /operator/preset passes
+        ``preset=True`` so a live-probed harness-name preset reaches
+        ``send_preset_keys`` — never the dialog gate."""
+        directory = tmp_path / "operator"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "keys.toml").write_text('''
+[[keys]]
+label = "Ciclar modo"
+keys = ["shift+tab"]
+''')
+        (directory / "launchers.toml").write_text(LAUNCHERS_TOML)
+        tools = LaunchTools()
+        monkeypatch.setattr(server_module, "BrainTools", lambda cfg: tools)
+        settings = Settings(**{
+            **SETTINGS_KWARGS,
+            "state_dir": str(tmp_path / "state"),
+            "audio_dir": str(tmp_path / "audio"),
+        })
+        app = create_app(
+            settings=settings,
+            operator_config=OperatorConfig(config_dir=directory),
+        )
+        client = TestClient(app)
+        resp = self._post(client, {"pane_id": "w1:p9", "id": "ciclar-modo"})
+        assert resp.status_code == 200
+        assert tools.key_sends == [("w1:p9", ["shift+tab"], True)]
 
     def test_unknown_pane_is_a_404(self, tmp_path, monkeypatch):
         tools = LaunchTools()
