@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -12,7 +13,13 @@ from fastapi.testclient import TestClient
 from herdr_brain.approval import ApprovalGate, ApprovalGateStore
 from herdr_brain.config import Settings
 from herdr_brain.herdr import AgentInfo
-from herdr_brain.server import APPROVAL_CLOSER, REPROMPT_LINE, approval_payload, create_app
+from herdr_brain.server import (
+    APPROVAL_CLOSER,
+    REPROMPT_LINE,
+    STATIC_DIR,
+    approval_payload,
+    create_app,
+)
 from tests.conftest import SETTINGS_KWARGS
 
 
@@ -1172,6 +1179,44 @@ class TestStatic:
         ):
             assert f'src="{path}?v=' in html, f"{path} must carry the build stamp"
         assert html.index('src="/stream-uplink.js') < html.index('src="/app.js')
+
+    def test_index_stamps_every_local_ref_from_source(self, settings, audio_dir):
+        """PN-42: GENERIC guard — the hand-written list above ages silently
+        (PN-21 integrated /palette.js with no _VERSIONED_REFS entry and
+        nothing caught it), so this test derives every local <script src>
+        and <link href> asset FROM THE SOURCE index.html and asserts the
+        served index stamps each one with ?v=<build>. A future bare
+        reference fails here without anyone editing the test.
+        L55: sw.js precaches shell assets cache-first under their URL, so
+        a bare ref survives build changes and a page still controlled by
+        the previous worker serves the OLD helper next to the NEW app.js
+        (the 2026-11-06 device mix). The palette module must also keep its
+        source position BEFORE app.js: stamping is a string replacement
+        and must not move the tag."""
+        source = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        local_refs = [
+            (attr, ref)
+            for attr, pattern in (
+                ("src", r'<script\b[^>]*?\bsrc="([^"]+)"'),
+                ("href", r'<link\b[^>]*?\bhref="([^"]+)"'),
+            )
+            for ref in re.findall(pattern, source)
+            if ref.startswith("/") and not ref.startswith("//")
+        ]
+        assert local_refs, "source index.html must expose local shell refs"
+        cfg = Settings(**{**settings.__dict__, "audio_dir": str(audio_dir)})
+        client = TestClient(create_app(settings=cfg, llm_factory=lambda c, t: FakeLLM()))
+        html = client.get("/").text
+        bare = [
+            f'{attr}="{ref}"'
+            for attr, ref in local_refs
+            if f'{attr}="{ref}?v=' not in html
+        ]
+        assert not bare, (
+            "bare (unstamped) shell refs served to a cache-first service "
+            f"worker: {bare}"
+        )
+        assert html.index('src="/palette.js') < html.index('src="/app.js')
 
     def test_index_loads_herd_group_module_before_app(self, settings, audio_dir):
         """The sheet grouping module must be in the page BEFORE app.js

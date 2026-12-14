@@ -536,6 +536,11 @@ _VERSIONED_REFS = (
     ('src="/settings.js"', 'src="/settings.js?v={v}"'),
     ('src="/updates.js"', 'src="/updates.js?v={v}"'),
     ('src="/dock.js"', 'src="/dock.js?v={v}"'),
+    # PN-21: the command palette loads BEFORE app.js (index.html script
+    # order). Like dock.js it must carry the build stamp: a bare ref is
+    # cached cache-first by sw.js under a stable URL (L55), so a page
+    # still controlled by the previous worker would serve the OLD helper.
+    ('src="/palette.js"', 'src="/palette.js?v={v}"'),
     ('src="/mermaid.min.js"', 'src="/mermaid.min.js?v={v}"'),
     ('src="/mermaid-viewer.js"', 'src="/mermaid-viewer.js?v={v}"'),
     # herd-group.js loads BEFORE app.js (same reason as consult.js): the
