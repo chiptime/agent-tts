@@ -1,0 +1,11 @@
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Capture shape
+
+  Which capture shape?
+  ❯ 1. Alpha
+       Capture shape Alpha
+    2. Beta
+       Capture shape Beta
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

@@ -1,0 +1,50 @@
+
+[0m[38;2;215;119;87m ▐[0m[38;2;215;119;87m[48;2;0;0;0m▛███▛█   [0m[1mClaude Code [0m[38;2;153;153;153mv2.1.345[0m
+[0m[38;2;215;119;87m▝▜[0m[38;2;215;119;87m[48;2;0;0;0m█████[0m[38;2;215;119;87m█▀  [0m[38;2;153;153;153mHaiku 5.5 · Claude Max[0m
+[0m[38;2;215;119;87m ▝▝   ▝▝   [0m[38;2;153;153;153m/tmp/pn15cap.aHsmwx/d3[0m
+
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mRun this exact bash command now: echo pn15-capture-probe — do nothing else[0m[48;2;55;55;55m                                                                                                                      [0m
+
+  [0m[38;2;153;153;153mRan [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m shell command [0m
+
+[0m[38;2;255;255;255m● [0mThe command ran and printed [0m[38;2;177;185;249mpn15-capture-probe[0m.
+
+  [0m[1mResumen: [0mI ran [0m[38;2;177;185;249mecho pn15-capture-probe [0mas requested, and it returned [0m[38;2;177;185;249mpn15-capture-probe[0m. Nothing else was done.
+
+[0m[38;2;153;153;153m✻ Worked for 1s · done 11:08[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mRun this exact bash command now: touch probe.txt in the current directory — do nothing else[0m[48;2;55;55;55m                                                                                                     [0m
+
+  [0m[38;2;153;153;153mDid not run [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m call [0m
+[0m[38;2;153;153;153m  ⎿  $ touch probe.txt[0m
+[0m[38;2;153;153;153m  ⎿  Interrupted · What should Claude do instead?[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mCall the AskUserQuestion tool to ask me one question: 'Which capture shape?' with exactly two options named 'Alpha' and 'Beta'. Call the tool and wait for my answer — do nothing else[0m[48;2;55;55;55m          [0m
+
+[0m[38;2;153;153;153m● [0mDeclined to answer Claude's questions:
+[0m[38;2;153;153;153m  ⎿  · Which capture shape? (Alpha / Beta)[0m
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ [0m[38;2;255;255;255m[48;2;55;55;55mCall the AskUserQuestion tool with multiSelect enabled to ask me: 'Which probes to keep?' with exactly three options named 'Engine', 'Brain' and 'Plugin'. Call the tool and wait — do nothing [0m[48;2;55;55;55m [0m
+[0m[48;2;55;55;55m  [0m[38;2;255;255;255m[48;2;55;55;55melse[0m[48;2;55;55;55m                                                                                                                                                                                            [0m
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [0m[1mAsk[0m[38;2;153;153;153m · [0mProbes
+
+  Which probes to keep?
+  [0m[38;2;177;185;249m❯[0m [0m[38;2;153;153;153m1.[0m [0m[38;2;78;186;101m[✔][0m [0m[38;2;177;185;249mEngine[0m
+           [0m[38;2;153;153;153mKeep the Engine probe[0m
+    [0m[38;2;153;153;153m2.[0m [ ] Brain
+           [0m[38;2;153;153;153mKeep the Brain probe[0m
+    [0m[38;2;153;153;153m3.[0m [ ] Plugin
+           [0m[38;2;153;153;153mKeep the Plugin probe[0m
+    [0m[38;2;153;153;153m4. [0m[ ] [0m[38;2;153;153;153mType something else[0m
+       [0m[1mSubmit[0m
+
+  [0m[38;2;153;153;153m↑/↓ to navigate · space to toggle · esc to cancel[0m

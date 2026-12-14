@@ -33,14 +33,34 @@ def fixture(name: str) -> str:
 # declined by that adapter.
 CORPUS = {
     "claude": (
-        "claude-select.txt",
-        "claude-select-freetext.txt",
-        "claude-permission.txt",
-        "claude-trust.txt",
-        "claude-wizard.txt",
-        "claude-wizard-2of2.txt",
-        "claude-wizard-multi.txt",
-        "claude-multi.txt",
+        # PN-15: the hand-drawn pre-2.1.345 shapes survive as SYNTHETIC
+        # pins, renamed to say synthetic (provenance.md). They pin the
+        # grammars the installed Claude Code no longer draws and that
+        # no live session could raise: the headerless legacy select
+        # (the discriminator the v2 ``Ask · `` header gate exists for),
+        # the numbered digit-commit trust, the N/M wizard steps
+        # (onboarding/login-gated), and the word-form multiselect.
+        "claude-select-synthetic.txt",
+        "claude-trust-synthetic.txt",
+        "claude-wizard-synthetic.txt",
+        "claude-wizard-2of2-synthetic.txt",
+        "claude-wizard-multi-synthetic.txt",
+        "claude-multi-synthetic.txt",
+        # PN-15: the LIVE v2.1.345 captures (provenance.md, 2026-12-15)
+        # — the AskUserQuestion single with its free-text row, the
+        # AskUserQuestion multi under its ``space to toggle`` footer
+        # with the MEASURED digit toggle, the four-row tool permission
+        # whose standing-policy rows carry no digit, and the
+        # unnumbered folder-trust dialog whose pointer defaults to the
+        # safe No.
+        "claude-select-v21345.txt",
+        "claude-select-v21345-moved.txt",
+        "claude-multi-v21345.txt",
+        "claude-multi-v21345-toggled.txt",
+        "claude-permission-v21345.txt",
+        "claude-permission-v21345-moved.txt",
+        "claude-trust-v21345.txt",
+        "claude-trust-v21345-moved.txt",
         # POST-06: the REAL v2.1.328 multi-select, a LIVE capture (see
         # fixtures/dialogs/provenance.md) — the single-select's own
         # footer, glyph boxes, own-row descriptions, unnumbered submit.
@@ -192,31 +212,80 @@ class TestRegistry:
 
 class TestClaude:
     def test_select_reads_options_with_digit_then_enter(self):
-        model = detect("claude", fixture("claude-select.txt"))
+        """PN-15: the LIVE v2.1.345 AskUserQuestion single-select
+        (provenance.md) — the v2 ``Ask · `` header shape the PC-07
+        capture pinned, still drawn by the installed build: digit then
+        Enter commits, the free-text row's digit only focuses."""
+        model = detect("claude", fixture("claude-select-v21345.txt"))
 
         assert model.kind == "select"
-        assert "Which fruit" in model.question
-        assert labels(model) == ["Manzana", "Pera", "Naranja"]
-        assert recipes(model) == [("1", "enter"), ("2", "enter"), ("3", "enter")]
+        assert model.question == "Which capture shape?"
+        assert labels(model) == ["Alpha", "Beta", "Type something else"]
+        assert [option.description for option in model.options] == [
+            "Capture shape Alpha", "Capture shape Beta", "",
+        ]
+        assert recipes(model) == [("1", "enter"), ("2", "enter"), ("3",)]
         assert model.step == ""
         assert model.selected == 0
 
+    def test_the_v21345_pointer_on_another_row_moves_selected_only(self):
+        model = detect("claude", fixture("claude-select-v21345-moved.txt"))
+
+        assert model is not None and model.kind == "select"
+        assert model.selected == 1
+        assert labels(model) == ["Alpha", "Beta", "Type something else"]
+
     def test_permission_reads_digit_alone(self):
-        model = detect("claude", fixture("claude-permission.txt"))
+        """PN-15: the LIVE v2.1.345 permission dialog (provenance.md)
+        draws FOUR rows — and rows 2/3 are STANDING-POLICY consents
+        (``Yes, and …``: a permanent path allowlist, a mode switch).
+        Their digits are never offered: one tap would change standing
+        permissions or the session mode, the same rule codex's
+        persistent row and hermes's allowlist rows follow. The one-shot
+        rows (``Yes``, ``No``) keep the digit-commit contract."""
+        model = detect("claude", fixture("claude-permission-v21345.txt"))
 
         assert model.kind == "permission"
-        assert recipes(model) == [("1",), ("2",), ("3",)]
         assert "proceed" in model.question
+        assert labels(model) == [
+            "Yes",
+            "Yes, and always allow access to /tmp/pn15cap.aHsmwx/d3"
+            " from this project",
+            "Yes, and switch to auto mode · auto mode handles these"
+            " prompts for you",
+            "No",
+        ]
+        assert recipes(model) == [("1",), (), (), ("4",)]
+        rows = model.payload()["options"]
+        assert [row.get("unavailable_reason", "") for row in rows] == [
+            "", "policy_row", "policy_row", "",
+        ]
+        assert model.selected == 0
+
+    def test_the_pointer_on_a_policy_row_selects_no_button(self):
+        """The moved LIVE capture: the pointer stands ON a standing-
+        policy row. No button is selected — a walk that committed there
+        would grant the standing change; the honest model selects
+        nothing and a tap refreshes."""
+        model = detect("claude", fixture("claude-permission-v21345-moved.txt"))
+
+        assert model is not None and model.kind == "permission"
+        assert recipes(model) == [("1",), (), (), ("4",)]
+        assert model.selected is None
 
     def test_trust_reads_digit_alone_as_confirm(self):
-        model = detect("claude", fixture("claude-trust.txt"))
+        """The LEGACY synthetic trust pin (pre-2.1.345 shape, renamed —
+        provenance.md): numbered rows under ``Enter to confirm``, the
+        digit alone commits. The installed build no longer draws it
+        (see TestClaudeTrustV2); older builds may still land here."""
+        model = detect("claude", fixture("claude-trust-synthetic.txt"))
 
         assert model.kind == "confirm"
         assert labels(model) == ["Yes, proceed", "No, exit"]
         assert recipes(model) == [("1",), ("2",)]
 
     def test_wizard_step_carries_the_step_marker(self):
-        model = detect("claude", fixture("claude-wizard.txt"))
+        model = detect("claude", fixture("claude-wizard-synthetic.txt"))
 
         assert model.kind == "wizard_step"
         assert model.step == "1/2"
@@ -225,7 +294,7 @@ class TestClaude:
     def test_multi_select_reads_checkbox_states_and_a_walk_class_submit_row(
         self,
     ):
-        model = detect("claude", fixture("claude-multi.txt"))
+        model = detect("claude", fixture("claude-multi-synthetic.txt"))
 
         assert model.kind == "multiselect"
         assert "Which toppings" in model.question
@@ -259,7 +328,7 @@ class TestClaude:
         PURPOSE: the fingerprint must not falsify the race guard with
         the screen's own movements (state transitions are verified by
         re-reading, not by the fingerprint)."""
-        screen = fixture("claude-multi.txt")
+        screen = fixture("claude-multi-synthetic.txt")
         model = detect("claude", screen)
         moved = screen.replace("❯ 1. Empty checkbox", "  1. Filled checkbox")
 
@@ -272,7 +341,7 @@ class TestClaude:
         ]
 
     def test_a_multiselect_footer_without_checkbox_rows_declines(self):
-        screen = fixture("claude-multi.txt")
+        screen = fixture("claude-multi-synthetic.txt")
         stripped = screen.replace("Empty checkbox ", "").replace(
             "Filled checkbox ", ""
         )
@@ -282,14 +351,14 @@ class TestClaude:
     def test_checkbox_rows_without_a_submit_row_decline(self):
         """Without the submit row there is no verified way to commit the
         selection: fail closed rather than guessing Enter's meaning."""
-        screen = fixture("claude-multi.txt").replace(
+        screen = fixture("claude-multi-synthetic.txt").replace(
             "4. Submit", "4. Filled checkbox Confirm"
         )
 
         assert detect("claude", screen) is None
 
     def test_word_glyphs_behind_a_wide_gap_still_read_as_one_label(self):
-        screen = fixture("claude-multi.txt").replace(
+        screen = fixture("claude-multi-synthetic.txt").replace(
             "1. Empty checkbox Cheese", "1. Empty checkbox  Cheese"
         )
 
@@ -305,11 +374,15 @@ class TestClaudeFreeText:
     before any text is typed — so its recipe is the digit alone."""
 
     def test_a_free_text_row_is_kept_as_a_free_text_option(self):
-        model = detect("claude", fixture("claude-select-freetext.txt"))
+        """PN-15: the LIVE v2.1.345 single-select (provenance.md) draws
+        the free-text row (``Type something else``, NO trailing
+        period) as its last numbered row — kept as an OPTION whose
+        digit only focuses the field."""
+        model = detect("claude", fixture("claude-select-v21345.txt"))
 
         assert model is not None and not model.unread
         assert model.kind == "select"
-        assert labels(model) == ["Manzana", "Pera", "Type something."]
+        assert labels(model) == ["Alpha", "Beta", "Type something else"]
         assert [option.free_text for option in model.options] == [
             False, False, True,
         ]
@@ -336,7 +409,7 @@ class TestClaudeFreeText:
         assert is_free_text_label("Type something creative") is False
 
     def test_fixtures_without_a_free_text_row_change_nothing(self):
-        model = detect("claude", fixture("claude-select.txt"))
+        model = detect("claude", fixture("claude-select-synthetic.txt"))
 
         assert labels(model) == ["Manzana", "Pera", "Naranja"]
         assert [option.free_text for option in model.options] == [
@@ -352,10 +425,145 @@ class TestClaudeFreeText:
         submit row; whether Claude draws the free-text row there (and
         with which glyph) is pinned by no real capture, so S3 keeps the
         closed shape: a free-text row inside it still declines."""
-        screen = fixture("claude-multi.txt").replace(
+        screen = fixture("claude-multi-synthetic.txt").replace(
             "│   4. Submit",
             "│   4. Type something.\n│   5. Submit",
         )
+
+        assert detect("claude", screen) is None
+
+
+class TestClaudeTrustV2:
+    """PN-15: the LIVE v2.1.345 folder-trust dialog (provenance.md,
+    2026-12-15, scratch git repo). The installed build no longer draws
+    the legacy numbered trust rows (the synthetic pin above): the real
+    dialog is UNNUMBERED — ``❯ No, exit`` / ``Yes, I trust this
+    folder`` under an ``Accessing workspace:`` header, pointer
+    DEFAULTING to the safe No, footer ``enter to confirm · esc to
+    cancel``. No digit is printed, so no digit is offered: the recipe
+    is the walk (arrows + Enter), exactly like kiro's trust. The old
+    adapter misparsed this frame as a generic ``menu`` with fabricated
+    Confirm/Cancel buttons (observed RED) — a claimed trust screen must
+    never fall there: on the moved frame a fabricated Confirm would
+    grant trust."""
+
+    def test_the_real_v21345_capture_reads_as_a_confirm_walk(self):
+        model = detect("claude", fixture("claude-trust-v21345.txt"))
+
+        assert model is not None and model.kind == "confirm"
+        assert labels(model) == ["No, exit", "Yes, I trust this folder"]
+        assert recipes(model) == [(), ()]
+        assert model.nav_keys == ("up", "down")
+        assert model.commit_keys == ("enter",)
+        # The safe default: the pointer stands on No, exit.
+        assert model.selected == 0
+        assert model.hint == "enter to confirm · esc to cancel"
+        assert model.fingerprint
+
+    def test_the_moved_pointer_selects_the_trust_row(self):
+        moved = detect("claude", fixture("claude-trust-v21345-moved.txt"))
+        base = detect("claude", fixture("claude-trust-v21345.txt"))
+
+        assert moved is not None and moved.kind == "confirm"
+        assert moved.selected == 1
+        assert moved.fingerprint != base.fingerprint
+        assert labels(moved) == labels(base)
+
+    def test_a_mutated_trust_row_declines_instead_of_the_menu(self):
+        """Fail-closed: a row the live grammar does not print is
+        another version's screen — it declines (the generic menu's
+        fabricated footer buttons must never claim a trust dialog)."""
+        screen = fixture("claude-trust-v21345.txt").replace(
+            "Yes, I trust this folder", "Yes, I trust"
+        )
+
+        assert detect("claude", screen) is None
+
+    def test_the_footer_pair_alone_is_family_owned(self):
+        """The trust footer pair without the pinned rows is a broken
+        trust screen: it declines — never a menu claim (whose
+        Confirm/Cancel would answer the highlighted trust row)."""
+        screen = "\n".join(
+            line
+            for line in fixture("claude-trust-v21345.txt").splitlines()
+            if line.strip() not in ("No, exit", "Yes, I trust this folder")
+            and "❯" not in line
+        ) + "\n"
+
+        assert detect("claude", screen) is None
+
+
+class TestClaudeMultiV21345:
+    """PN-15: the LIVE v2.1.345 AskUserQuestion MULTI-select
+    (provenance.md, 2026-12-15). The grammar DRIFTED from the v2.1.328
+    capture: the tab-header chips are gone (the ``Ask · <title>``
+    header instead, parity with the single-select), the footer now
+    reads ``↑/↓ to navigate · space to toggle · esc to cancel`` (the
+    toggle verb, not ``Enter to select``), and the free-text row draws
+    WITH its box (``4. [ ] Type something else``). The MEASURED recipe
+    is unchanged (live probe: pressing ``1`` flipped its own box):
+    a digit alone toggles its box, the pointer walks to the unnumbered
+    ``Submit`` row and Enter commits there. The old adapter DECLINED
+    this frame (footer gate knew only the 2.1.328 phrase) and the
+    generic menu fabricated a Cancel button from it (observed RED)."""
+
+    def test_the_real_v21345_capture_reads_as_a_multiselect(self):
+        model = detect("claude", fixture("claude-multi-v21345.txt"))
+
+        assert model is not None and model.kind == "multiselect"
+        assert model.question == "Which probes to keep?"
+        assert labels(model) == [
+            "Engine", "Brain", "Plugin", "Type something else", "Submit",
+        ]
+        assert [option.checked for option in model.options] == [
+            False, False, False, False, None,
+        ]
+        assert recipes(model) == [("1",), ("2",), ("3",), ("4",), ()]
+        assert [option.description for option in model.options] == [
+            "Keep the Engine probe", "Keep the Brain probe",
+            "Keep the Plugin probe", "", "",
+        ]
+        assert model.nav_keys == ("up", "down")
+        assert model.commit_keys == ("enter",)
+        assert model.selected == 0
+        assert model.hint == "↑/↓ to navigate · space to toggle · esc to cancel"
+        assert model.payload()["recipe"] == "keys"
+
+    def test_the_measured_digit_toggle_keeps_the_fingerprint(self):
+        """The LIVE probe frame (``1`` pressed, box 1 flipped): the
+        checkbox state belongs to the choreography — the fingerprint
+        must not move, the toggled state must read."""
+        base = detect("claude", fixture("claude-multi-v21345.txt"))
+        toggled = detect("claude", fixture("claude-multi-v21345-toggled.txt"))
+
+        assert toggled is not None and toggled.kind == "multiselect"
+        assert [option.checked for option in toggled.options] == [
+            True, False, False, False, None,
+        ]
+        assert toggled.fingerprint == base.fingerprint
+
+    def test_a_foreign_footer_word_declines(self):
+        """A footer word the live grammar does not print is another
+        version's multi: never claimed as one. The truncation with an
+        INTACT footer declines outright (the family gate); a foreign
+        word escapes the gate and may only ever reach the benign
+        esc-only menu fallback — the same convention the v2.1.328
+        capture's foreign-footer test pins (no box-toggle recipe is
+        ever minted from a footer the screen did not draw)."""
+        screen = fixture("claude-multi-v21345.txt").replace(
+            "space to toggle", "space to tick"
+        )
+        model = detect("claude", screen)
+
+        assert model is None or model.kind != "multiselect"
+        assert all(option.keys != ("1",) for option in model.options) if model else True
+
+    def test_without_the_submit_row_declines(self):
+        screen = "\n".join(
+            line
+            for line in fixture("claude-multi-v21345.txt").splitlines()
+            if line.strip() != "Submit"
+        ) + "\n"
 
         assert detect("claude", screen) is None
 
@@ -840,7 +1048,7 @@ class TestWizardStepMetadata:
     untouched — and the PWA treats the dialog as a plain one."""
 
     def test_step_one_of_two_parses_current_and_total(self):
-        model = detect("claude", fixture("claude-wizard.txt"))
+        model = detect("claude", fixture("claude-wizard-synthetic.txt"))
 
         assert model.kind == "wizard_step"
         assert model.step == "1/2"
@@ -852,7 +1060,7 @@ class TestWizardStepMetadata:
         assert payload["step"] == "1/2"
 
     def test_step_two_of_two_parses_the_same_way(self):
-        model = detect("claude", fixture("claude-wizard-2of2.txt"))
+        model = detect("claude", fixture("claude-wizard-2of2-synthetic.txt"))
 
         assert model.kind == "wizard_step"
         assert model.step == "2/2"
@@ -864,7 +1072,7 @@ class TestWizardStepMetadata:
         """A multi-select wizard step keeps its answering kind and gains
         the same metadata — the PWA's stepper drives it with the
         existing ``choices`` path."""
-        model = detect("claude", fixture("claude-wizard-multi.txt"))
+        model = detect("claude", fixture("claude-wizard-multi-synthetic.txt"))
 
         assert model.kind == "multiselect"
         assert model.step == "2/2"
@@ -873,7 +1081,7 @@ class TestWizardStepMetadata:
         assert model.payload()["wizard"] == {"step": 2, "steps": 2}
 
     def test_a_plain_select_and_multiselect_keep_today_payload(self):
-        for name in ("claude-select.txt", "claude-multi.txt"):
+        for name in ("claude-select-synthetic.txt", "claude-multi-synthetic.txt"):
             payload = detect("claude", fixture(name)).payload()
 
             assert "wizard" not in payload
@@ -899,7 +1107,7 @@ class TestWizardStepMetadata:
         assert payload["step"] == "x/y"
 
     def test_a_nonsense_ratio_declines_metadata_but_keeps_the_dialog(self):
-        screen = fixture("claude-wizard.txt").replace("1/2", "3/2")
+        screen = fixture("claude-wizard-synthetic.txt").replace("1/2", "3/2")
 
         model = detect("claude", screen)
 
@@ -2202,7 +2410,7 @@ class TestOpencodeModelsPicker:
         assert first["provider"] == "OpenCode Go"
 
     def test_other_kinds_keep_their_payload_shape(self):
-        payload = detect("claude", fixture("claude-select.txt")).payload()
+        payload = detect("claude", fixture("claude-select-synthetic.txt")).payload()
 
         for option in payload["options"]:
             assert "model" not in option

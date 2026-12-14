@@ -25,8 +25,8 @@ fixture in the same layout Claude draws):
   it WITHOUT the period, ``Type something else``) keeps the
   digit-only recipe.
 - ``multiselect`` — AskUserQuestion with multiple selections allowed:
-  checkbox rows plus one submit row, in TWO pinned shapes. The
-  synthesized word-form (claude-multi.txt): rows ``Empty
+  checkbox rows plus one submit row, in THREE pinned shapes. The
+  synthesized word-form (claude-multi-synthetic.txt): rows ``Empty
   checkbox``/``Filled checkbox`` (or the ``[ ]``/``[✔]`` glyph pair)
   with the NUMBERED ``Submit`` row, footer ``Space to select · Enter
   to submit · … · Esc to cancel``. The REAL v2.1.328 shape
@@ -36,23 +36,46 @@ fixture in the same layout Claude draws):
   ONE UNNUMBERED submit row (``Submit``; ``Next`` on a wizard's
   intermediate step) closing the block — there the free-text row is a
   plain checkbox row (``4. [ ] Type something``) that the digit
-  toggles like any box; no typing recipe is claimed for it. Both
-  shapes share the measured recipe: the digit ALONE toggles its box;
-  the pointer walks to the submit row with the arrows and Enter
-  commits there (verified in the harness's own key handler for
-  2.1.328). The fingerprint is taken over the region with pointer and
-  checkbox state NORMALIZED — including the header tab chip the
-  harness flips ``☐``→``☒`` when its question becomes answered
-  mid-choreography: the answer flips boxes and moves the pointer on
-  purpose, so the raw digest would falsify the race guard with the
-  screen's own movements (state transitions are verified by
-  re-reading).
+  toggles like any box; no typing recipe is claimed for it. The REAL
+  v2.1.345 shape (claude-multi-v21345.txt, provenance.md, PN-15): the
+  tab-header chips are gone (the ``Ask · <title>`` header instead,
+  parity with the single-select), the free-text row draws WITH its box
+  (``4. [ ] Type something else``), and the footer names the toggle
+  verb — ``↑/↓ to navigate · space to toggle · esc to cancel``. Both
+  real shapes share the MEASURED recipe: the digit ALONE toggles its
+  box (re-measured live on 2.1.345: pressing ``1`` flipped its own
+  box); the pointer walks to the submit row and Enter commits there
+  (verified in the harness's own key handler for 2.1.328). The
+  fingerprint is taken over the region with pointer and checkbox state
+  NORMALIZED — including the header tab chip the harness flips
+  ``☐``→``☒`` when its question becomes answered mid-choreography: the
+  answer flips boxes and moves the pointer on purpose, so the raw
+  digest would falsify the race guard with the screen's own movements
+  (state transitions are verified by re-reading).
 - ``permission`` — the tool permission dialog: footer
   ``Tab to amend …`` (or a bare ``Esc to cancel`` under a
-  "Do you want to" question). The digit alone commits.
-- ``trust`` — the folder-trust prompt: ``Enter to confirm`` footer
-  under a "Do you trust the files in this folder?" question. The digit
-  alone commits.
+  "Do you want to" question). The digit alone commits — on the ONE-SHOT
+  rows. The REAL v2.1.345 shape (claude-permission-v21345.txt,
+  provenance.md, PN-15) draws FOUR rows, and the standing-policy
+  consents (``Yes, and …``: a permanent path allowlist, a mode switch)
+  carry NO digit and no button: one tap would change standing
+  permissions or the session mode (the rule codex's persistent row and
+  hermes's allowlist rows follow). Where the pointer stands ON a
+  policy row, NO button is selected — a tap refreshes instead of
+  walking into the grant.
+- ``trust`` — the folder-trust prompt, TWO pinned shapes. The legacy
+  numbered shape (claude-trust-synthetic.txt): ``Enter to confirm``
+  footer under a "Do you trust" question, digit alone commits — older
+  builds only. The REAL v2.1.345 shape (claude-trust-v21345.txt,
+  provenance.md, PN-15): an ``Accessing workspace:`` header, TWO
+  UNNUMBERED rows (``No, exit`` — the pointer's safe default — and
+  ``Yes, I trust this folder``) under the exact footer pair ``enter to
+  confirm · esc to cancel``. No digit is printed, so no digit is
+  offered: the recipe is the walk (arrows + Enter), like kiro's trust.
+  The footer pair alone marks the screen family-owned: a mutated or
+  truncated trust frame declines — never the generic menu's
+  fabricated Confirm/Cancel, which on the moved frame would grant
+  trust.
 - wizard steps — a ``1/2`` step marker above the question makes the
   same select shape a ``wizard_step`` (answering may advance).
 - ``model_picker`` (parity-f7d S2) — the ``/model`` family, pinned by
@@ -107,12 +130,48 @@ _TRUST_FOOTER = re.compile(r"\benter to confirm\b", re.IGNORECASE)
 _PERMISSION_QUESTION = re.compile(r"\bdo you want to\b", re.IGNORECASE)
 _TRUST_QUESTION = re.compile(r"\bdo you trust\b", re.IGNORECASE)
 
+#: The v2.1.345 folder-trust footer pair (the LIVE capture, PN-15): the
+#: EXACT two-hint row — anything longer (the effort slider's ``Enter to
+#: confirm`` fragment) or shorter is another screen's footer.
+_TRUST_V2_FOOTER = re.compile(
+    r"^enter to confirm\s*·\s*esc to cancel$", re.IGNORECASE
+)
+
+#: The live trust dialog's own frame: the workspace header, the two
+#: UNNUMBERED rows (the pointer's safe default is ``No, exit``), and
+#: the guide link row between the question paragraphs and the rows.
+_TRUST_V2_HEADER = "Accessing workspace:"
+_TRUST_V2_NO = "No, exit"
+_TRUST_V2_YES = "Yes, I trust this folder"
+_TRUST_V2_GUIDE_ROW = "Security guide"
+
+#: How far above the rows the header may sit (the safety-check
+#: paragraphs live between them; a bound, not a measurement).
+_TRUST_V2_LOOKBACK = 15
+
+#: A standing-policy consent row (PN-15, LIVE 2.1.345): ``Yes, and …``
+#: names a change that outlives this one execution — a permanent
+#: allowlist entry, a mode switch. Its digit is never offered: one tap
+#: would change standing permissions (the rule codex's persistent row
+#: and hermes's allowlist rows follow). The row stays displayed with
+#: the stated cause; the answer travels through the remaining rows.
+_POLICY_ROW = re.compile(r"^yes,\s+and\s+", re.IGNORECASE)
+
 #: The multi-select footer: the SAME family rhythm as select but naming
 #: space (the toggle key) and ``enter to submit`` — both phrases the
 #: single-select footer never carries, so the two footers cannot be
 #: confused in either direction.
 _MULTI_FOOTER = re.compile(
     r"\bspace to select\b.*\benter to submit\b.*\besc to cancel\b", re.IGNORECASE
+)
+
+#: The v2.1.345 AskUserQuestion multi's own footer (the LIVE capture,
+#: PN-15): the toggle verb instead of ``Enter to select`` — a phrase the
+#: single-select footer never carries, so the two remain exclusive in
+#: both directions. The 2.1.328 capture's footer (the single-select's
+#: own) stays accepted beside it.
+_MULTI_V2_FOOTER = re.compile(
+    r"\bspace to toggle\b.*\besc to cancel\b", re.IGNORECASE
 )
 
 #: The v2.1.328+ single-select's header frame (``Ask · <title>``): the
@@ -199,6 +258,25 @@ def _row_recipe(number: str, label: str, suffix: Tuple[str, ...]) -> Tuple[str, 
         return (number,)
     return (number, *suffix)
 
+
+def _family_option(
+    number: str, label: str, suffix: Tuple[str, ...], permission: bool
+) -> DialogOption:
+    """One family row → its option.
+
+    On permission dialogs a standing-policy row (``Yes, and …``, the
+    LIVE 2.1.345 grammar) carries NO keys and states the cause — the
+    digit would change standing permissions or the session mode.
+    Everything else keeps the exact printed recipe.
+    """
+    if permission and _POLICY_ROW.match(label):
+        return DialogOption(label=label, keys=(), unavailable_reason="policy_row")
+    return DialogOption(
+        label=label,
+        keys=_row_recipe(number, label, suffix),
+        free_text=is_free_text_label(label),
+    )
+
 # ---------------------------------------------------------------------------
 # The LAST-RESORT generic menu (S11): the full-screen pickers no specific
 # grammar owns — the /config panel, /rewind, the resume picker, whatever
@@ -271,11 +349,13 @@ class ClaudeAdapter(AdapterBase):
         block = collect_numbered_block(lines)
         if block is None:
             # v2.1.328's own-row layout ends every default run early:
-            # the claims left are the real multiselect shape and the
-            # real single-select shape, which carry their own (much
-            # stricter) frames.
-            return self._multiselect_v2(footer, lines) or self._select_v2(
-                footer, lines
+            # the claims left are the real multiselect shape, the
+            # real single-select shape, and the real v2.1.345 trust
+            # dialog, which carry their own (much stricter) frames.
+            return (
+                self._multiselect_v2(footer, lines)
+                or self._select_v2(footer, lines)
+                or self._trust_v2(footer, lines)
             )
         first, last, rows = block
 
@@ -329,16 +409,24 @@ class ClaudeAdapter(AdapterBase):
         free_block = collect_numbered_block(lines, keep_free_text=True)
         if free_block is not None:
             first, _last, rows = free_block
+        # PN-15 (LIVE 2.1.345): the pointer standing ON a standing-policy
+        # consent row selects NO button — a walk that committed there
+        # would grant the standing change. A tap refreshes instead.
+        selected = next(
+            (position for position, row in enumerate(rows) if row[3]), None
+        )
+        if (
+            kind == "permission"
+            and selected is not None
+            and _POLICY_ROW.match(rows[selected][1])
+        ):
+            selected = None
         return StructuredDialog(
             agent=self.agent,
             kind="wizard_step" if (step and kind == "select") else kind,
             question=question,
             options=tuple(
-                DialogOption(
-                    label=label,
-                    keys=_row_recipe(number, label, suffix),
-                    free_text=is_free_text_label(label),
-                )
+                _family_option(number, label, suffix, kind == "permission")
                 for number, label, _description, _pointed in rows
             ),
             fingerprint=fingerprint_region(dialog_region(lines, first)),
@@ -353,9 +441,7 @@ class ClaudeAdapter(AdapterBase):
             # no walk facts.
             nav_keys=("up", "down") if kind == "select" else (),
             commit_keys=("enter",) if kind == "select" else (),
-            selected=next(
-                (position for position, row in enumerate(rows) if row[3]), None
-            ),
+            selected=selected,
         )
 
     def _multiselect(
@@ -440,13 +526,14 @@ class ClaudeAdapter(AdapterBase):
         never a loan of the legacy word-form grammar.
 
         The measured recipe (the harness's own key handler, read from
-        the installed 2.1.328 build): the digit ALONE toggles its box
-        wherever the pointer stands; ↓ from the last option focuses the
-        submit row and Enter commits there — the same walk the guard
-        drives for the legacy shape, so this model feeds the existing
+        the installed 2.1.328 build; the digit toggle re-measured LIVE
+        on 2.1.345, PN-15): the digit ALONE toggles its box wherever
+        the pointer stands; ↓ from the last option focuses the submit
+        row and Enter commits there — the same walk the guard drives
+        for the legacy shape, so this model feeds the existing
         ``choices`` choreography unchanged.
         """
-        if not _SELECT_FOOTER.search(footer):
+        if not (_SELECT_FOOTER.search(footer) or _MULTI_V2_FOOTER.search(footer)):
             return None
         block = collect_numbered_block(
             lines, keep_free_text=True, keep_descriptions=True, submit_tail=True
@@ -626,6 +713,90 @@ class ClaudeAdapter(AdapterBase):
                 return -1
         return -1
 
+    def _trust_v2(self, footer, lines) -> Optional[StructuredDialog]:
+        """The REAL v2.1.345 folder-trust dialog (the LIVE capture
+        pinned by fixtures/dialogs/claude-trust-v21345.txt,
+        provenance.md, PN-15): an ``Accessing workspace:`` header over
+        the safety-check paragraphs, then TWO UNNUMBERED rows —
+        ``No, exit`` (where the pointer defaults: the safe answer) and
+        ``Yes, I trust this folder`` — under the exact footer pair
+        ``enter to confirm · esc to cancel``.
+
+        The rows print no digit, so no digit is offered: the recipe is
+        the walk (arrows + Enter, verified at the landing), exactly
+        like kiro's trust. Fail-closed: the footer pair alone marks the
+        screen family-owned (``_known_family_footer``), so a mutated or
+        truncated trust frame declines — never the generic menu's
+        fabricated Confirm/Cancel, which on the moved frame would grant
+        trust. The legacy numbered shape (the synthetic pin) keeps its
+        own digit-commit grammar for older builds.
+        """
+        if not _TRUST_V2_FOOTER.match(footer.strip()):
+            return None
+        stripped = [(index, strip_gutter(text).strip()) for index, text in enumerate(lines)]
+        nonblank = [(index, text) for index, text in stripped if text]
+        if len(nonblank) < 3 or nonblank[-1][1] != footer.strip():
+            return None
+
+        def bare(text: str) -> str:
+            return text.lstrip("".join(_POINTER_GLYPHS) + " \t").strip()
+
+        # The two rows: No above Yes (the live draw), exactly one
+        # pointer on either of them and none anywhere else in the pair.
+        no_at, no_text = nonblank[-3]
+        yes_at, yes_text = nonblank[-2]
+        if bare(no_text) != _TRUST_V2_NO or bare(yes_text) != _TRUST_V2_YES:
+            return None
+        pointers = sum(
+            1
+            for _index, text in (nonblank[-3], nonblank[-2])
+            if text[:1] in _POINTER_GLYPHS
+        )
+        if pointers != 1:
+            return None
+        selected = 0 if no_text[:1] in _POINTER_GLYPHS else 1
+
+        # The header frame above the rows, bounded, stopping at the
+        # dialog's top rule or box border.
+        header_at = -1
+        for index in range(no_at - 1, max(-1, no_at - 1 - _TRUST_V2_LOOKBACK), -1):
+            text = stripped[index][1]
+            if not text:
+                continue
+            if text == _TRUST_V2_HEADER:
+                header_at = index
+                break
+            if _is_rule(text) or _is_box_border(text):
+                return None
+        if header_at < 0:
+            return None
+
+        # The question: the non-blank rows strictly between the header
+        # and the rows, minus the guide link row the live frame draws
+        # (a footer-grade link, not question text).
+        question = " ".join(
+            text
+            for _index, text in stripped[header_at + 1 : no_at]
+            if text and text != _TRUST_V2_GUIDE_ROW and text != footer.strip()
+        ).strip()
+        if not question:
+            return None
+
+        return StructuredDialog(
+            agent=self.agent,
+            kind="confirm",
+            question=question,
+            options=(
+                DialogOption(label=_TRUST_V2_NO, keys=()),
+                DialogOption(label=_TRUST_V2_YES, keys=()),
+            ),
+            fingerprint=fingerprint_region(dialog_region(lines, no_at)),
+            hint=footer.strip(),
+            nav_keys=("up", "down"),
+            commit_keys=("enter",),
+            selected=selected,
+        )
+
 
     # -- last-resort generic menu (S11) --------------------------------
 
@@ -639,8 +810,10 @@ class ClaudeAdapter(AdapterBase):
         if (
             _SELECT_FOOTER.search(footer_text)
             or _MULTI_FOOTER.search(footer_text)
+            or _MULTI_V2_FOOTER.search(footer_text)
             or _PERMISSION_FOOTER.search(footer_text)
             or _MODEL_LIST_FOOTER.search(footer_text)
+            or _TRUST_V2_FOOTER.match(footer_text)
         ):
             return True
         above = "\n".join(texts)

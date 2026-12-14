@@ -8,7 +8,11 @@ the picker's own region, interior bytes untouched).
 
 | Fixture | Derived from (reference capture) |
 |---|---|
-| `claude-multi-eleven.txt` | Synthetic-derived from `claude-multi.txt`: checkbox rows expanded to eleven and labels replaced for the multi-digit refusal regression; not a real capture. |
+| `claude-trust-v21345.txt`, `claude-trust-v21345-moved.txt` | LIVE capture 2026-12-15, Claude Code v2.1.345 (disposable scratch git repo under `/tmp`, herdr pane `w16:p1`, PN-15 operator-authorized scope; raw ANSI in `odd/roadmaps/parity-post/briefs/claude-trust-v21345.ansi`/`-moved.ansi`): the folder-trust dialog a FRESH untrusted directory raises — `Accessing workspace:` header, the safety-check paragraphs, and TWO UNNUMBERED rows `❯ No, exit` / `Yes, I trust this folder` (the pointer's SAFE default) under the exact footer `enter to confirm · esc to cancel`. The moved frame is the same dialog after one ↓ (pointer on Yes), same settled pane geometry. Answered with Esc: claude refused to start — trust was never granted. No redaction applied: no home paths or usernames appear; the disposable `/tmp` scratch path is kept verbatim (interior bytes untouched). |
+| `claude-permission-v21345.txt`, `claude-permission-v21345-moved.txt` | LIVE capture 2026-12-15, Claude Code v2.1.345 (disposable scratch git repo under `/tmp`, mode cycled to MANUAL — v2.1.345 auto-runs safe commands like `echo` without prompting; raw ANSI in `odd/roadmaps/parity-post/briefs/claude-permission-v21345.ansi`/`-moved.ansi`): the Bash `touch probe.txt` approval — `Bash command` title, dotted `╌` rules around the command, `Do you want to proceed?`, and FOUR rows: `1. Yes` / `2. Yes, and always allow access to <dir> from this project` / `3. Yes, and switch to auto mode · auto mode handles these prompts for you` / `4. No`, footer `tab to amend · esc to cancel`. The moved frame points at the STANDING-POLICY row 2. Answered with Esc ("Did not run"; the probe file was never created). No redaction (disposable `/tmp` path kept verbatim). |
+| `claude-select-v21345.txt`, `claude-select-v21345-moved.txt` | LIVE capture 2026-12-15, Claude Code v2.1.345 (same disposable pane; raw ANSI in `odd/roadmaps/parity-post/briefs/claude-select-v21345.ansi`/`-moved.ansi`): the AskUserQuestion SINGLE-select — the PC-07 v2.1.341 grammar UNCHANGED on 2.1.345: `Ask · <title>` header, own-row descriptions, the `Type something else` free-text row, footer `↑/↓ to navigate · enter to select · esc to cancel`. The moved frame points at option 2. Answered with Esc (declined). Kept from the `─` rule to the footer (interior bytes untouched). No redaction. |
+| `claude-multi-v21345.txt`, `claude-multi-v21345-toggled.txt` | LIVE capture 2026-12-15, Claude Code v2.1.345 (same disposable pane; raw ANSI in `odd/roadmaps/parity-post/briefs/claude-multi-v21345.ansi`/`-toggled.ansi`): the AskUserQuestion MULTI-select — the grammar DRIFTED from the v2.1.328 capture: the tab-header chips are GONE (the `Ask · <title>` header instead, parity with the single-select), the free-text row draws WITH its box (`4. [ ] Type something else`), and the footer names the toggle verb: `↑/↓ to navigate · space to toggle · esc to cancel`. The `-toggled` frame is the MEASURED digit toggle (pressing `1` flipped its own box to `[✔]`; fingerprint-stable — boxes are normalized like every multi). Answered with Esc (declined; nothing submitted). Kept from the `─` rule to the footer. No redaction. |
+| `claude-multi-eleven.txt` | Synthetic-derived from `claude-multi-synthetic.txt` (was `claude-multi.txt`): checkbox rows expanded to eleven and labels replaced for the multi-digit refusal regression; not a real capture. |
 | `claude-multi-v2-eleven.txt` | Synthetic-derived from `claude-multi-v21328.txt`: eleven numbered boxes, synthetic labels and omitted descriptions; not a real capture. |
 | `claude-model-picker.txt` | `web/src/fixtures/panes/claude--menu-model-picker.txt` (Claude Code `/model` list) |
 | `claude-model-picker-moved.txt` | `web/src/fixtures/panes/claude--menu-model-picker-moved.txt` |
@@ -69,3 +73,45 @@ derives from.
 | `claude-menu-status-screen.txt` | `claude-lab--menu-status-screen--w82.txt` (Claude Code `/status`) | NEGATIVE: a single `Esc to cancel` footer and NO `▔` edge anywhere — one hint is never a claim |
 | `claude-live-composer.txt` | `claude-lab--statusline-3row--w82.txt` | NEGATIVE: a live composer at the tail (`─` rule / `❯` draft / `─` rule sandwich under a hint-like statusline row) must never become a menu |
 | `claude-menu-marketplaces.txt` | `claude--v2283-fullscreen-plugin-marketplaces-add--w82.txt` (Claude Code 2.1.283 plugin marketplaces panel) | the letter recipe: footer `Enter to select · u to update · d to remove · Esc to go back` — TWO lowercase letters the footer itself names (`u`/`d`), the narrow S3 channel's real capture |
+
+## PN-15 — synthetic renames (2026-12-15)
+
+The audit's synthetic Claude fixtures were contrasted against the
+installed Claude Code v2.1.345 (the LIVE rows above; captured in ONE
+disposable herdr workspace `w16`, pane `w16:p1`, closed afterwards;
+two short claude sessions, every dialog answered with Esc/No, trust
+granted to nothing, nothing executed). The hand-drawn files pinning
+grammars the installed build no longer draws — and that no safe live
+session could raise — were KEPT and renamed to say synthetic: they are
+legacy/hostile pins, not captures.
+
+- `claude-select-synthetic.txt` (was `claude-select.txt`): the
+  HEADERLESS legacy select — the discriminator case the v2 ``Ask · ``
+  header gate exists for (a numbered select under the shared footer
+  without the header must never be claimed by the v2 grammar); also
+  the tap-endpoint choreography tests' base screen.
+- `claude-select-freetext.txt` (DELETED): the free-text contract it
+  pinned is drawn and pinned by the LIVE `claude-select-v21345.txt`
+  (row 3, digit-only recipe).
+- `claude-permission.txt` (DELETED): its digit on the
+  "don't-ask-again" row is REVERSED by the live capture — the
+  standing-policy rows (``Yes, and …``) carry no digit (`policy_row`)
+  and a pointer standing on them selects no button.
+- `claude-trust-synthetic.txt` (was `claude-trust.txt`): the legacy
+  NUMBERED digit-commit trust — pre-2.1.345 builds only; the installed
+  build draws the unnumbered walk shape (`claude-trust-v21345.txt`).
+- `claude-wizard-synthetic.txt` / `claude-wizard-2of2-synthetic.txt` /
+  `claude-wizard-multi-synthetic.txt` (were `claude-wizard*.txt`): the
+  ``N/M`` wizard steps — raisable only through onboarding/login flows
+  (credentials; never live-captured). AskUserQuestion's own
+  multi-question form draws tab chips (2.1.328) or the ``Ask · ``
+  header (2.1.345), never ``N/M``.
+- `claude-multi-synthetic.txt` (was `claude-multi.txt`): the word-form
+  multiselect under the ``Space to select · Enter to submit`` footer
+  (the degraded/word glyph rendering); `claude-multi-eleven.txt` still
+  derives from it.
+- `cursor-approval.txt`: SYNTHETIC-NEGATIVE (hand-drawn, marked
+  PN-15 2026-12-15): a shape Cursor never drew (numbered Yes/No rows)
+  — pinned ONLY so it keeps declining
+  (`TestCursor::test_the_hand_drawn_approval_shape_stays_outside_the_corpus`).
+  Not a capture; Cursor's real dialogs are the two UNREAD pins above.

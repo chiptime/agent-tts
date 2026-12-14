@@ -1,0 +1,14 @@
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Probes
+
+  Which probes to keep?
+  ❯ 1. [ ] Engine
+           Keep the Engine probe
+    2. [ ] Brain
+           Keep the Brain probe
+    3. [ ] Plugin
+           Keep the Plugin probe
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

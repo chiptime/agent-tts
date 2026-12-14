@@ -73,7 +73,7 @@ HERD = [
 ]
 
 # A synthetic wizard step 1: a plain select the server would have read
-# off fixtures/dialogs/claude-wizard.txt ("1/2 Which fruit?").
+# off fixtures/dialogs/claude-wizard-synthetic.txt ("1/2 Which fruit?").
 SELECT_STEP1 = {
     "unread": False,
     "agent": "claude",
@@ -89,7 +89,7 @@ SELECT_STEP1 = {
     "recipe": "keys",
 }
 
-# The last step as the server reads fixtures/dialogs/claude-wizard-multi.txt
+# The last step as the server reads fixtures/dialogs/claude-wizard-multi-synthetic.txt
 # ("2/2 Which toppings?"): three checkboxes plus the UNNUMBERED Submit
 # walk-row (checked null) that is not a checkbox.
 MULTI_STEP2 = {

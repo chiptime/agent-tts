@@ -32,7 +32,7 @@ from herdr_brain.tools import SCREEN_FULL_LINES
 
 FIXTURES = Path(__file__).parent / "fixtures" / "dialogs"
 
-CLAUDE_SELECT = (FIXTURES / "claude-select.txt").read_text(encoding="utf-8")
+CLAUDE_SELECT = (FIXTURES / "claude-select-synthetic.txt").read_text(encoding="utf-8")
 GROK_PERMISSION = (FIXTURES / "grok-permission.txt").read_text(encoding="utf-8")
 OPENCODE_MULTI = (FIXTURES / "opencode-multi.txt").read_text(encoding="utf-8")
 OPENCODE_MULTI_CONFIRM = (FIXTURES / "opencode-multi-confirm.txt").read_text(
@@ -2400,7 +2400,7 @@ class TestFreeTextValidation:
         assert response.status_code == 422
 
 
-WIZARD_STEP1 = (FIXTURES / "claude-wizard.txt").read_text(encoding="utf-8")
+WIZARD_STEP1 = (FIXTURES / "claude-wizard-synthetic.txt").read_text(encoding="utf-8")
 
 
 class WizardTwoStepStub(DialogTapStub):
