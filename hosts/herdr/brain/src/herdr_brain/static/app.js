@@ -377,6 +377,60 @@
     } catch (err) { return null; }
   }
 
+  /* PN-09 S4: a relayed push lands as /?pane_id=<id>&h=<member>. The
+   * `h` value is the machine name the event came from (the crew peer's
+   * enrolled name, untrusted text) — the boot's honesty check before
+   * the chat switch. */
+  function deepLinkHost() {
+    try {
+      var m = window.location.search.match(/[?&]h=([^&]+)/);
+      return m ? decodeURIComponent(m[1]) : null;
+    } catch (err) { return null; }
+  }
+
+  /* The host-aware pane deep link (PN-09 S4). Without `h` the plain
+   * pane link keeps the pre-PN-09 behavior byte-for-byte. With `h` the
+   * host is VERIFIED against the live crew view before anything moves:
+   * an unknown or unreachable machine — or one that cannot be verified
+   * because the herd never answered — gets an honest localized toast
+   * and NOTHING is sent (no selection, no publish POST). The verdict
+   * waits (bounded) for a REAL /herd answer, because an offline boot is
+   * not an unknown crew. */
+  function applyPaneDeepLink() {
+    var linked = deepLinkPane();
+    var host = deepLinkHost();
+    if (!linked && !host) return;
+    try { history.replaceState(null, "", "/"); } catch (err) { /* offline origin */ }
+    if (!host) {
+      if (linked && linked !== selectedPane) selectAgent(linked);
+      return;
+    }
+    var waitedMs = 0;
+    var HERD_WAIT_MS = 10000;  // two full poll beats, then answer honestly
+    var timer = setInterval(function () {
+      if (!HerdSheetUI.herdKnownGet() && waitedMs < HERD_WAIT_MS) {
+        waitedMs += 250;
+        return;
+      }
+      clearInterval(timer);
+      if (!HerdSheetUI.herdKnownGet()) {
+        showToast(t("push.host_unverified", { host: host }), 6000);
+        return;
+      }
+      var verdict = HerdSheetUI.hostState(
+        host, HerdSheetUI.lastHerdGet(), HerdSheetUI.lastPeersGet());
+      if (verdict === "unreachable") {
+        showToast(t("push.host_unreachable", { host: host }), 6000);
+        return;
+      }
+      if (verdict !== "known") {
+        showToast(t("push.host_unknown", { host: host }), 6000);
+        return;
+      }
+      if (linked && linked !== selectedPane) selectAgent(linked);
+    }, 250);
+  }
+
   /* Resolve a requested gate id into THE approval card: recoverGate
    * arms only when /approval/current returns that exact live gate; any
    * other answer (resolved, expired, unknown, offline) is an honest
@@ -4027,13 +4081,25 @@
 
   /* Out-of-call announcement policy (PRD announcements-without-call,
    * delivery 1): the pure Announce module owns the decision table and
-   * the audioBlocked state machine; app.js injects only the seams. */
-  var announcer = Announce.createAnnouncer({
-    play: function (ann) { enqueueAudio(ann.audio_url, ann); },
-    showToast: showToast,
-    isMuted: muted,
-    isInCall: function () { return CallEngineUI.isInCallGet(); },
-    onBlockedChange: function (blocked) {
+   * the audioBlocked state machine; app.js injects only the seams.
+   * PN-09 S3: a relayed crew announcement carries `host` — the machine
+   * the event came from. The compact label rides the announcer's OWN
+   * showToast seam (composed through herd.host_prefix as plain text,
+   * never markup) and is cleared around every dispatch, so an event
+   * without host renders byte-for-byte as today. */
+  var announcerHostPrefix = "";
+  function announcerHostLabel(host) {
+    return t("herd.host_prefix", { host: String(host) });
+  }
+  var announcer = (function () {
+    var inner = Announce.createAnnouncer({
+      play: function (ann) { enqueueAudio(ann.audio_url, ann); },
+      showToast: function (text, durationMs, kind, html, action) {
+        showToast(announcerHostPrefix + text, durationMs, kind, html, action);
+      },
+      isMuted: muted,
+      isInCall: function () { return CallEngineUI.isInCallGet(); },
+      onBlockedChange: function (blocked) {
       renderVoiceUnlock();
       /* FR-05 gesture unlock: while blocked, ANY user gesture counts
        * (pointer or key). Listeners live only across a blocked stretch:
@@ -4048,7 +4114,23 @@
         document.removeEventListener("keydown", onDocumentGesture, true);
       }
     }
-  });
+    });
+    function withHostPrefix(ann, run) {
+      announcerHostPrefix = ann && ann.host ? announcerHostLabel(ann.host) : "";
+      try { return run(ann); } finally { announcerHostPrefix = ""; }
+    }
+    return {
+      handle: function (ann) {
+        return withHostPrefix(ann, function (a) { inner.handle(a); });
+      },
+      onPlayRejected: function (ann) {
+        return withHostPrefix(ann, function (a) { inner.onPlayRejected(a); });
+      },
+      unlock: inner.unlock,
+      requestUnlock: inner.requestUnlock,
+      isBlocked: inner.isBlocked,
+    };
+  })();
 
   /* ---- pending announcements ledger (speech.js, VS3.6, PRD03/T8) ----
    * The PHONE's records of the ambient announcements received over
@@ -6139,12 +6221,10 @@
      * the PWA boots straight into the conversation. Consumed once: a
      * later reload or chip tap never jumps back to the notification's
      * pane, and a stale pane id degrades through the effective-pane
-     * fallback. */
-    var linked = deepLinkPane();
-    if (linked) {
-      try { history.replaceState(null, "", "/"); } catch (err) { /* offline origin */ }
-      if (linked !== selectedPane) selectAgent(linked);
-    }
+     * fallback. PN-09 S4: the host-aware applier consumes BOTH the
+     * pane id and the `h` machine name in the same URL cleanup, and
+     * verifies the host before the selection moves. */
+    applyPaneDeepLink();
     /* The gate deep link (PN-08 S1), consumed the same way: cleaned
      * from the URL first, then resolved against the LIVE gate — the
      * cold start and the fresh-navigation paths land here. */

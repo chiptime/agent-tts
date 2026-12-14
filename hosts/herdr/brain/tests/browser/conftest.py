@@ -374,6 +374,12 @@ class KaraokeHarness:
             "roots": [], "recents": [], "spaces": [], "harnesses": [],
             "mux": {"name": "herdr", "children": ["herdr"]},
         })
+        # PN-09 S1: every open of the conversation sheet also refetches
+        # /state for the mux explanation note (ON OPEN, never at boot).
+        # The default keeps the older-server stance — no `mux` key, so
+        # the note renders nothing and legacy suites keep their traffic
+        # budget; suites exercising the mux override it.
+        self.respond("/state", {"active": False})
         # Web Push (S5): the boot /push/key poll the Avisos card runs.
         # Default keeps every legacy test on the soft-off stance (no
         # VAPID keys) — the card renders its operator hint and nothing
@@ -476,8 +482,10 @@ class KaraokeHarness:
         # PN-08 S1: the app consumes push deep links ON the bare index
         # (?gate=<id>; ?pane_id=<id> predates it). A navigation carrying
         # exactly those boot params is still the shell — anything else
-        # stays blocked (fail-closed discipline unchanged).
-        deep_link = {"gate", "pane_id"} if path == "/" else set()
+        # stays blocked (fail-closed discipline unchanged). PN-09 S4:
+        # relayed pushes also carry the machine name as ?h=<member>,
+        # consumed together with pane_id by the same boot.
+        deep_link = {"gate", "pane_id", "h"} if path == "/" else set()
         if method == "GET" and path in self.static and query <= {"v"} | deep_link:
             name = self.static[path]
             content_type = {".html": "text/html", ".js": "application/javascript",

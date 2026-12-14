@@ -29,17 +29,29 @@ test("a deepLinkPane helper reads ?pane_id= once and decodes it", () => {
 test("the boot applies the deep link after the shared context, before the first render", () => {
   const start = appSrc.indexOf("adoptCallContext().then(function () {");
   assert.ok(start !== -1, "boot adopt anchor found");
-  const apply = appSrc.indexOf("var linked = deepLinkPane();");
+  /* PN-09 S4: the boot routes the link through the host-aware applier
+   * (applyPaneDeepLink), which reads deepLinkPane() itself. */
+  const apply = appSrc.indexOf("applyPaneDeepLink();", start);
   const refresh = appSrc.indexOf("refreshState();", start);
   assert.ok(apply !== -1 && apply > start && apply < refresh,
     "the deep link is applied between the shared-context adopt and the " +
     "first refreshState — the tap is the operator's latest intent, so it " +
     "beats the last shared pane");
+  const applier = appSrc.slice(
+    appSrc.indexOf("function applyPaneDeepLink("),
+    appSrc.indexOf("function openGateDeepLink("));
+  assert.ok(applier.includes("deepLinkPane()"),
+    "the applier must read the pane link itself");
 });
 
 test("the deep link is consumed once: the URL is cleaned before selecting", () => {
-  const clean = appSrc.indexOf('history.replaceState(null, "", "/")');
-  const select = appSrc.indexOf("if (linked !== selectedPane) selectAgent(linked);");
+  /* PN-09 S4: the cleanup moved into the host-aware applier — the
+   * replaceState runs before ANY selectAgent, with or without h=. */
+  const applier = appSrc.slice(
+    appSrc.indexOf("function applyPaneDeepLink("),
+    appSrc.indexOf("function openGateDeepLink("));
+  const clean = applier.indexOf('history.replaceState(null, "", "/")');
+  const select = applier.indexOf("selectAgent(linked)");
   assert.ok(clean !== -1 && select !== -1 && clean < select,
     "replaceState runs first so even a stale link cleans the URL and a " +
     "reload never jumps back to the notification's pane");
