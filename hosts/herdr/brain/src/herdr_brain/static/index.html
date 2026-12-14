@@ -1375,6 +1375,16 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
+    /* PN-07 (D13 V1): a history turn showing the glance's typed card
+     * hides its raw text span (the data stays for search) — DIRECT child
+     * only, per the #conversation lesson below. A covered run member
+     * hides its raw fragment too (the run head's card holds it); a
+     * search match reveals the fragment with its marks. */
+    #history-turns .hturn.has-rendered > .ht-text,
+    #history-turns .hturn.run-covered > .ht-text { display: none; }
+    #history-turns .hturn.has-rendered > .ht-text.revealed,
+    #history-turns .hturn.run-covered > .ht-text.revealed { display: block; }
+    #history-turns .reader-content { margin-top: 2px; }
     #history-more {
       flex: 0 0 auto;
       width: 100%;
@@ -1415,33 +1425,33 @@
      * nothing (the plain body span is a direct child; the reader
      * content's spans are not). */
     #conversation .turn.has-rendered > span:not(.who) { display: none; }
-    :is(#glance-turns, #conversation) .reader-content {
+    :is(#glance-turns, #conversation, #history-turns) .reader-content {
       white-space: normal;
       word-break: break-word;
       overflow-x: auto;
     }
-    :is(#glance-turns, #conversation) .reader-content h1,
-    :is(#glance-turns, #conversation) .reader-content h2,
-    :is(#glance-turns, #conversation) .reader-content h3,
-    :is(#glance-turns, #conversation) .reader-content h4 {
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h1,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h2,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h3,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h4 {
       margin: 8px 0 4px;
       line-height: 1.3;
     }
-    :is(#glance-turns, #conversation) .reader-content h1 { font-size: 1.25em; }
-    :is(#glance-turns, #conversation) .reader-content h2 { font-size: 1.15em; }
-    :is(#glance-turns, #conversation) .reader-content h3,
-    :is(#glance-turns, #conversation) .reader-content h4 { font-size: 1.05em; }
-    :is(#glance-turns, #conversation) .reader-content p { margin: 4px 0; }
-    :is(#glance-turns, #conversation) .reader-content strong { font-weight: 800; }
-    :is(#glance-turns, #conversation) .reader-content em { font-style: italic; }
-    :is(#glance-turns, #conversation) .reader-content code {
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h1 { font-size: 1.25em; }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h2 { font-size: 1.15em; }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h3,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h4 { font-size: 1.05em; }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content p { margin: 4px 0; }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content strong { font-weight: 800; }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content em { font-style: italic; }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content code {
       font-family: ui-monospace, monospace;
       font-size: 0.92em;
       background: var(--oc-panel);
       border-radius: 4px;
       padding: 1px 4px;
     }
-    :is(#glance-turns, #conversation) .reader-content pre {
+    :is(#glance-turns, #conversation, #history-turns) .reader-content pre {
       background: var(--oc-bg);
       border: 1px solid var(--line);
       border-radius: 8px;
@@ -1449,50 +1459,50 @@
       overflow-x: auto;
       margin: 6px 0;
     }
-    :is(#glance-turns, #conversation) .reader-content pre code { background: none; padding: 0; }
-    :is(#glance-turns, #conversation) .reader-content ul,
-    :is(#glance-turns, #conversation) .reader-content ol {
+    :is(#glance-turns, #conversation, #history-turns) .reader-content pre code { background: none; padding: 0; }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content ul,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content ol {
       margin: 4px 0;
       padding-left: 20px;
     }
-    :is(#glance-turns, #conversation) .reader-content table {
+    :is(#glance-turns, #conversation, #history-turns) .reader-content table {
       border-collapse: collapse;
       margin: 6px 0;
       max-width: 100%;
       display: block;           /* horizontally scrollable tables */
       overflow-x: auto;
     }
-    :is(#glance-turns, #conversation) .reader-content th,
-    :is(#glance-turns, #conversation) .reader-content td {
+    :is(#glance-turns, #conversation, #history-turns) .reader-content th,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content td {
       border: 1px solid var(--line);
       padding: 4px 8px;
       text-align: left;
     }
     /* Markdown colours (opencode TUI palette): headers and table headers
      * purple, bold amber, code green, links blue. */
-    :is(#glance-turns, #conversation) .reader-content h1,
-    :is(#glance-turns, #conversation) .reader-content h2,
-    :is(#glance-turns, #conversation) .reader-content h3,
-    :is(#glance-turns, #conversation) .reader-content h4 { color: var(--oc-purple); }
-    :is(#glance-turns, #conversation) .reader-content strong { color: var(--oc-amber); }
-    :is(#glance-turns, #conversation) .reader-content code { color: var(--oc-green); }
-    :is(#glance-turns, #conversation) .reader-content pre,
-    :is(#glance-turns, #conversation) .reader-content pre code { color: var(--oc-green); }
-    :is(#glance-turns, #conversation) .reader-content th {
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h1,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h2,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h3,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content h4 { color: var(--oc-purple); }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content strong { color: var(--oc-amber); }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content code { color: var(--oc-green); }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content pre,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content pre code { color: var(--oc-green); }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content th {
       color: var(--oc-purple);
       font-weight: 700;
       background: color-mix(in srgb, var(--oc-purple) 12%, transparent);
     }
-    :is(#glance-turns, #conversation) .reader-content a { color: var(--oc-blue); font-weight: 700; }
-    :is(#glance-turns, #conversation) .reader-content .tts-sent,
-    :is(#glance-turns, #conversation) .reader-content .tts-sent-cont {
+    :is(#glance-turns, #conversation, #history-turns) .reader-content a { color: var(--oc-blue); font-weight: 700; }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content .tts-sent,
+    :is(#glance-turns, #conversation, #history-turns) .reader-content .tts-sent-cont {
       border-radius: 4px;
     }
-    :is(#glance-turns, #conversation) .reader-content .tts-selected {
+    :is(#glance-turns, #conversation, #history-turns) .reader-content .tts-selected {
       background: var(--accent);
       color: var(--panel);
     }
-    :is(#glance-turns, #conversation) .reader-content a { color: var(--accent); font-weight: 700; }
+    :is(#glance-turns, #conversation, #history-turns) .reader-content a { color: var(--accent); font-weight: 700; }
 
     /* ---- Karaoke Interactivo (RFC-02: Client-Side Web Speech) ---- */
     .tts-sentence {
@@ -1999,6 +2009,13 @@
       border-color: var(--accent);
       background: var(--chip-bg);
     }
+    /* PN-07: the on-demand scrollback block sits ABOVE the live mirror
+     * (what scrolled past, then what is on screen now). The .view-screen
+     * class carries the terminal look; the block itself scrolls alone so
+     * a long tail never pushes the live mirror out of view. */
+    #screen-backlog { margin-bottom: 8px; }
+    #screen-backlog.hidden { display: none !important; }
+    #screen-backlog-text { max-height: 40vh; overflow-y: auto; }
     /* Ficheros (W3-P2): read-only workspace explorer inside the agent
      * drawer. The tree and the viewers scroll independently under one
      * toolbar; the palette rides the existing theme variables. */
@@ -4213,8 +4230,23 @@
       <div id="history-empty" class="hidden" data-i18n="history.empty">Sin historial de este agente todavía</div>
     </div>
     <!-- Terminal (doc 05): the LIVE pane mirror — the visible window as
-         ANSI runs, repainted on the 5s poll while this tab is shown. -->
+         ANSI runs, repainted on the 5s poll while this tab is shown.
+         PN-07 adds the on-demand scrollback block above it: /screen's
+         ~120 masked lines of what scrolled past, fetched only when the
+         operator asks (never at boot), kept across tab switches until
+         the pane changes. -->
     <div id="terminal-panel" class="agent-panel hidden" role="tabpanel" aria-labelledby="tab-terminal" tabindex="0">
+      <!-- The tools row lives OUTSIDE #mirror-wrap on purpose: a blank
+           mirror (alt-screen TUI agents) must not hide the scrollback
+           loader — exactly the agents whose past is unreachable. -->
+      <div class="terminal-toolbar">
+        <span class="terminal-tools">
+          <button id="terminal-scrollback" type="button" class="term-tool-btn" title="Cargar el scrollback de la pantalla" aria-label="Cargar el scrollback de la pantalla" data-i18n="terminal.scrollback" data-i18n-title="terminal.scrollback_title" data-i18n-aria-label="terminal.scrollback_title">↑ scrollback</button>
+        </span>
+      </div>
+      <div id="screen-backlog" class="hidden">
+        <pre id="screen-backlog-text" class="view-screen" aria-label="Scrollback de la terminal del agente" data-i18n-aria-label="terminal.scrollback_aria"></pre>
+      </div>
       <div class="gscreen-wrap hidden" id="mirror-wrap">
         <div class="terminal-toolbar">
           <span class="terminal-badge"><span class="terminal-dot"></span><span class="glabel" data-i18n="panel.terminal">terminal en vivo</span></span>
