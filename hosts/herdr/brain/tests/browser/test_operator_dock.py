@@ -60,9 +60,32 @@ FULL_CONFIG = {
     ],
 }
 
+# PN-20: the same catalog with operator markings on one command and one
+# preset. Every unmarked row here is the differential: it must behave
+# exactly as the FULL_CONFIG pins above.
+MARKED_CONFIG = {
+    "quick_replies": [],
+    "commands": [
+        {"id": "mc1", "label": "Compactar", "command": "/compact", "confirm": True},
+        {"id": "mc2", "label": "Buscar", "command": "/grep "},
+    ],
+    "key_presets": [
+        {"id": "mk1", "label": "Reintentar", "keys": ["up", "enter"]},
+        {"id": "mk2", "label": "Limpiar", "keys": ["ctrl+u"], "danger": True},
+    ],
+    "launchers": [],
+}
 
-def dock_harness(karaoke_app, config, *, status=200):
+
+def dock_harness(karaoke_app, config, *, status=200, locale=None):
     harness = karaoke_app()
+    if locale:
+        # Render-time strings (dock titles, section labels) paint from the
+        # persisted locale at LOAD; post-load setLocale only repaints
+        # subscribed chrome, never the dock.
+        harness.page.add_init_script(
+            f"localStorage.setItem('brain:locale:v1', '{locale}')"
+        )
     harness.respond("/herd", AGENT)
     harness.respond("/view", QUIET_VIEW, query=("pane_id",))
     if status == 404:
@@ -231,3 +254,142 @@ def test_injection_looking_labels_render_literally(karaoke_app):
         "<script>window.__pwned=2</script>"
     assert page.evaluate("() => window.__pwned") is None
     assert page.locator("#operator-dock a").count() == 0
+
+
+# ── PN-20: operator markings (confirm on commands, danger on presets) ────
+
+
+def test_confirm_marked_command_always_opens_the_card_first(karaoke_app):
+    harness = dock_harness(karaoke_app, MARKED_CONFIG)
+    page = harness.page
+    dock_row(harness, "cmd:mc1").click()
+    card = page.locator("#confirm-card")
+    expect(card).to_be_visible()
+    # The honest reason: the card appeared because of the marking.
+    reason = page.locator("#confirm-card .cf-reason")
+    expect(reason).to_contain_text("confirm")
+    assert posts_of(harness, "/pane/reply") == []
+    # The card's confirm is the deliberate second tap: exactly one send.
+    page.locator("#confirm-card .cf-send").click()
+    harness.page.wait_for_timeout(200)
+    assert posts_of(harness, "/pane/reply") == [{"pane_id": "w1:p2", "text": "/compact"}]
+
+
+def test_confirm_card_cancel_escape_and_backdrop_send_nothing(karaoke_app):
+    for canceler in ("cancel_tap", "escape", "backdrop"):
+        harness = dock_harness(karaoke_app, MARKED_CONFIG)
+        page = harness.page
+        dock_row(harness, "cmd:mc1").click()
+        expect(page.locator("#confirm-card")).to_be_visible()
+        if canceler == "cancel_tap":
+            page.locator("#confirm-card .cf-cancel").click()
+        elif canceler == "escape":
+            page.keyboard.press("Escape")
+        else:
+            page.locator(".confirm-overlay").click(position={"x": 5, "y": 5})
+        harness.page.wait_for_timeout(200)
+        assert posts_of(harness, "/pane/reply") == []
+        expect(page.locator("#confirm-card")).to_have_count(0)
+        expect(page.locator("#toast")).to_contain_text("Nada enviado.")
+
+
+@pytest.mark.parametrize(("locale", "title"), [
+    ("es", "Marcado para confirmar: enviar pide confirmación antes"),
+    ("en", "Marked for confirmation: sending asks for confirmation first"),
+])
+def test_marked_command_carries_an_honest_title(karaoke_app, locale, title):
+    harness = dock_harness(karaoke_app, MARKED_CONFIG, locale=locale)
+    assert dock_row(harness, "cmd:mc1").get_attribute("title") == title
+    assert dock_row(harness, "cmd:mc2").get_attribute("title") in (None, "")
+
+
+def test_confirm_marked_command_with_trailing_space_only_fills(karaoke_app):
+    harness = dock_harness(karaoke_app, MARKED_CONFIG)
+    dock_row(harness, "cmd:mc2").click()
+    harness.page.wait_for_timeout(200)
+    assert harness.page.locator("#pane-reply-input").input_value() == "/grep "
+    assert posts_of(harness, "/pane/reply") == []
+    assert harness.page.locator("#confirm-card").count() == 0
+
+
+def test_danger_preset_needs_two_taps(karaoke_app):
+    harness = dock_harness(karaoke_app, MARKED_CONFIG)
+    preset = dock_row(harness, "preset:mk2")
+    preset.click()
+    harness.page.wait_for_timeout(150)
+    assert posts_of(harness, "/operator/preset") == []
+    assert "dock-armed" in (preset.get_attribute("class") or "")
+    preset.click()
+    harness.page.wait_for_timeout(200)
+    assert posts_of(harness, "/operator/preset") == [{"pane_id": "w1:p2", "id": "mk2"}]
+
+
+def test_unmarked_preset_keeps_one_tap_beside_marked_rows(karaoke_app):
+    harness = dock_harness(karaoke_app, MARKED_CONFIG)
+    with harness.page.expect_response("**/operator/preset") as sent:
+        dock_row(harness, "preset:mk1").click(timeout=3000)
+    assert sent.value.ok
+    assert posts_of(harness, "/operator/preset") == [{"pane_id": "w1:p2", "id": "mk1"}]
+
+
+def test_danger_preset_409_confirmation_required_re_arms(karaoke_app):
+    harness = dock_harness(karaoke_app, MARKED_CONFIG)
+    harness.respond(
+        "/operator/preset", {"detail": "confirmation_required"}, method="POST", status=409
+    )
+    preset = dock_row(harness, "preset:mk2")
+    preset.click()
+    preset.click()
+    harness.page.wait_for_timeout(200)
+    assert "dock-armed" in (preset.get_attribute("class") or "")
+    assert harness.page.locator("#toast").is_hidden()
+
+
+def test_marked_rows_render_badges_and_meet_the_44px_target(karaoke_app):
+    harness = dock_harness(karaoke_app, MARKED_CONFIG)
+    page = harness.page
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(150)
+    # The badge is paint (a ::before glyph), never a text child: labels
+    # stay the button's only TEXT node.
+    marks = page.evaluate("""() => {
+      const probe = (sel) => {
+        const btn = document.querySelector('#operator-dock [data-row="' + sel + '"]');
+        if (!btn) return null;
+        const rect = btn.getBoundingClientRect();
+        const before = getComputedStyle(btn, '::before');
+        return {
+          text: btn.textContent,
+          marked: btn.classList.contains('dock-marked'),
+          glyph: before.content,
+          height: rect.height,
+          width: rect.width,
+        };
+      };
+      return {
+        markedCmd: probe('cmd:mc1'),
+        markedPreset: probe('preset:mk2'),
+        plainCmd: probe('cmd:mc2'),
+        plainPreset: probe('preset:mk1'),
+      };
+    }""")
+    for marked in (marks["markedCmd"], marks["markedPreset"]):
+        assert marked["marked"] is True
+        assert marked["glyph"] not in (None, "", "none", "normal")
+        assert marked["height"] >= 44, marked
+        assert marked["width"] >= 44, marked
+    for plain in (marks["plainCmd"], marks["plainPreset"]):
+        assert plain["marked"] is False
+    assert marks["markedCmd"]["text"] == "Compactar"
+    assert marks["markedPreset"]["text"] == "Limpiar"
+    # The badge never becomes DOM: no element inside the button.
+    assert dock_row(harness, "cmd:mc1").locator("*").count() == 0
+
+
+@pytest.mark.parametrize(("locale", "title"), [
+    ("es", "Marcado peligroso: el primer toque arma, el segundo envía"),
+    ("en", "Marked dangerous: first tap arms, second tap sends"),
+])
+def test_marked_preset_rows_keep_danger_title_locales(karaoke_app, locale, title):
+    harness = dock_harness(karaoke_app, MARKED_CONFIG, locale=locale)
+    assert dock_row(harness, "preset:mk2").get_attribute("title") == title

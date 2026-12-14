@@ -162,7 +162,13 @@ EXPECTED_DIGESTS = {
     # body.detail.reason (probe-verified wire shape) and app.js
     # re-applies the unavailable row state on same-fingerprint
     # repaints; app.js + dialogs.js re-pinned.
-    "/": "9ef1c9a64a60581536e571555246f5eb30cda96e7d3a7f235bd2d36734972a68",
+    # PN-20 (2026-12-14): the operator markings — dock.js gains the
+    # confirm/danger model passthrough, the marked-command confirmation
+    # card and the danger-preset two-tap; index.html gains the
+    # .dock-marked/.dock-danger/.dock-confirm dock styles; both i18n
+    # gain dock.marked_confirm_title / dock.marked_danger_title /
+    # dock.confirm_reason. /, /dock.js and both i18n re-pinned.
+    "/": "6b93b7018f79a1c321748d02c38813d496089804e895d37ca3055f20ae7be5b8",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -288,7 +294,7 @@ EXPECTED_DIGESTS = {
     "/vad.js": "0bb7e5891c2da564aa1ab88b763a6d85381f374b0ed4c90e8eab498b4ffe2cad",
     # S4/S3 PWA unit: i18n runtime + dictionaries, settings sheet,
     # update notice, operator dock, offline-shell sw.js.
-    "/dock.js": "8f41ef8e9b5365739f50071a3033bef1e75e242f56d72d2b13ccc78fe11134b6",
+    "/dock.js": "2900b141f89317338dc45154d33314e442fea5a356dc5656f7efd7c5c8061be3",
     # PN-06: the destructive-send confirmation card module (new served
     # file, loaded at boot from the script tag) — pinned from its bytes.
     "/confirm.js": "e7a48a0305349984541eb70b28db0ecaf49be4bb22c03f9b3a51d02b58a1f89f",
@@ -306,8 +312,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "2a2d115b7d19d26600db7afd028d446ddf2708bfd067608f5c4081bdfc3618e8",
-    "/i18n/es.js": "3ab07453ef5ec99ca2ef659ebbd0c545fe84756a8360643ffc65a11176c149fe",
+    "/i18n/en.js": "b709a788800a306caf771c9c2b495b7c7850c09ab5a96d1fe3de99b768a6fa6a",
+    "/i18n/es.js": "f29050bfda36be0d65098d1369f9703fa3671b35c9aa595140ce7b8486bd5723",
     "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",

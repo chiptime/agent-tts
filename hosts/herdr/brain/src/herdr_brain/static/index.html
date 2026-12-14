@@ -4084,6 +4084,20 @@
     .dock-btn.dock-armed {
       background: #7a2828; border-color: #b91c1c; color: #fecaca; font-weight: 800;
     }
+    /* PN-20: operator markings. The badge is paint only — the label is
+     * still the button's only text node. A marked row is an honest,
+     * ≥44 px touch target; unmarked rows keep today's metrics. */
+    .dock-btn.dock-marked {
+      min-height: 44px;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .dock-btn.dock-marked::before {
+      font-weight: 800; font-size: var(--fs-sm); line-height: 1;
+    }
+    .dock-btn.dock-danger { border-color: #b91c1c; }
+    .dock-btn.dock-danger::before { content: "⚠"; color: #b91c1c; }
+    .dock-btn.dock-confirm { border-color: var(--accent); }
+    .dock-btn.dock-confirm::before { content: "✋"; color: var(--accent); }
   </style>
 </head>
 <body>
