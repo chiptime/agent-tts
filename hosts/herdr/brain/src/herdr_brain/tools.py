@@ -3339,7 +3339,10 @@ class BrainTools:
             )
         return _reply_result("delivered", pane_id, status=status)
 
-    def send_keys_to_pane(self, pane_id: str, keys: list[str], *, recipe: bool = False) -> dict:
+    def send_keys_to_pane(
+        self, pane_id: str, keys: list[str], *, recipe: bool = False,
+        preset: bool = False,
+    ) -> dict:
         """Answers a BLOCKED agent's dialog with logical key presses.
 
         ``herdr agent prompt`` refuses an agent waiting at an approval or
@@ -3355,8 +3358,12 @@ class BrainTools:
         surface instead — the ONLY surface that may send a lowercase
         letter, and only because the guarded dialog answer re-derived the
         recipe from a fresh read after its entry guard and a strict
-        signature match. Test stubs without that surface fall back to
-        plain ``send_keys``; the real client never has to.
+        signature match. ``preset=True`` (PN-20, seam #2) rides the
+        client's preset surface (:data:`PRESET_KEY_ALLOWLIST` — the dialog
+        set plus the live-probed harness grammar) so a labelled ``[[keys]]``
+        preset never has to squeeze through the dialog gate. Test stubs
+        without those surfaces fall back to plain ``send_keys``; the real
+        client never has to.
         """
         try:
             known = {agent.pane_id for agent in self._herdr.list_agents()}
@@ -3368,6 +3375,8 @@ class BrainTools:
             sender = self._herdr.send_keys
             if recipe and hasattr(self._herdr, "send_recipe_keys"):
                 sender = self._herdr.send_recipe_keys
+            if preset and hasattr(self._herdr, "send_preset_keys"):
+                sender = self._herdr.send_preset_keys
             result = sender(pane_id, keys)
         except HerdrError as exc:
             return _reply_result("error", pane_id, detail=f"cannot send keys: {exc}")

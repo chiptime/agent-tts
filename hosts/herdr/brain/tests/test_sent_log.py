@@ -307,7 +307,7 @@ class SentTools:
             "receipt": receipt,
         }
 
-    def send_keys_to_pane(self, pane_id, keys):
+    def send_keys_to_pane(self, pane_id, keys, *, recipe=False, preset=False):
         self.key_sends.append((pane_id, list(keys)))
         return {"outcome": "sent", "pane_id": pane_id, "detail": ""}
 

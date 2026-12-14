@@ -5092,11 +5092,17 @@ def create_app(
                 for row in pane.quick_replies
             ],
             "commands": [
-                {"id": row.id, "label": row.label, "command": row.command}
+                # PN-20 (B1 seam, lead-adjudicated): the operator's
+                # confirm marking rides additively, no_prompts style —
+                # an explicit boolean per row; old clients ignore it.
+                {"id": row.id, "label": row.label, "command": row.command,
+                 "confirm": row.confirm}
                 for row in pane.commands
             ],
             "key_presets": [
-                {"id": row.id, "label": row.label, "keys": list(row.keys)}
+                # PN-20: the operator's danger marking rides additively.
+                {"id": row.id, "label": row.label, "keys": list(row.keys),
+                 "danger": row.danger}
                 for row in pane.key_presets
             ],
             "launchers": [
@@ -5496,7 +5502,9 @@ def create_app(
                 status_code=404,
                 detail=f"unknown key preset {body.id!r} for {family or 'this agent'}",
             )
-        result = tools.send_keys_to_pane(body.pane_id, list(preset.keys))
+        result = tools.send_keys_to_pane(
+            body.pane_id, list(preset.keys), preset=True
+        )
         outcome = result["outcome"]
         audit_log.record({
             "action": "operator.preset",

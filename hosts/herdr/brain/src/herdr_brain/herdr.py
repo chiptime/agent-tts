@@ -42,22 +42,56 @@ _PROMPT_OUTCOME_CODES = {
     _PROMPT_TIMEOUT: "timeout",
 }
 
-#: The ONLY keys the brain will forward to an agent. A permission dialog is
-#: answered by navigating (arrows/tab), confirming (enter), dismissing
-#: (esc) or picking a NUMBERED option directly (digits 0-9: the dialogs
-#: that print numbers commit on them — everything else is still refused).
-#: The free-text recipe (S3) adds EXACTLY two chords, ``ctrl+u`` and
-#: ``ctrl+k``: they clear the field the recipe is about to type into
-#: (herdr accepts ctrl+letter spellings). Free TEXT itself never rides
-#: this surface — it goes through :meth:`HerdrClient.send_text` with its
-#: own sanitization. herdr validates keys server-side too; this list is
-#: the brain's own guard so nothing outside it can ever reach the CLI.
-#: Verified against herdr 0.9.1 (``esc`` is the canonical Escape name).
+#: The ONLY keys the brain will forward to an agent DIALOG answer. A
+#: permission dialog is answered by navigating (arrows/tab), confirming
+#: (enter), dismissing (esc) or picking a NUMBERED option directly
+#: (digits 0-9: the dialogs that print numbers commit on them —
+#: everything else is still refused). The free-text recipe (S3) adds
+#: EXACTLY two chords, ``ctrl+u`` and ``ctrl+k``: they clear the field
+#: the recipe is about to type into (herdr accepts ctrl+letter
+#: spellings). Free TEXT itself never rides this surface — it goes
+#: through :meth:`HerdrClient.send_text` with its own sanitization.
+#: herdr validates keys server-side too; this list is the brain's own
+#: guard so nothing outside it can ever reach the CLI. Verified against
+#: herdr 0.9.1 (``esc`` is the canonical Escape name).
+#:
+#: PN-20 kept this set CLOSED: the probed harness grammar lives on the
+#: PRESET door only (:data:`PRESET_KEY_ALLOWLIST` /
+#: :meth:`HerdrClient.send_preset_keys`). The dialog door, the mux
+#: adapters, the dialog recipes and menu_hints all derive from this
+#: constant — a name here reaches terminals whose translation was
+#: probed for DIALOGS, and widening it silently would leak the preset
+#: grammar into doors PN-20 never probed (the mux tests pin exactly
+#: that discipline).
 SEND_KEY_ALLOWLIST = (
     "up", "down", "left", "right", "enter", "esc", "tab",
     "ctrl+u", "ctrl+k",
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
 )
+
+#: PN-20 (probed live 2026-12-14 against a disposable pane, herdr 0.9.1
+#: server protocol 22): the harness grammar the preset door admits —
+#: ``shift+tab`` (emits ``^[[Z``), ``f1``…``f12`` (SS3/xterm codes) and
+#: ``alt+f1``…``alt+f12`` (xterm modifier-3 codes). The probe REJECTED
+#: ``S-Tab`` and ``shifttab`` with ``invalid_key``: they stay out, and
+#: author spelling variants reach here only after
+#: :func:`operator_config._normalize_preset_key` lowercased them into
+#: these canonical forms. Names never probed (``f13``, ``shift+enter``)
+#: are never admitted.
+PRESET_KEYS = (
+    "shift+tab",
+    "f1", "f2", "f3", "f4", "f5", "f6",
+    "f7", "f8", "f9", "f10", "f11", "f12",
+    "alt+f1", "alt+f2", "alt+f3", "alt+f4",
+    "alt+f5", "alt+f6", "alt+f7", "alt+f8",
+    "alt+f9", "alt+f10", "alt+f11", "alt+f12",
+)
+
+#: The [[keys]] preset dialect: the dialog allowlist plus the live-probed
+#: harness grammar. The labelled presets ride their own door
+#: (:meth:`HerdrClient.send_preset_keys`) so the dialog surfaces above
+#: stay exactly as closed as they ever were.
+PRESET_KEY_ALLOWLIST = SEND_KEY_ALLOWLIST + PRESET_KEYS
 
 #: A dialog is answered by a short, deliberate sequence. Anything longer is a
 #: caller bug, not a keystroke.
@@ -431,10 +465,23 @@ class HerdrClient:
         Each key MUST come from :data:`SEND_KEY_ALLOWLIST`; a key outside it
         is refused BEFORE the CLI runs. Dialog recipes that need the
         lowercase letters a footer named travel
-        :meth:`send_recipe_keys` instead — never here. Returns ``{ok,
-        error}`` and never raises on a CLI failure.
+        :meth:`send_recipe_keys` instead — never here. The labelled
+        ``[[keys]]`` presets ride :meth:`send_preset_keys` (PN-20) —
+        also never here. Returns ``{ok, error}`` and never raises on a
+        CLI failure.
         """
         return self._send_keys_validated(pane_id, keys, SEND_KEY_ALLOWLIST)
+
+    def send_preset_keys(self, pane_id: str, keys: List[str]) -> dict:
+        """The PRESET surface (PN-20): one labelled ``[[keys]]`` row.
+
+        The dialect is :data:`PRESET_KEY_ALLOWLIST` — the dialog
+        allowlist plus the harness grammar PN-20 probed LIVE through
+        this exact argv (``herdr agent send-keys``); names the probe
+        rejected never entered it. Same empty/cap discipline as
+        :meth:`send_keys`; never raises on a CLI failure.
+        """
+        return self._send_keys_validated(pane_id, keys, PRESET_KEY_ALLOWLIST)
 
     def send_recipe_keys(self, pane_id: str, keys: List[str]) -> dict:
         """The GUARDED dialog-recipe surface (T10/S3).
