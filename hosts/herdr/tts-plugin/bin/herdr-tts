@@ -236,6 +236,14 @@ export AGENT_TTS_SOCKET="$IPC_SOCKET"
 # Lightweight gating state (snooze / mute / debounce timestamps). The default
 # lives in /tmp; the env override exists so tests can run hermetically.
 SNOOZE_STATE_FILE="${HERDR_TTS_SNOOZE_FILE:-/tmp/herdr-tts-snooze.json}"
+# Watcher liveness locks (one per watched pane, written by the run_daemon
+# sweep). The default lives in /tmp; the env override exists so tests can
+# run hermetically (PN-38: a fixture under the real /tmp glob could be
+# swept by another instance's stop_audio).
+WATCHER_LOCK_DIR="${HERDR_TTS_WATCHER_LOCK_DIR:-/tmp}"
+watcher_lock_file() { # <pane_id> → watcher liveness lock path
+  printf '%s/herdr-tts-watcher-%s.lock' "$WATCHER_LOCK_DIR" "${1//:/_}"
+}
 # Append-only ledger of rendered audio (timestamp, pane, agent, duration)
 # shown in the dashboard history tail; env override keeps tests hermetic.
 HISTORY_FILE="${HERDR_TTS_HISTORY_FILE:-${STATE_DIR}/history.log}"
@@ -1963,9 +1971,15 @@ stop_audio() {
   # (miniaudio) by contract; external players (paplay/afplay/mpv) are not
   # part of any playback path, so there is nothing legitimate to pkill.
 
-  # Orphan watcher sweep: clean up any lingering herdr agent wait processes and locks
-  pkill -u "$EUID" -TERM -f "herdr agent wait" 2>/dev/null || true
-  rm -f /tmp/herdr-tts-watcher-*.lock 2>/dev/null || true
+  # PN-38: no watcher reaping here either. stop_audio runs on EVERY audio
+  # stop (speak/play/IPC stop), and pkill "herdr agent wait" only kills
+  # each watcher's current wait child — the watch_agent_pane subshell
+  # survives (its wait failure hits `sleep 3; continue`), while removing
+  # the watcher locks made the run_daemon sweep respawn a SECOND watcher
+  # for the same pane. Two watchers wake on the same pane event and the
+  # gate's debounce (unlocked read-modify-write) lets both announce:
+  # duplicated announcements. Watcher reaping belongs to the daemon-exit
+  # cleanup trap, which kills CHILD_PIDS alongside the locks.
 
   rm -f "$LOCK_FILE" "$PID_FILE" "$IPC_SOCKET" /tmp/agent-tts-player.sock /tmp/agent-tts-playing.lock /tmp/agent-tts-current.pid
 
@@ -4620,7 +4634,7 @@ run_daemon() {
       kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
     done
     pkill -u "$EUID" -TERM -f "herdr agent wait" 2>/dev/null || true
-    rm -f /tmp/herdr-tts-watcher-*.lock 2>/dev/null || true
+    rm -f "$WATCHER_LOCK_DIR"/herdr-tts-watcher-*.lock 2>/dev/null || true
     rm -f "$DAEMON_PID_FILE" 2>/dev/null || true
     stop_audio
     daemon_log "$(tt daemon.stopped_log "$$" "$DAEMON_EXIT_REASON")"
@@ -4650,7 +4664,8 @@ run_daemon() {
     while IFS=$'\t' read -r pane_id agent_name; do
       [[ -z "$pane_id" || "$pane_id" == "null" ]] && continue
 
-      local lock_file="/tmp/herdr-tts-watcher-${pane_id//:/_}.lock"
+      local lock_file
+      lock_file="$(watcher_lock_file "$pane_id")"
       if [[ -f "$lock_file" ]]; then
         local existing_pid
         existing_pid=$(cat "$lock_file" 2>/dev/null || true)
