@@ -107,6 +107,47 @@ jobs:
         working-directory: hosts/herdr/brain
         run: python -m playwright install --with-deps chromium
 
+      # The live mux probes (tests/test_mux_tmux_live.py) need tmux >= 3.7;
+      # ubuntu-latest ships 3.6a, on which every probe would SKIP. Install a
+      # precompiled static tmux instead.
+      # Source: https://github.com/tmux/tmux-builds release v3.8a — the tmux
+      # project's own build repository (linked from the official tmux wiki;
+      # assets built and uploaded by the tmux project's CI), static musl
+      # linux-x86_64 tarball containing a single `tmux` binary.
+      # Pinned sha256 of the tarball:
+      # 246a351ab97115f5ed73b76e34cf483e7fdfbee36ba0b1d2ccac6b3210b59c20
+      # (recorded from the download on 2026-12-14, cross-checked against the
+      # GitHub release asset digest, and re-verified locally: this exact
+      # binary runs tests/test_mux_tmux_live.py, 13 passed).
+      - name: Install pinned tmux 3.8a for the live mux probes
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/tmux-3.8a-linux-x86_64.tar.gz" \
+            "https://github.com/tmux/tmux-builds/releases/download/v3.8a/tmux-3.8a-linux-x86_64.tar.gz"
+          echo "246a351ab97115f5ed73b76e34cf483e7fdfbee36ba0b1d2ccac6b3210b59c20  $RUNNER_TEMP/tmux-3.8a-linux-x86_64.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tmux-bin"
+          tar -xzf "$RUNNER_TEMP/tmux-3.8a-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/tmux-bin"
+          chmod +x "$RUNNER_TEMP/tmux-bin/tmux"
+          echo "$RUNNER_TEMP/tmux-bin" >> "$GITHUB_PATH"
+
+      # Supply-chain honesty (PN-37 S2): the sha256 above fails the job on
+      # any mismatch, and this assertion makes the version the tests will
+      # actually see loud. If tmux < 3.7 ever ends up on PATH here, fail
+      # with an explicit message — never let the live probes skip quietly.
+      - name: Assert tmux >= 3.7 is what the tests will see
+        run: |
+          set -euo pipefail
+          if ! command -v tmux >/dev/null 2>&1; then
+            echo "::error::tmux is not on PATH; the live mux probes would skip instead of run"
+            exit 1
+          fi
+          ver="$(tmux -V | awk '{print $NF}')"
+          if ! printf '3.7\n%s\n' "$ver" | sort -V -C; then
+            echo "::error::tmux $ver on PATH is older than the supported minimum 3.7; the live mux probes would skip instead of run"
+            exit 1
+          fi
+          echo "tmux on PATH: $(tmux -V)"
+
       - name: Run brain JS tests
         working-directory: hosts/herdr/brain
         run: node --test tests/js/

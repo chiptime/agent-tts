@@ -1593,6 +1593,20 @@ scripts/smoke_readonly.sh           # live READ-ONLY checks only, never sends pr
 detection, a transcript read for the focused session, and `/health` on a
 locally started server.
 
+### CI: the brain job runs a real tmux (PN-37)
+
+The `Herdr Brain` CI job installs a pinned precompiled tmux before the
+Python tests. The `ubuntu-latest` runner ships tmux 3.6a, on which the
+live mux probes (`tests/test_mux_tmux_live.py`) all SKIP honestly — the
+PN-04 write guard refuses servers older than the 3.7 minimum. The job
+instead downloads the static linux-x86_64 build from the tmux project's
+own build repository (`tmux/tmux-builds` release `v3.8a`) behind a pinned
+sha256 checksum, and a following step asserts the binary on PATH is
+>= 3.7: a failed download, checksum mismatch or old binary fails the job
+with an explicit error instead of letting the probes skip quietly. If
+GitHub ever ships a runner tmux >= 3.7, the probes reactivate on their
+own and the install step stays harmless.
+
 ## Verified herdr CLI flags (from `--help`)
 
 ```text
