@@ -671,6 +671,13 @@
     "dock.launch_failed": "No se pudo lanzar — prueba otra vez",
     "dock.preset_failed": "No se pudo enviar el preset — prueba otra vez",
 
+    /* ---- paleta de comandos (PN-21): la superficie «/» del composer
+     * sobre el catálogo del propio dock. Solo cadenas propias — las
+     * etiquetas y comandos del operador viajan verbatim como datos. ---- */
+    "palette.launch_desc": "Lanza un programa en el terminal",
+    "palette.empty": "Sin comandos que coincidan",
+    "palette.aria": "Paleta de comandos",
+
     /* ---- calls history (T5) ---- */
     "calls.title": "Llamadas",
     "calls.loading": "Cargando llamadas…",

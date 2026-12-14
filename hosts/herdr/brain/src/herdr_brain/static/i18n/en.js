@@ -671,6 +671,13 @@
     "dock.launch_failed": "Could not launch — try again",
     "dock.preset_failed": "Could not send the preset — try again",
 
+    /* ---- command palette (PN-21): the composer's «/» surface over the
+     * dock's own catalog. Chrome strings only — operator labels and
+     * commands ride verbatim as entry data. ---- */
+    "palette.launch_desc": "Launches a program in the terminal",
+    "palette.empty": "No matching commands",
+    "palette.aria": "Command palette",
+
     /* ---- calls history (T5) ---- */
     "calls.title": "Calls",
     "calls.loading": "Loading calls…",

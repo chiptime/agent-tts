@@ -12440,6 +12440,79 @@
     operatorDock.update(family, pane);
   }
 
+  /* PN-21 — the command palette: the composer's «/» surface over the
+   * dock's OWN model (dock.model(), never a second fetch) with every
+   * selection dispatched through dock.activate() — the same verified
+   * reply path, destructive guard, markings and arming idioms. Escape
+   * and the transparent backdrop dismiss with zero sends. */
+  var cmdPalette = null;
+  var cmdPaletteBackdrop = null;
+  if (window.CommandPalette) {
+    cmdPalette = CommandPalette.createCommandPalette({
+      doc: document,
+      host: $("cmd-palette"),
+      t: t,
+      entries: function () {
+        return CommandPalette.paletteEntries(operatorDock.model(), t);
+      },
+      onPick: function (kind, id) {
+        closePalette();
+        operatorDock.activate(kind, id);
+      },
+    });
+    cmdPaletteBackdrop = $("cmd-palette-backdrop");
+  }
+  function paletteBackdrop(showIt) {
+    if (cmdPaletteBackdrop) cmdPaletteBackdrop.classList.toggle("hidden", !showIt);
+  }
+  function closePalette() {
+    /* The backdrop hides even when the panel already closed itself: a
+     * pick hides the panel before onPick runs, and a stale backdrop
+     * would keep intercepting every tap on the page. */
+    if (cmdPalette && cmdPalette.isOpen()) {
+      cmdPalette.close();
+    }
+    paletteBackdrop(false);
+  }
+  if (cmdPalette) {
+    /* Typing «/» as the FIRST character opens the palette; the rest of
+     * the text is the live filter. Any other text closes it — the
+     * palette only exists for a leading slash. */
+    replyInput.addEventListener("input", function () {
+      var value = replyInput.value;
+      if (value.lastIndexOf("/", 0) === 0 && operatorDock.model()) {
+        if (!cmdPalette.isOpen()) {
+          cmdPalette.open();
+          paletteBackdrop(true);
+        }
+        cmdPalette.input(value.slice(1));
+      } else {
+        closePalette();
+      }
+    });
+    replyInput.addEventListener("keydown", function (event) {
+      if (!cmdPalette.isOpen()) return;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        cmdPalette.move(1);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        cmdPalette.move(-1);
+      } else if (event.key === "Enter") {
+        /* The palette owns this Enter: the highlighted entry is picked
+         * and the composer form must not submit behind it. */
+        event.preventDefault();
+        cmdPalette.pickHighlighted();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        closePalette();
+      }
+    });
+    if (cmdPaletteBackdrop) {
+      cmdPaletteBackdrop.addEventListener("click", function () { closePalette(); });
+    }
+  }
+
   if ("serviceWorker" in navigator) {
     /* A notification tap on an ALREADY-OPEN window: the worker focuses
      * it and sends the chat here (it never reloads a live window). A

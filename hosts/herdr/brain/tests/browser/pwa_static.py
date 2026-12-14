@@ -31,6 +31,7 @@ PWA_STATIC_NAMES = (
     "i18n.js", "i18n/es.js", "i18n/en.js",
     "settings.js", "updates.js", "dock.js",
     "confirm.js",  # PN-06: the destructive-send confirmation card
+    "palette.js",  # PN-21: the composer's «/» command palette
     "stream-uplink.js", "stream-worklet.js",
 )
 

@@ -59,7 +59,7 @@ var SHELL_ASSETS = [
   "/herd-group.js", "/mermaid.min.js", "/mermaid-viewer.js", "/speech.js",
   "/tts-engine.js", "/consult.js", "/calls.js",
   "/i18n.js", "/i18n/es.js", "/i18n/en.js",
-  "/settings.js", "/updates.js", "/dock.js",
+  "/settings.js", "/updates.js", "/dock.js", "/palette.js",
   "/stream-uplink.js", "/stream-worklet.js",
   "/sw.js", "/manifest.webmanifest", "/icon.svg",
 ];

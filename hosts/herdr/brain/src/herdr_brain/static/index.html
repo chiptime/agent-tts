@@ -4098,6 +4098,47 @@
     .dock-btn.dock-danger::before { content: "⚠"; color: #b91c1c; }
     .dock-btn.dock-confirm { border-color: var(--accent); }
     .dock-btn.dock-confirm::before { content: "✋"; color: var(--accent); }
+    /* PN-21 command palette: an in-flow panel above the composer, the
+     * dock's visual language. Every entry is an honest ≥44 px touch
+     * target (proven with a rendered boundingClientRect, not this CSS). */
+    #cmd-palette-backdrop {
+      position: fixed; inset: 0; z-index: 40;
+      background: transparent; border: 0; padding: 0;
+    }
+    #cmd-palette-backdrop.hidden { display: none; }
+    #cmd-palette {
+      display: flex; flex-direction: column; gap: 2px;
+      max-height: 40dvh; overflow-y: auto;
+      padding: 6px; margin: 0 0 8px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--panel);
+      /* The fixed backdrop is z-index 40 and covers the viewport: the
+       * panel must paint ABOVE it or entries are never clickable. */
+      position: relative; z-index: 41;
+    }
+    #cmd-palette.hidden { display: none; }
+    .palette-item {
+      display: flex; align-items: center; gap: 8px;
+      min-height: 44px; width: 100%;
+      padding: 8px 12px; border-radius: 8px;
+      border: 1px solid transparent;
+      background: var(--chip-bg); color: var(--text);
+      font-size: var(--fs-sm); text-align: left;
+    }
+    .palette-item.palette-current { border-color: var(--accent); }
+    .palette-item .palette-label { font-weight: 700; flex: 0 1 auto; }
+    .palette-item .palette-desc {
+      color: var(--muted); font-size: var(--fs-xs);
+      overflow-wrap: anywhere; flex: 1 1 auto;
+    }
+    /* PN-20 marking language, paint-only, same glyphs as the dock. */
+    .palette-item.palette-danger { border-color: #b91c1c; }
+    .palette-item.palette-confirm { border-color: var(--accent); }
+    .palette-empty {
+      padding: 10px 12px; min-height: 44px;
+      display: flex; align-items: center;
+      color: var(--muted); font-size: var(--fs-sm);
+    }
   </style>
 </head>
 <body>
@@ -4114,7 +4155,8 @@
        down; the service worker serves the cached shell under it. -->
   <div id="offline-banner" class="hidden" role="status" data-i18n="offline.banner">Sin conexión</div>
 
-  <div id="herd-note" class="hidden"></div>
+    <div id="herd-note" class="hidden"></div>
+
 
   <!-- Consult panel mount (T10): consult.js builds the report panel
        (screen text + references, FR-14) inside this section. The
@@ -4124,6 +4166,12 @@
 
   <section id="agent-view" class="hidden">
     <div id="pending-banner" class="pending hidden"></div>
+    <!-- Command palette (PN-21): the «/» surface over the dock's OWN
+         catalog; palette.js paints text-node entries here and every
+         selection dispatches through the dock's verified paths. The
+         transparent backdrop dismisses it (zero sends). -->
+    <div id="cmd-palette-backdrop" class="hidden"></div>
+    <div id="cmd-palette" class="hidden" role="listbox" data-i18n-aria-label="palette.aria"></div>
     <form id="pane-reply" class="hidden">
       <input id="pane-reply-input" type="text" placeholder="Responde al agente…" autocomplete="off" aria-label="Respuesta al agente" data-i18n-placeholder="reply.placeholder" data-i18n-aria-label="reply.aria">
       <!-- Stop (S12): interrupt the running turn. Contextual in composer. Double-tap arming:
@@ -4625,6 +4673,7 @@
     <script src="/settings.js"></script>
     <script src="/updates.js"></script>
     <script src="/dock.js"></script>
+    <script src="/palette.js"></script>
     <script src="/stream-uplink.js"></script>
     <script src="/app.js"></script>
 </body>

@@ -1024,6 +1024,19 @@ second, and a server `409 confirmation_required` re-arms it. Rows
 without the markings load and behave exactly as before, and the dock
 renders marked rows with an honest badge and title.
 
+**Command palette (PN-21).** Typing `/` as the first character of the
+composer opens the palette over the SAME rows the dock renders — it
+reads the dock's own model (the boot `/operator/config` fetch stays the
+only source; never a second fetch) — each entry showing its description
+(a quick reply's text, a command's line, a preset's keys). Typing
+filters (accent- and case-insensitive), ↑/↓ move, Enter picks, and a
+pick dispatches through the dock's own paths: a complete command sends
+through the verified reply path (destructive guard and markings
+included), an argument-hint command (trailing space) only fills the
+composer. Escape, the transparent backdrop, or erasing the leading `/`
+dismiss it with ZERO sends; entries are TEXT nodes with honest ≥44 px
+touch targets, and every chrome string exists in `es` and `en`.
+
 Routes (the launcher/key shapes are a frozen contract for the PWA):
 
 ```text
