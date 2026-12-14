@@ -1873,7 +1873,7 @@ class TestSessionRootsMuxSummary:
 # pattern.
 
 DIALOG_FIXTURES = Path(__file__).parent / "fixtures" / "dialogs"
-CLAUDE_SELECT = (DIALOG_FIXTURES / "claude-select.txt").read_text(encoding="utf-8")
+CLAUDE_SELECT = (DIALOG_FIXTURES / "claude-select-synthetic.txt").read_text(encoding="utf-8")
 BLOCKED_CLAUDE = AgentInfo(
     pane_id="w1:p3",
     agent="claude",
