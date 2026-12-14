@@ -484,6 +484,7 @@ herdr-tts --radio              # Spoken triage bulletin: blocked chats first, th
 ```
 
 * **Supervised daemon startup:** the plugin's `[[startup]]` runs `_daemon-supervised` — a foreground watchdog that relaunches the daemon if it dies unplanned (5s backoff). Deliberate stops (`--restart-daemon`, the `R` key, single-instance takeover) arm a stop flag the supervisor consumes, so restarts are never fought over. Starts, deaths, relaunches and exit reasons land in `~/.local/state/herdr-tts/daemon.log`, so a silent death can't happen unnoticed.
+* **Daemon pid file (`/tmp/herdr-tts-daemon.pid`, PN-40):** the daemon writes its own pid at startup (`daemon_takeover` — after a takeover kill it first waits for the old daemon to be fully gone, so the old daemon's EXIT cleanup can never delete the fresh pid file) and removes it in its EXIT cleanup on every stop. This file is the brain's `/health` liveness probe: `tts: degraded` means the probe cannot see a live daemon pid, i.e. the PC-speaker announcement channel is unreachable. The engine's playback channel uses a SEPARATE pid file (`/tmp/herdr-tts-current.pid` via `AGENT_TTS_PID_FILE`): the engine daemon's implicit start / idle-exit never creates or deletes the brain-facing pid file.
 
 ### Handy Shell Aliases
 

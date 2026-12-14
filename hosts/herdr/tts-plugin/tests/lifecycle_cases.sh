@@ -67,6 +67,43 @@ case__daemon_takeover_spares_unrelated_process() {
   [[ -n "$new_pid" && "$new_pid" != "$unrelated_pid" ]] || return 1
 }
 
+# PN-40: the takeover must not lose the pid file to the old daemon's late
+# cleanup. The old daemon's EXIT trap removes $DAEMON_PID_FILE; a takeover
+# that writes its own pid while the old daemon is still dying lets that rm
+# land AFTER the write, leaving a live daemon with no pid file (/health
+# then reports degraded while the daemon is alive). daemon_takeover must
+# wait for the old daemon to be GONE before writing its own pid.
+case__daemon_takeover_waits_for_old_daemon_exit() {
+  sandbox_setup takeover_waits
+  local pidfile="$SANDBOX/daemon.pid"
+  # Fake old daemon: its cmdline mentions herdr-tts (passes the takeover
+  # guard) and, on TERM, its "cleanup" sleeps 0.6s — longer than the old
+  # blind 0.3s grace — before removing the pid file: the ordering bug.
+  # Short sleeps keep the loop TERM-interruptible (bash defers traps until
+  # the current external command finishes, so a bare `sleep 1` would delay
+  # the cleanup beyond this test's assertion window).
+  bash -c ': "herdr-tts fake daemon"; trap "sleep 0.6; rm -f '"$pidfile"'; exit 0" TERM; while :; do sleep 0.2; done' &
+  local old_pid=$!
+  printf '%s\n' "$old_pid" > "$pidfile"
+  sleep 0.2 # let the fake daemon settle (trap installed)
+
+  in_host 'daemon_takeover' || {
+    kill -9 "$old_pid" 2>/dev/null || true
+    return 1
+  }
+
+  # Past the old daemon's late-cleanup moment (~0.6s after TERM): the pid
+  # file must EXIST and hold a pid other than the old one. With a blind
+  # 0.3s grace the old daemon's rm deletes the new write → FAIL.
+  local content="" failed=0
+  sleep 0.7
+  content="$(cat "$pidfile" 2>/dev/null || true)"
+  [[ -n "$content" && "$content" != "$old_pid" ]] || failed=1
+
+  kill -9 "$old_pid" 2>/dev/null || true
+  return $failed
+}
+
 case__daemon_stop_clean() {
   sandbox_setup stop_clean
 
