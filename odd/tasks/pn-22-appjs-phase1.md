@@ -183,3 +183,9 @@ New tests: `tests/js/pn22-modules.test.js` (15), `tests/browser/test_pn22_differ
   - `12c9eaf` fix(brain): stamp the three app.js partition modules with the build (server.py only; test_server.py 115/0).
   - this commit: test(brain)+docs — `tests/js/pn22-modules.test.js`, `tests/browser/test_pn22_differential.py`, README «PWA shell modules», this doc.
   - Final HEAD gates: see the report (JS 1110/0, test_server 115/0, differential + karaoke digest + palette/push/sw_offline harnesses, unit/API suite once).
+- **Final HEAD gates (re-run after the commits, from `hosts/herdr/brain`, `_COMMON.md` isolation, `--browser-channel chrome`)**:
+  - `node --test tests/js/`: **1110 passed, 0 failed**.
+  - `uv run --extra dev python -m pytest tests/test_server.py -q`: **115 passed** (PN-42 guard included).
+  - `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e --ignore=tests/test_mux_tmux_live.py --ignore=tests/test_mux_zellij_live.py -q`: **6111 passed, 2 skipped** (6047 base + the suites main gained with PN-42/PN-15/PN-11b).
+  - Browser, one process each: `test_pn22_differential.py` 2 passed · `test_karaoke_harness.py` 12 passed · `test_command_palette.py` 10 passed · `test_push_card.py` 11 passed · `test_push_gate_deeplink.py` 3 passed · `test_sw_offline.py` 1 passed.
+  - Full browser suite NOT re-run after the merge: main @ d169e87 changed no `static/` file and no code changed after the 636-passed run except the server.py stamping (covered by test_server.py) and tests/docs.
