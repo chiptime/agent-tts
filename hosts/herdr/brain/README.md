@@ -346,10 +346,15 @@ curl -s "localhost:8741/history?pane_id=w1:p2&limit=60"
 #     "turns":[{"role":"user","text":"…UNCLIPPED…","created_at":"…"},…],
 #     "reason":null,"cursor":"<opaque>","has_more":true,"limit":60}
 # The WHOLE transcript, one page at a time: newest-first windows walking
-# older via the opaque cursor (each page is chronological inside). Turns
-# arrive unclipped; limit is bounded to [1,200]; a malformed cursor
-# degrades to the newest page. An agent with no readable history answers
-# {"turns":[],"reason":"no-session"} — never a 500.
+# older via the opaque cursor (each page is chronological inside). The
+# cursor keys each page on the served-turn boundary (a content digest
+# plus the served count, PN-21): a transcript that GROWS between page
+# fetches never re-serves boundary turns, server-side — no reliance on
+# any client trim. Turns arrive unclipped; limit is bounded to [1,200];
+# a malformed or legacy cursor pages by its offset arithmetic today and
+# a vanished boundary degrades to the newest page. An agent with no
+# readable history answers {"turns":[],"reason":"no-session"} — never a
+# 500.
 
 curl -s "localhost:8741/pane/w1:p2/mirror?lines=40"
 # → {"pane_id":"w1:p2","agent":"opencode","status":"working",
