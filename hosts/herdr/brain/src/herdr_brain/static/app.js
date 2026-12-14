@@ -1897,6 +1897,11 @@
        * held html per content key while still-cold turns keep text
        * (progressive fill across the poll cycle). */
       safeRender("glance", renderGlance, lastConversationData);
+      /* PN-07: the history turns ride the same snapshot — re-reconcile
+       * the visible rows so a cold turn upgrades to its card (or a
+       * carded run falls back) the moment the rendered payload lands. */
+      reconcileHistoryCards();
+      paintHistoryMatches();
     });
   }
 
@@ -6124,6 +6129,83 @@
     return el;
   }
 
+  /* PN-07 (D13 V1) — typed tool-call cards for old history turns.
+   *
+   * The glance mounts its recent window through the server-sanitized
+   * rendered snapshot; the history turns ride the SAME route: the held
+   * snapshot (reader.htmlFor, keyed role+masked-text) is looked up per
+   * RUN of consecutive same-role turns — the glance coalesces such a run
+   * into one turn by joining its masked texts with "\n\n", so the run's
+   * joined key is the only key that can match. The run head mounts the
+   * card through reader.mountTurn (the only innerHTML path — no new
+   * client-side HTML assembly from raw transcript text); its members are
+   * covered (raw hidden, kept in the DOM for search). Anything the
+   * route does not recognize keeps the raw textContent path. Read-only:
+   * anchors degrade to text and none of the glance's interactive wiring
+   * (replay anchors, mermaid viewer) is ever applied here — no card
+   * interaction can send anything. */
+
+  function hardenHistoryCard(content) {
+    content.querySelectorAll("a").forEach(function (a) {
+      a.parentNode.replaceChild(document.createTextNode(a.textContent), a);
+    });
+  }
+
+  function paintHistoryCard(el, relIndex, runAt) {
+    var run = runAt[relIndex];
+    var html = run ? reader.htmlFor(run.role, run.text) : null;
+    var content = el.querySelector(".reader-content");
+    if (!html) {
+      if (content) content.remove();
+      if (el.readerHtml) el.readerHtml = null;
+      el.classList.remove("has-rendered");
+      el.classList.remove("run-covered");
+      return;
+    }
+    if (relIndex !== run.start) {
+      /* A covered member: the run head's card holds the content. */
+      if (content) content.remove();
+      if (el.readerHtml) el.readerHtml = null;
+      el.classList.remove("has-rendered");
+      el.classList.add("run-covered");
+      return;
+    }
+    el.classList.remove("run-covered");
+    el.classList.add("has-rendered");
+    if (!content) {
+      content = document.createElement("div");
+      content.className = "reader-content";
+      el.appendChild(content);
+    }
+    if (el.readerHtml !== html || !content.childNodes.length) {
+      reader.mountTurn(content, { text: run.text, html: html });
+      hardenHistoryCard(content);
+    }
+    el.readerHtml = html;
+  }
+
+  /* Re-paints the visible rows' card state from the current model and
+   * the held snapshot — idempotent, so first page, prepends and
+   * snapshot upgrades (progressive fill) all land here. */
+  function reconcileHistoryCards() {
+    if (!historyModel || !historyTurns || !window.HistoryView) return;
+    var count = historyModel.state().count;
+    if (count <= historyRenderStart) return;
+    var visible = [];
+    for (var i = historyRenderStart; i < count; i++) {
+      visible.push(historyModel.turnAt(i));
+    }
+    var runs = HistoryView.historyRuns(visible);
+    var runAt = {};
+    runs.forEach(function (run) {
+      for (var k = run.start; k < run.end; k++) runAt[k] = run;
+    });
+    var rows = historyTurns.children;
+    for (var row = 0; row < rows.length; row++) {
+      paintHistoryCard(rows[row], row, runAt);
+    }
+  }
+
   function revealHistoryThrough(start) {
     if (start >= historyRenderStart) return;
     var fragment = document.createDocumentFragment();
@@ -6132,6 +6214,7 @@
     }
     historyTurns.insertBefore(fragment, historyTurns.firstChild);
     historyRenderStart = start;
+    reconcileHistoryCards();
     paintHistoryPager();
   }
 
@@ -6153,8 +6236,25 @@
     while (index < historyMatches.length && historyMatches[index].turnIndex < historyRenderStart) index++;
     for (var row = 0; row < historyTurns.children.length; row++) {
       var turnIndex = historyRenderStart + row;
-      var body = historyTurns.children[row].lastChild;
-      if (!body.childElementCount && (!historyMatches[index] || historyMatches[index].turnIndex !== turnIndex)) continue;
+      var el = historyTurns.children[row];
+      /* PN-07: the raw body span is the search surface — cards live in a
+       * sibling .reader-content, so never target the row's lastChild. */
+      var body = el.querySelector(".ht-text");
+      var matched = !!historyMatches[index] && historyMatches[index].turnIndex === turnIndex;
+      var carded = el.classList.contains("has-rendered") ||
+        el.classList.contains("run-covered");
+      if (carded) {
+        /* A carded row shows its raw fragment only while it paints
+         * match marks; otherwise the card (or the run cover) owns the
+         * row and the raw text stays hidden. */
+        if (!matched && !body.childElementCount) {
+          body.classList.remove("revealed");
+          continue;
+        }
+        body.classList.add("revealed");
+      } else if (!body.childElementCount && !matched) {
+        continue;
+      }
       var text = historyModel.turnAt(turnIndex).text || "";
       var offset = 0;
       body.textContent = "";
@@ -6167,6 +6267,7 @@
         offset = hit.end;
       }
       body.append(text.slice(offset));
+      if (carded && !matched) body.classList.remove("revealed");
     }
   }
 

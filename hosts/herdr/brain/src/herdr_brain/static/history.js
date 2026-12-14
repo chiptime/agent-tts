@@ -185,6 +185,31 @@
     return "/history" + (parts.length ? "?" + parts.join("&") : "");
   }
 
+  /* PN-07 (D13 V1): runs of consecutive same-role history turns, each
+   * carrying the glance's coalesced content key. /conversation coalesces
+   * one run into a single turn by joining its masked texts with "\n\n"
+   * (the server's own rule), and the rendered snapshot is keyed by that
+   * joined text — so a history turn can only mount the glance's typed
+   * card under the EXACT same key. Runs tile [start, end) over the
+   * chronological list; missing texts/roles compare as "".
+   * Pure: unit-tested in tests/js/history-cards.test.js. */
+  function historyRuns(turns) {
+    var runs = [];
+    var i = 0;
+    while (i < (turns ? turns.length : 0)) {
+      var role = turns[i] && turns[i].role || "";
+      var j = i;
+      var texts = [];
+      while (j < turns.length && ((turns[j] && turns[j].role || "") === role)) {
+        texts.push(turns[j] && turns[j].text || "");
+        j++;
+      }
+      runs.push({ start: i, end: j, role: role, text: texts.join("\n\n") });
+      i = j;
+    }
+    return runs;
+  }
+
   /* The mirror reads the pane's visible window; naming no line count
    * takes the server's clamped default (mirror.py). No pane, no read. */
   function mirrorUrl(paneId) {
@@ -248,6 +273,7 @@
     turnKey: turnKey,
     historyUrl: historyUrl,
     mirrorUrl: mirrorUrl,
+    historyRuns: historyRuns,
     HISTORY_PAGE_LIMIT: HISTORY_PAGE_LIMIT,
   };
   if (typeof module !== "undefined" && module.exports) {

@@ -267,3 +267,176 @@ def test_the_agent_and_screen_tabs_still_swap_the_body(karaoke_app):
     expect(page.locator("#terminal-panel")).to_be_hidden()
     page.locator("#tab-agent").press("ArrowRight")
     expect(page.locator("#tab-terminal")).to_have_attribute("aria-selected", "true")
+
+
+# --- PN-07: typed tool-call cards V1 (D13), read-only -------------------
+#
+# The glance renders its recent window through the server-sanitized
+# rendered snapshot (/conversation/{pane}/rendered mounted by reader.js).
+# The old history turns ride the SAME route: a history turn (or a run of
+# consecutive same-role turns, the glance's own coalescing) mounts the
+# held rendered html when its role+masked-text key matches EXACTLY;
+# anything else keeps the raw textContent path.
+
+RENDERED_PATH = "/conversation/w1%3Ap1/rendered"
+
+CARD_HTML = ('<div class="tool-card"><span onclick="alert(1)">Bash</span> ran'
+             ' <a href="https://example.com/x">doc</a></div>')
+
+
+def _cards_harness(karaoke_app, history_turns, conversation_turns, rendered_turns,
+                   rendered_status=200, freeze_clock=False):
+    harness = karaoke_app()
+    harness.respond("/herd", AGENT)
+    harness.respond("/history", _page(history_turns), query=HISTORY_QUERY)
+    harness.respond("/conversation", {
+        "pane_id": "w1:p1",
+        "agent": "opencode",
+        "session_id": "ses_hist0000000000000session",
+        "title": "Historial",
+        "turns": conversation_turns,
+        "window": 20,
+    }, query=("pane_id",))
+    harness.respond(RENDERED_PATH, {
+        "pane_id": "w1:p1",
+        "session_id": "ses_hist0000000000000session",
+        "turns": rendered_turns,
+    }, status=rendered_status)
+    if freeze_clock:
+        # Correction 1 (pn-reading-v): the call drawer's PRE-EXISTING
+        # burst trigger schedules a /call-history/rendered fetch on a
+        # 60 ms timer with no click involved; a beat landing inside the
+        # before/after window below read as a click-caused fetch.
+        # clock.install() alone does NOT freeze (time flows at real
+        # speed — measured), so pause_at() hard-freezes: only the tap
+        # can move the fetch counter in the S1 window below.
+        harness.page.clock.pause_at("2026-12-14T10:00:00")
+    return harness.load()
+
+
+def _rendered(role, text, html):
+    return {"turn_id": "t-" + str(abs(hash(text)) % 10 ** 8),
+            "role": role, "text": text, "html": html, "map": None}
+
+
+def test_a_matching_history_turn_mounts_the_glance_card_read_only(karaoke_app):
+    text = "Respuesta con Bash ejecutado"
+    harness = _cards_harness(
+        karaoke_app,
+        history_turns=[{"role": "user", "text": "hola"},
+                       {"role": "assistant", "text": text}],
+        conversation_turns=[{"role": "user", "text": "hola"},
+                            {"role": "assistant", "text": text}],
+        rendered_turns=[_rendered("user", "hola", None),
+                        _rendered("assistant", text, CARD_HTML)],
+        freeze_clock=True,
+    )
+    page = harness.page
+    _open_history(harness)
+
+    turns = page.locator("#history-turns .hturn")
+    expect(turns).to_have_count(2)
+    # Non-matching turn keeps the raw path: no card, text visible.
+    expect(turns.nth(0).locator(".reader-content")).to_have_count(0)
+    expect(turns.nth(0).locator(".ht-text")).to_be_visible()
+    # The matching turn mounts the SAME typed card route: server html in a
+    # .reader-content container, raw text hidden by CSS (data stays).
+    expect(turns.nth(1)).to_have_class("hturn assistant has-rendered")
+    card = turns.nth(1).locator(".reader-content")
+    expect(card).to_contain_text("Bash ran doc")
+    expect(turns.nth(1).locator(".ht-text")).to_be_hidden()
+    # Read-only: the anchor is unwrapped to its text (no navigation), the
+    # inline handler was neutralized at the mount boundary.
+    assert page.evaluate(
+        "() => document.querySelectorAll('#history-turns .reader-content a').length") == 0
+    assert page.evaluate(
+        "() => document.querySelectorAll('#history-turns .reader-content [onclick]').length") == 0
+    # No card interaction sends anything: a tap on the card fires no fetch.
+    before = page.evaluate("() => __karaokeHarness.fetchCalls.length")
+    card.click()
+    after = page.evaluate("() => __karaokeHarness.fetchCalls.length")
+    assert after == before, page.evaluate("() => __karaokeHarness.fetchCalls.slice(-4)")
+
+
+def test_a_same_role_run_mounts_one_card_at_its_head_and_covers_members(karaoke_app):
+    f1, f2 = " paso uno:", "paso dos"
+    coalesced = f1 + "\n\n" + f2
+    harness = _cards_harness(
+        karaoke_app,
+        history_turns=[{"role": "user", "text": "pregunta"},
+                       {"role": "assistant", "text": f1},
+                       {"role": "assistant", "text": f2},
+                       {"role": "user", "text": "gracias"}],
+        conversation_turns=[{"role": "user", "text": "pregunta"},
+                            {"role": "assistant", "text": coalesced},
+                            {"role": "user", "text": "gracias"}],
+        rendered_turns=[_rendered("user", "pregunta", None),
+                        _rendered("assistant", coalesced, CARD_HTML),
+                        _rendered("user", "gracias", None)],
+    )
+    page = harness.page
+    _open_history(harness)
+
+    turns = page.locator("#history-turns .hturn")
+    expect(turns).to_have_count(4)
+    # Exactly ONE card for the whole run, mounted at the run's head turn;
+    # every member's raw fragment is covered (hidden, still in the DOM
+    # for search). The bracketing user turns stay raw.
+    expect(page.locator("#history-turns .reader-content")).to_have_count(1)
+    expect(turns.nth(1).locator(".reader-content")).to_contain_text("Bash ran doc")
+    expect(turns.nth(1)).to_have_class("hturn assistant has-rendered")
+    expect(turns.nth(2).locator(".ht-text")).to_be_hidden()
+    expect(turns.nth(2).locator(".reader-content")).to_have_count(0)
+    expect(turns.nth(0).locator(".ht-text")).to_be_visible()
+    expect(turns.nth(3).locator(".ht-text")).to_be_visible()
+
+
+def test_search_over_a_carded_run_reveals_marks_then_restores_the_card(karaoke_app):
+    f1, f2 = " paso uno:", "paso dos unico"
+    coalesced = f1 + "\n\n" + f2
+    harness = _cards_harness(
+        karaoke_app,
+        history_turns=[{"role": "assistant", "text": f1},
+                       {"role": "assistant", "text": f2}],
+        conversation_turns=[{"role": "assistant", "text": coalesced}],
+        rendered_turns=[_rendered("assistant", coalesced, CARD_HTML)],
+    )
+    page = harness.page
+    _open_history(harness)
+
+    turns = page.locator("#history-turns .hturn")
+    expect(turns.nth(1).locator(".ht-text")).to_be_hidden()
+    # A match inside a covered member reveals that member's raw fragment
+    # with its mark; the card itself stays mounted.
+    search = page.get_by_role("searchbox", name="Buscar en el historial cargado")
+    search.fill("unico")
+    expect(page.locator("#history-find-count")).to_have_text("1 de 1")
+    expect(page.locator("#history-turns mark.current")).to_be_visible()
+    expect(page.locator("#history-turns mark.current")).to_have_text("unico")
+    expect(turns.nth(1).locator(".ht-text")).to_be_visible()
+    expect(page.locator("#history-turns .reader-content")).to_have_count(1)
+    # Clearing the query returns the member to the covered card state
+    # (closing the bar keeps marks by design — that behavior is pinned).
+    search.fill("")
+    expect(page.locator("#history-find-count")).to_have_text("")
+    expect(turns.nth(1).locator(".ht-text")).to_be_hidden()
+    expect(page.locator("#history-turns mark")).to_have_count(0)
+
+
+def test_an_older_server_without_a_rendered_snapshot_keeps_raw_history(karaoke_app):
+    """S4 additive contracts: a server predating the rendered route (404)
+    must leave every history turn on the raw textContent path."""
+    text = "respuesta sin tarjeta"
+    harness = _cards_harness(
+        karaoke_app,
+        history_turns=[{"role": "assistant", "text": text}],
+        conversation_turns=[{"role": "assistant", "text": text}],
+        rendered_turns=[], rendered_status=404,
+    )
+    page = harness.page
+    _open_history(harness)
+
+    expect(page.locator("#history-turns .hturn")).to_have_count(1)
+    expect(page.locator("#history-turns .reader-content")).to_have_count(0)
+    expect(page.locator("#history-turns .ht-text")).to_be_visible()
+    expect(page.locator("#history-turns .ht-text")).to_have_text(text)

@@ -75,12 +75,19 @@ test("the drawer mounts reader content only through reader.mountTurn", () => {
 });
 
 test("the reader CSS scope deliberately covers the call drawer", () => {
-  assert.ok(htmlSrc.includes(":is(#glance-turns, #conversation) .reader-content"),
-    "the formatted-surface rules must apply inside #conversation");
+  assert.ok(htmlSrc.includes(":is(#glance-turns, #conversation, #history-turns) .reader-content"),
+    "the formatted-surface rules must apply inside #conversation (and the " +
+      "PN-07 history cards ride the same scope)");
   assert.ok(
     htmlSrc.includes("#conversation .turn.has-rendered > span:not(.who) { display: none; }") &&
       !htmlSrc.includes("#conversation .turn.has-rendered span:not(.who)"),
     "when a formatted mount exists the drawer hides ONLY its direct raw body " +
       "span — a descendant selector would hide the reader content's own " +
       "tts-sent spans and collapse the bubble empty");
+  assert.ok(
+    htmlSrc.includes("#history-turns .hturn.has-rendered > .ht-text") &&
+      htmlSrc.includes("#history-turns .hturn.run-covered > .ht-text") &&
+      !htmlSrc.includes("#history-turns .hturn.has-rendered .ht-text {"),
+    "history cards hide ONLY their direct raw .ht-text span — same " +
+      "direct-child rule as the drawer");
 });
