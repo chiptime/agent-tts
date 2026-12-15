@@ -491,6 +491,12 @@ end-to-end encrypted to each subscribed phone (RFC 8291 payloads and RFC
   own `brain-push-prefs` cache across worker restarts and applies them
   **without any credential**. Unknown kinds and corrupt preferences
   degrade to visible, never to silence.
+- **Delivery health at a glance (PN-08)**: the card shows the last
+  `Probar` round trip («Última prueba: llegó a N dispositivos · hace
+  Xs») — the existing `POST /push/test → {sent}` contract is the only
+  measurement of real end-to-end delivery, so the result persists on
+  the card (localStorage) instead of vanishing with the toast. No new
+  server field, no new endpoint; no test yet renders honest absence.
 - **Prompt-cache warning**: a pane idle too long gets one heads-up before
   its hot context dies (5 min TTL, 1 min margin), once per idle period.
   The watcher's poll supplies the activity estimate — no second timer.

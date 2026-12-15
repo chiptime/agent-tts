@@ -536,6 +536,8 @@
     "push.kind_send-error": "Send failed",
     "push.kind_send-no_start": "Send never started",
     "push.kind_send-stalled": "Send stalled",
+    "push.health_one": "Last test: reached 1 device · {when} ago",
+    "push.health_many": "Last test: reached {sent} devices · {when} ago",
 
     /* ---- status cards (POST-08): AI quotas + host load ---- */
     "quotas.title": "AI quotas",

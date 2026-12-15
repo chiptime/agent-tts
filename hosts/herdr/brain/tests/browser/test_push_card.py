@@ -250,5 +250,36 @@ def test_kind_switches_meet_the_44px_touch_floor(karaoke_app):
         assert rect["w"] >= 100
 
 
+# ---- PN-08 S4: subscription health from the /push/test round trip ----
+
+def test_the_test_round_trip_leaves_a_persistent_health_line(karaoke_app):
+    harness, page = _push_page(
+        karaoke_app,
+        subscribe_body={"endpoint": "https://push.example.invalid/f/abc"},
+        test_body={"sent": 2},
+    )
+    _stub_push_stack(page)
+    page.locator("#settings-btn").click()
+    page.locator("#push-box .push-enable").click()
+    expect(page.locator("#push-box .push-test")).to_be_visible()
+    page.locator("#push-box .push-test").click()
+
+    expect(page.locator("#push-box .push-health")).to_contain_text("2")
+    stored = page.evaluate("() => localStorage.getItem('herdr-push-health')")
+    assert json.loads(stored)["sent"] == 2
+
+    # The line survives a settings reopen (a fresh render reads it back).
+    page.locator("#settings-close").click()
+    page.locator("#settings-btn").click()
+    expect(page.locator("#push-box .push-health")).to_contain_text("2")
+
+
+def test_without_a_round_trip_there_is_no_health_line(karaoke_app):
+    _harness, page = _push_page(karaoke_app)
+    page.locator("#settings-btn").click()
+    expect(page.locator("#push-box .push-status")).to_be_visible()
+    assert page.locator("#push-box .push-health").count() == 0
+
+
 
 

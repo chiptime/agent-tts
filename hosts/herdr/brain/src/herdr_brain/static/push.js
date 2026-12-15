@@ -51,6 +51,12 @@
       "cache-warn", "send-error", "send-no_start", "send-stalled",
     ];
     var PREFS_KEY = "herdr-push-prefs";
+    /* PN-08 S4: the delivery-health record. The ONLY existing contract
+     * that measures a real round trip is POST /push/test → {sent}, so
+     * the card persists that result and shows it as a line — no new
+     * server field. */
+    var HEALTH_KEY = "herdr-push-health";
+    var now = options.now || function () { return Date.now(); };
 
     function loadPrefs() {
       if (!storage) return { kinds: {} };
@@ -73,6 +79,41 @@
     function savePrefs(prefs) {
       if (!storage) return;
       try { storage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (err) { /* private mode */ }
+    }
+
+    function loadHealth() {
+      if (!storage) return null;
+      try {
+        var raw = storage.getItem(HEALTH_KEY);
+        var parsed = raw ? JSON.parse(raw) : null;
+        return parsed && typeof parsed.sent === "number" && typeof parsed.at === "number"
+          ? parsed : null;
+      } catch (err) {
+        return null;  /* corrupt record: honest absence beats a wrong line */
+      }
+    }
+
+    function saveHealth(sent) {
+      if (!storage) return;
+      try { storage.setItem(HEALTH_KEY, JSON.stringify({ sent: sent, at: now() })); } catch (err) { /* private mode */ }
+    }
+
+    /* "hace 45s" / "hace 3min" — the age as the operator reads it. */
+    function healthAge(at) {
+      var s = Math.max(0, Math.round((now() - at) / 1000));
+      if (s < 120) return s + "s";
+      return Math.floor(s / 60) + "min";
+    }
+
+    function renderHealth(root) {
+      var health = loadHealth();
+      if (!health) return;
+      var when = healthAge(health.at);
+      var text = health.sent === 1
+        ? tr("push.health_one", "Última prueba: llegó a 1 dispositivo · hace {when}").replace("{when}", when)
+        : tr("push.health_many", "Última prueba: llegó a {sent} dispositivos · hace {when}")
+            .replace("{sent}", health.sent).replace("{when}", when);
+      root.appendChild(el("div", "push-health", text));
     }
 
     function pushPrefsToWorker(prefs) {
@@ -156,6 +197,8 @@
         status = tr("push.off", "Sin avisos push en este dispositivo");
       }
       root.appendChild(el("div", "push-status", status));
+
+      renderHealth(root);
 
       if (state.serverKeys === false) return;
 
@@ -383,6 +426,7 @@
           }
           return resp.json().then(function (body) {
             var sent = body && typeof body.sent === "number" ? body.sent : 0;
+            saveHealth(sent);  /* PN-08 S4: the round trip IS the record */
             showToast(
               sent > 0
                 ? tr("push.test_sent", "Notificación de prueba enviada ({sent})").replace("{sent}", sent)

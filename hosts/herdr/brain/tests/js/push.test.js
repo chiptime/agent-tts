@@ -520,3 +520,103 @@ test("re-enabling done clears its mute entry and keeps others", async () => {
   assert.deepEqual(JSON.parse(storage.getItem("herdr-push-prefs")), { kinds: { cleared: false } });
   assert.deepEqual(posted[0].prefs, { kinds: { cleared: false } });
 });
+
+/* ---- PN-08 S4: subscription health, from existing contracts ----
+ * The only contract that measures delivery health is POST /push/test
+ * → {sent}. The card persists that round trip (count + when) and shows
+ * it as a persistent line, so the operator can judge health without
+ * firing another test — no new server field, no new endpoint. */
+
+function makeHealthUI(storage, nowMs) {
+  let clock = nowMs || 1000000;
+  const made = makeUI({
+    storage: storage || makeStorage(),
+    now: () => clock,
+  });
+  return { made, storage: made.ui ? storage : storage, tick: (ms) => { clock += ms; } };
+}
+
+function findHealth(root) {
+  const walk = (node) => {
+    for (const child of node.children || []) {
+      if (child.attributes["class"] === "push-health") return child;
+      const found = walk(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(root);
+}
+
+test("a successful test leaves a persistent health line on the card", async () => {
+  const storage = makeStorage();
+  const { made } = makeHealthUI(storage);
+  made.http.responder.queue = [
+    { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
+    { status: 200, json: { sent: 2 } },
+  ];
+  await made.ui.refresh();
+  await made.ui.enable(findButton(made.doc.getElementById("push-box"), "push-enable"));
+  await made.ui.sendTest(findButton(made.doc.getElementById("push-box"), "push-test"));
+
+  const line = findHealth(made.doc.getElementById("push-box"));
+  assert.ok(line, "the card shows the last round trip");
+  assert.match(line.textContent, /2/);
+  assert.match(line.textContent, /0s/);  // just happened
+  assert.deepEqual(
+    JSON.parse(storage.getItem("herdr-push-health")),
+    { sent: 2, at: 1000000 }
+  );
+});
+
+test("the health line survives a reload and ages honestly", async () => {
+  const storage = makeStorage({
+    "herdr-push-health": JSON.stringify({ sent: 3, at: 1000000 }),
+  });
+  let clock = 1065000;  // 65 s later
+  const made = makeUI({ storage, now: () => clock });
+  made.ui.state().serverKeys = true;
+  made.ui.state().endpoint = SUBSCRIPTION.endpoint;
+  made.ui.render();
+  const line = findHealth(made.doc.getElementById("push-box"));
+  assert.ok(line);
+  assert.match(line.textContent, /3/);
+  assert.match(line.textContent, /65s/);
+});
+
+test("without a round trip there is no health line — honest absence", async () => {
+  const { made } = makeHealthUI(makeStorage());
+  made.ui.state().serverKeys = true;
+  made.ui.render();
+  assert.equal(findHealth(made.doc.getElementById("push-box")), null);
+});
+
+test("a failed test writes nothing to the health record", async () => {
+  const storage = makeStorage();
+  const { made } = makeHealthUI(storage);
+  made.http.responder.queue = [
+    { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
+  ];
+  await made.ui.refresh();
+  await made.ui.enable(findButton(made.doc.getElementById("push-box"), "push-enable"));
+  made.http.responder.queue = [{ status: 0, json: {} }];
+  await made.ui.sendTest(findButton(made.doc.getElementById("push-box"), "push-test"));
+  assert.equal(storage.getItem("herdr-push-health"), null);
+  assert.equal(findHealth(made.doc.getElementById("push-box")), null);
+});
+
+test("a zero-device round trip is recorded honestly too", async () => {
+  const storage = makeStorage();
+  const { made } = makeHealthUI(storage);
+  made.ui.state().endpoint = SUBSCRIPTION.endpoint;
+  made.ui.state().publicKey = "PUBKEY";
+  made.ui.state().serverKeys = true;
+  made.ui.render();
+  made.http.responder.queue = [{ status: 200, json: { sent: 0 } }];
+  await made.ui.sendTest(findButton(made.doc.getElementById("push-box"), "push-test"));
+  const line = findHealth(made.doc.getElementById("push-box"));
+  assert.ok(line, "0 devices reached is health information");
+  assert.match(line.textContent, /0/);
+});

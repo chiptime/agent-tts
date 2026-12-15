@@ -536,6 +536,8 @@
     "push.kind_send-error": "Envío fallido",
     "push.kind_send-no_start": "Envío sin arrancar",
     "push.kind_send-stalled": "Envío colgado",
+    "push.health_one": "Última prueba: llegó a 1 dispositivo · hace {when}",
+    "push.health_many": "Última prueba: llegó a {sent} dispositivos · hace {when}",
 
     /* ---- status cards (POST-08): cuotas de IA + carga del host ---- */
     "quotas.title": "Cuotas de IA",

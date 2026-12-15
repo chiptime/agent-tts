@@ -61,6 +61,8 @@ EXPECTED_DIGESTS = {
     # suppression + per-kind mute switches in the worker and the card's
     # "Qué notificar" grid (44px rows) in index.html. sw.js is not
     # served in this harness.
+    # PN-08 S4 re-pin ("/", /push.js, both i18n): the persistent health
+    # line built from the /push/test round trip ({sent} + when).
     # Re-pinned again for the live-call drawer work (2026-11-17): the
     # stacked interim strip + the ✚ new-call button (index.html, app.js,
     # both i18n) and the 80dvh sheet diving behind the footer (index.html)
@@ -180,7 +182,7 @@ EXPECTED_DIGESTS = {
     # .dock-marked/.dock-danger/.dock-confirm dock styles; both i18n
     # gain dock.marked_confirm_title / dock.marked_danger_title /
     # dock.confirm_reason. /, /dock.js and both i18n re-pinned.
-    "/": "7230e15ba277977e027a1b309d70fdb5067ac98c03b84b224d6b387205d785fc",
+    "/": "20187810b8f73e48c341c48d1f86a73b007016b989491f42d29c5370c0ecebb8",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -259,7 +261,7 @@ EXPECTED_DIGESTS = {
     # assets inside sw.js's SHELL precache, untouched per S6).
     "/app.js": "64453ef9e77599833e95a65e2e8ed6e4194621e7e217cb76de200530c20bfb12",
     "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
-    "/push.js": "1f10370d6e863e10f03670da4b5347ffe723fb7b2c75a9dde0d03a5f1e04dc0d",
+    "/push.js": "c114b764e69f2c23ccb8a32bb637b608903d9625d296c9034f8e3d5b17956d09",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
     # dialogs.js re-pinned for the parity-f7d follow-up: MODEL_SWITCH_COMMANDS
     # gains pi (/switch, omp's own box on the same TUI) and opencode +
@@ -325,8 +327,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "e37aee478e49a288ef592863adf1d2e829557eb8fba3f840167e91a5a652ede6",
-    "/i18n/es.js": "30a300fdc417ca5977a0d648b4eec21aced8c406fd034b872b13ffe0260518c6",
+    "/i18n/en.js": "468df48877fe867e04a6875828ae7dbc8134f7da1fbecb9ede2c504e9c59861e",
+    "/i18n/es.js": "54a66b08552ffd792d38104724b40bfa65dfd3d2563bae6ba025841c88d1b347",
     "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",
