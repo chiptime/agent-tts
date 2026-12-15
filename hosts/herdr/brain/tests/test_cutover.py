@@ -27,6 +27,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 
 import pytest
@@ -161,12 +162,85 @@ class TestServeVerbs:
         assert "(this unsets only the root HTTPS 443 mapping for the brain)" in out
 
     def test_serve_never_executes_anything(self, tmp_path, monkeypatch):
+        # PN-41 hardened diagnostic: if an exec is ever recorded here, the
+        # failure message carries the FULL argv, kwargs, cwd and the
+        # caller's stack per call — the recorded path alone (pytest's
+        # truncated repr, e.g. `/tmp/herd…vira` on run 49314126582) is not
+        # enough to name the culprit thread.
         calls = []
-        monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
+
+        def _record(*args, **kwargs):
+            calls.append((args, kwargs, os.getcwd(), "".join(traceback.format_stack())))
+            return None
+
+        monkeypatch.setattr(subprocess, "run", _record)
         env = {"HERDR_BRAIN_STATE_DIR": str(tmp_path)}
         ops_cli.main(["serve"], env=env)
         ops_cli.main(["unserve", "--root"], env=env)
+        assert calls == [], (
+            "a subprocess.run leaked into the serve/unserve window "
+            f"(full argv, kwargs, cwd, caller stack per call): {calls!r}"
+        )
+
+
+class TestSuiteAnnouncementRenderGuard:
+    """PN-41 phantom-exec guard (S2 test isolation).
+
+    ``create_app`` starts a ``DaemonWatcher`` daemon thread whose renderer
+    is ``tts_renderer or render_mp3`` (server.py:1581, 2086-2089). On a
+    host without a live herdr-tts daemon (the CI runner), that thread's
+    first poll — 10 seconds after boot (tts_daemon.py:46,143) — warns that
+    the daemon is down and RENDERS the warning through the real global
+    ``subprocess.run`` (tts.py:226-228, argv ``[tts_bin, --render-text,
+    out, text, --voice, elvira, --rate, +0%]``) asynchronously, in
+    whichever test is running then. ``test_serve_never_executes_anything``
+    recorded exactly such a stray spawn on CI (run 49314126582, argv head
+    ``/tmp/herdr-brain-test-tts/...``, tail ``elvira``). The suite's
+    per-test hook therefore replaces ``herdr_brain.server.render_mp3``
+    with a sandbox double producing the stub's byte-identical MP3 without
+    spawning anything.
+    """
+
+    def test_the_hook_swaps_the_default_announcement_renderer(self):
+        import herdr_brain.server as server_module
+        import herdr_brain.tts as tts_module
+
+        assert server_module.render_mp3 is not tts_module.render_mp3
+
+    def test_the_sandbox_renderer_writes_the_stub_contract_without_spawning(
+        self, tmp_path, monkeypatch
+    ):
+        calls = []
+        monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
+        import herdr_brain.server as server_module
+
+        settings = Settings(**{
+            **SETTINGS_KWARGS,
+            "state_dir": str(tmp_path / "state"),
+            "audio_dir": str(tmp_path / "audio"),
+        })
+        out = tmp_path / "audio" / "ann-sandbox.mp3"
+        assert server_module.render_mp3(settings, "aviso de prueba", out) == out
+        assert out.read_bytes() == b"ID3-stub-mp3"
         assert calls == []
+
+    def test_the_sandbox_renderer_keeps_the_missing_backend_honest(
+        self, tmp_path
+    ):
+        """TestTtsBackendContract's degradation contract: no CLI at
+        tts_bin → the SAME TTSError the real render raises, never a
+        phantom render."""
+        import herdr_brain.server as server_module
+        from herdr_brain.tts import TTSError
+
+        settings = Settings(**{
+            **SETTINGS_KWARGS,
+            "state_dir": str(tmp_path / "state"),
+            "audio_dir": str(tmp_path / "audio"),
+            "tts_bin": str(tmp_path / "nowhere-tts" / "bin" / "herdr-tts"),
+        })
+        with pytest.raises(TTSError, match="herdr-tts"):
+            server_module.render_mp3(settings, "aviso", tmp_path / "x.mp3")
 
 
 # ── serve records what it published (PN-16 S2) ──────────────────────────────

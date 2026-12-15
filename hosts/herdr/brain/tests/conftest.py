@@ -99,6 +99,44 @@ def _materialize_tts_backend_stubs() -> None:
 
 _materialize_tts_backend_stubs()
 
+
+def _sandbox_announcement_render(settings, text, out_path):
+    """PN-41 phantom-exec guard: the sandbox announcement renderer.
+
+    ``create_app`` wires ``tts_renderer or render_mp3`` into THREE
+    background announcer threads (the agent watcher, the tts-daemon
+    watcher and the load monitor). On a host without a live herdr-tts
+    daemon — the CI runner, where ``/tmp/herdr-tts-daemon.pid`` never
+    exists — the daemon watcher's first poll (10 s after boot) warns
+    that the daemon is down and RENDERS the warning through the REAL
+    global ``subprocess.run``, asynchronously, in whichever test is
+    running then. ``test_serve_never_executes_anything`` recorded
+    exactly such a stray spawn on CI (run 49314126582: argv head
+    ``/tmp/herdr-brain-test-tts/...``, tail ``elvira``). This double
+    replaces ``herdr_brain.server.render_mp3`` per test (same hook seam
+    as the ai-quotas neutralization below): byte-identical output to the
+    stub's ``--render-text`` contract, zero spawns. Direct
+    ``herdr_brain.tts.render_mp3`` unit tests are unaffected — they
+    import from ``tts``, not ``server``.
+
+    The missing-backend contract stays honest (TestTtsBackendContract):
+    with no CLI at ``settings.tts_bin`` the double raises the SAME
+    TTSError contract detail the real render raises on OSError, so
+    ``speak_answer`` degrades to a text-only answer exactly as before.
+    """
+    from herdr_brain.tts import TTSError, _contract_detail
+
+    bin_path = getattr(settings, "tts_bin", None)
+    if bin_path is None or not Path(bin_path).is_file():
+        raise TTSError(_contract_detail(
+            f"cannot execute {bin_path}: the sandbox render never spawns "
+            "and the configured herdr-tts surface CLI is missing"
+        ))
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(b"ID3-stub-mp3")
+    return out_path
+
 ACTIVE_AGENT = AgentInfo(
     pane_id="w1:p9",
     agent="opencode",
@@ -201,6 +239,13 @@ def pytest_runtest_protocol(item, nextitem):
             # test boot (network + ~8s subprocess per create_app);
             # quota tests inject their own runner/binary instead.
             patch.setattr("herdr_brain.quotas.ai_quotas_binary", lambda: None)
+            # PN-41: never let the background announcer threads spawn the
+            # real herdr-tts surface mid-suite (the phantom exec recorded
+            # by test_serve_never_executes_anything on CI). Byte-identical
+            # sandbox render; direct tts.render_mp3 tests unaffected.
+            patch.setattr(
+                "herdr_brain.server.render_mp3", _sandbox_announcement_render
+            )
             # Never sample real /proc, read the host's load-alerts.toml
             # or write a real history from the suite (POST-01 isolation).
             patch.setenv("HERDR_BRAIN_LOADMON", "off")
