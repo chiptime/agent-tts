@@ -126,6 +126,28 @@ test("the audio worklet is network-first so a stale build never serves", () => {
   assert.equal(sw.fetchPlan(new URL(ORIGIN + "/stream-uplink.js?v=ab69618"), "GET"), "asset");
 });
 
+test("the confirmation module is a shell asset with network-first freshness", () => {
+  // /confirm.js is injected by app.js at boot with an UNSTAMPED url
+  // (script.src = "/confirm.js", PN-06), so it never appears in the
+  // rendered index and has no ?v= of its own. It must still join the
+  // offline shell, and cache-first would freeze an old
+  // destructive-confirmation card next to a newer app.js (the
+  // /stream-worklet.js mixed-shell lesson): the network is always
+  // tried first, the cached copy is only the offline fallback.
+  assert.ok(sw.SHELL_ASSETS.includes("/confirm.js"));
+  assert.equal(sw.fetchPlan(new URL(ORIGIN + "/confirm.js"), "GET"), "asset-network-first");
+  assert.equal(sw.fetchPlan(new URL(ORIGIN + "/confirm.js?v=ab69618"), "GET"), "asset-network-first");
+});
+
+test("every network-first asset also sits in the shell for the offline fallback", () => {
+  // The network-first list only makes sense for shell members: the
+  // offline fallback serves the cached copy, and only shell assets are
+  // ever cached. Pinning the pairing keeps future entries consistent.
+  for (const path of Object.keys(sw.NETWORK_FIRST_ASSETS)) {
+    assert.ok(sw.SHELL_ASSETS.includes(path), path + " must be a shell asset");
+  }
+});
+
 test("the static /history.js asset is NOT the /history API", () => {
   assert.equal(sw.fetchPlan(new URL(ORIGIN + "/history.js?v=ab69618"), "GET"), "asset");
   assert.equal(sw.fetchPlan(new URL(ORIGIN + "/history"), "GET"), "bypass");

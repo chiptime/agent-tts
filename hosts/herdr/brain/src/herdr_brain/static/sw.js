@@ -60,18 +60,20 @@ var SHELL_ASSETS = [
   "/tts-engine.js", "/consult.js", "/calls.js",
   "/i18n.js", "/i18n/es.js", "/i18n/en.js",
   "/settings.js", "/updates.js", "/dock.js", "/palette.js",
-  "/stream-uplink.js", "/stream-worklet.js",
+  "/stream-uplink.js", "/stream-worklet.js", "/confirm.js",
   "/sw.js", "/manifest.webmanifest", "/icon.svg",
 ];
 var SHELL_ASSET_SET = {};
 for (var i = 0; i < SHELL_ASSETS.length; i++) SHELL_ASSET_SET[SHELL_ASSETS[i]] = true;
 
 /* Assets that must never be frozen at an older build. /stream-worklet.js
- * is loaded by app.js (not referenced by the rendered index), so it has
- * no ?v= stamp of its own: cache-first could keep an old AudioWorklet
- * processor in the PWA forever. It stays in SHELL_ASSETS for the offline
- * fallback, but the network is always tried first. */
-var NETWORK_FIRST_ASSETS = { "/stream-worklet.js": true };
+ * and PN-06's /confirm.js are loaded by app.js (not referenced by the
+ * rendered index), so they have no ?v= stamp of their own: cache-first
+ * could keep an old AudioWorklet processor — or an older
+ * destructive-confirmation card next to a NEWER app.js — in the PWA
+ * forever (the 2026-11-06 mixed-shell lesson). They stay in SHELL_ASSETS
+ * for the offline fallback, but the network is always tried first. */
+var NETWORK_FIRST_ASSETS = { "/stream-worklet.js": true, "/confirm.js": true };
 
 /* The API denylist, spelled out for the reader — the routing rule is
  * default-deny, so this list is documentation plus a belt: even if a
