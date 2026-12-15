@@ -3817,6 +3817,24 @@
       font-size: 13px; cursor: pointer;
     }
     .push-actions button:disabled { opacity: 0.55; }
+    /* PN-08 S3: per-kind mute switches. Every row keeps the 44px tap
+     * floor (the label is part of the target); the two-column grid
+     * keeps nine kinds compact inside the sheet. */
+    .push-prefs { margin-top: 4px; display: flex; flex-direction: column; gap: 6px; }
+    .push-prefs-title { font-size: 12px; font-weight: 700; color: var(--text); }
+    .push-prefs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+    .push-kind {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; min-height: 44px; padding: 0 10px;
+      border: 1px solid var(--line); border-radius: 10px;
+      cursor: pointer;
+    }
+    .push-kind-label { font-size: 13px; color: var(--text); }
+    .push-kind-toggle { width: 18px; height: 18px; accent-color: var(--accent, #7aa2f7); }
+    .push-prefs-hint { font-size: 11px; color: var(--muted); }
+    /* PN-08 S4: the last /push/test round trip (the only existing
+     * contract that measures real delivery), shown under the status. */
+    .push-health { font-size: 12px; color: var(--muted); }
 
     /* Status cards (POST-08): Cuotas de IA + Carga del host ride the
      * pairing/push card language inside the Ajustes sheet. Bars are

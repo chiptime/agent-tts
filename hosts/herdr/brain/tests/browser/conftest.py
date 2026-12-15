@@ -473,7 +473,12 @@ class KaraokeHarness:
             return self._block(route)
         path, method = parsed.path, request.method
         query = set(parse_qs(parsed.query, keep_blank_values=True))
-        if method == "GET" and path in self.static and query <= {"v"}:
+        # PN-08 S1: the app consumes push deep links ON the bare index
+        # (?gate=<id>; ?pane_id=<id> predates it). A navigation carrying
+        # exactly those boot params is still the shell — anything else
+        # stays blocked (fail-closed discipline unchanged).
+        deep_link = {"gate", "pane_id"} if path == "/" else set()
+        if method == "GET" and path in self.static and query <= {"v"} | deep_link:
             name = self.static[path]
             content_type = {".html": "text/html", ".js": "application/javascript",
                             ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json",

@@ -85,6 +85,15 @@ var API_DENYLIST = [
 
 var CACHE_PREFIX = "brain-shell-";
 
+/* PN-08 S3: the operator's per-kind mute preferences. A dedicated cache
+ * (never a brain-shell-* one — activate's sweep only deletes shell
+ * caches, so the prefs survive every build) holds one tiny JSON doc;
+ * the in-memory copy answers once loaded. No credential ever rides the
+ * prefs: they are display facts about this device's own notifications. */
+var PREFS_CACHE = "brain-push-prefs";
+var PREFS_URL = "/__push-prefs";
+var pushPrefs = null;
+
 function cacheName(build) {
   return CACHE_PREFIX + String(build || "dev");
 }
@@ -180,17 +189,100 @@ function pushNotificationOptions(payload) {
   return options;
 }
 
+/* ── PN-08 S2: visible-tab suppression ────────────────────────────────
+ * A PWA window that is BOTH visible and focused already shows the push
+ * event in-app; the system toast would only duplicate it one screen
+ * away from where the operator is looking. Chrome's userVisibleOnly
+ * fallback never fires while a visible page exists, so suppressing
+ * here is safe; every other window state (hidden, unfocused, none)
+ * shows the notification exactly as before. */
+function visibleClientIn(clients) {
+  if (!clients || !clients.length) return false;
+  for (var i = 0; i < clients.length; i++) {
+    var client = clients[i];
+    if (client && client.visibilityState === "visible" && client.focused === true) return true;
+  }
+  return false;
+}
+
+/* ── PN-08 S3: per-kind mute preferences (credential-free) ──────────── */
+
+/* Keep only real boolean entries; junk degrades to "no mutes". */
+function normalizePushPrefs(raw) {
+  var out = { kinds: {} };
+  var kinds = raw && raw.kinds;
+  if (!kinds || typeof kinds !== "object") return out;
+  for (var kind in kinds) {
+    if (Object.prototype.hasOwnProperty.call(kinds, kind) && typeof kinds[kind] === "boolean") {
+      out.kinds[kind] = kinds[kind];
+    }
+  }
+  return out;
+}
+
+/* A payload may show unless the operator muted ITS kind. No prefs, no
+ * entry for the kind, an unknown kind, malformed input — all default
+ * VISIBLE: the default is every kind on, so existing devices behave
+ * exactly as before PN-08. */
+function pushAllowedByPrefs(payload, prefs) {
+  var kind = payload && payload.kind;
+  if (!kind) return true;
+  var kinds = prefs && prefs.kinds;
+  if (!kinds) return true;
+  return kinds[kind] !== false;
+}
+
+/* Memory first; a cold worker reads the persisted doc once. Any
+ * failure (no Cache API, quota) degrades to "no mutes" — never to a
+ * lost notification. */
+function loadPushPrefs() {
+  if (pushPrefs) return Promise.resolve(pushPrefs);
+  var opening = (typeof caches !== "undefined" && caches && caches.open)
+    ? caches.open(PREFS_CACHE)
+    : Promise.reject(new Error("no Cache API"));
+  return opening
+    .then(function (cache) { return cache.match(PREFS_URL); })
+    .then(function (hit) { return hit ? hit.json() : null; })
+    .then(function (raw) {
+      pushPrefs = normalizePushPrefs(raw);
+      return pushPrefs;
+    })
+    .catch(function () { return { kinds: {} }; });
+}
+
+function storePushPrefs(raw) {
+  pushPrefs = normalizePushPrefs(raw);
+  if (typeof caches === "undefined" || !caches || !caches.open) {
+    return Promise.resolve(pushPrefs);
+  }
+  return caches.open(PREFS_CACHE).then(function (cache) {
+    return cache.put(PREFS_URL, new Response(JSON.stringify(pushPrefs)));
+  }).then(function () {
+    return pushPrefs;
+  }).catch(function () {
+    return pushPrefs;  /* the memory copy still rules this worker */
+  });
+}
+
 /* One notificationclick → what the worker should do about it.
  * ALWAYS { focus: true, url } — never an approving POST (see the
  * decision note above). A gate action lands on the gate's deep link so
  * the PWA can surface the live approval card; a plain click lands on
- * the app root. */
+ * the app root. PN-08 S1: a gate tap also carries the gate id on the
+ * plan — a NEW window navigates to the deep link, but an ALREADY-OPEN
+ * window keeps its URL (no reload, the live call state stays), so the
+ * worker hands it the gate as a brain-open-gate message instead. */
 function clickPlan(event) {
   var notification = (event && event.notification) || {};
   var data = notification.data || {};
   var action = (event && event.action) || "";
   if (action === "approve" || action === "reject") {
-    return { focus: true, url: data.gate ? "/?gate=" + encodeURIComponent(data.gate) : "/" };
+    var gate = data.gate ? String(data.gate) : null;
+    return {
+      focus: true,
+      url: gate ? "/?gate=" + encodeURIComponent(gate) : "/",
+      gateId: gate,
+    };
   }
   /* A body tap opens the chat the notification is about: the pane id
    * rides the notification data, so the deep link lands the PWA on
@@ -323,12 +415,20 @@ self.addEventListener("message", function (event) {
   if (data && data.type === "brain-shell-build" && data.build) {
     shellMemory.build = data.build;
   }
+  /* PN-08 S3: the push card posts its per-kind mutes; the worker keeps
+   * them across worker restarts in its own prefs cache. */
+  if (data && data.type === "push-prefs" && data.prefs && event.waitUntil) {
+    event.waitUntil(storePushPrefs(data.prefs));
+  }
 });
 
-/* Web Push (S5): show the payload. A push event with no parsable data
- * still shows a fallback line — the browser REQUIRES a visible
- * notification per push (silent pushes are reported and can revoke the
- * subscription), and an unparseable payload is information too. */
+/* Web Push (S5): show the payload — unless a visible+focused window
+ * already shows the event in-app (PN-08 S2) or the operator muted this
+ * kind (PN-08 S3). A push event with no parsable data still shows a
+ * fallback line when it shows at all — the browser REQUIRES a visible
+ * notification per push on an invisible page (silent pushes are
+ * reported and can revoke the subscription), and an unparseable
+ * payload is information too. */
 self.addEventListener("push", function (event) {
   var payload = null;
   try {
@@ -336,10 +436,17 @@ self.addEventListener("push", function (event) {
   } catch (err) {
     payload = null;
   }
-  var options = pushNotificationOptions(payload);
-  var title = (payload && payload.title) || "herdr-brain";
   event.waitUntil(
-    self.registration.showNotification(title, options)
+    Promise.all([
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }),
+      loadPushPrefs(),
+    ]).then(function (results) {
+      if (visibleClientIn(results[0])) return;      /* the page owns it */
+      if (!pushAllowedByPrefs(payload, results[1])) return;  /* muted */
+      var options = pushNotificationOptions(payload);
+      var title = (payload && payload.title) || "herdr-brain";
+      return self.registration.showNotification(title, options);
+    })
   );
 });
 
@@ -349,14 +456,16 @@ self.addEventListener("push", function (event) {
 self.addEventListener("notificationclick", function (event) {
   var plan = clickPlan(event);
   event.notification.close();
-  event.waitUntil(focusOrOpen(plan.url, plan.paneId || null));
+  event.waitUntil(focusOrOpen(plan.url, plan.paneId || null, plan.gateId || null));
 });
 
 /* Focus wins; a focused window keeps its URL — the pane switch rides a
- * brain-open-pane message instead (a navigate here would reload the
- * app and drop the live call state for a mere chat switch). Only a NEW
- * window navigates to the deep link the plan carries. */
-function focusOrOpen(url, paneId) {
+ * brain-open-pane message and, PN-08 S1, a gate tap rides a
+ * brain-open-gate message (both are page-side CARD opens; neither ever
+ * approves anything — a reload would drop the live call state for a
+ * mere switch). Only a NEW window navigates to the deep link the plan
+ * carries. */
+function focusOrOpen(url, paneId, gateId) {
   return self.clients.matchAll({ type: "window", includeUncontrolled: true })
     .then(function (windows) {
       for (var i = 0; i < windows.length; i++) {
@@ -366,6 +475,11 @@ function focusOrOpen(url, paneId) {
           if (paneId && client.postMessage) {
             try {
               client.postMessage({ type: "brain-open-pane", paneId: paneId });
+            } catch (err) { /* best effort: the focus still happens */ }
+          }
+          if (gateId && client.postMessage) {
+            try {
+              client.postMessage({ type: "brain-open-gate", gateId: gateId });
             } catch (err) { /* best effort: the focus still happens */ }
           }
           return client.focus();
@@ -386,8 +500,13 @@ if (typeof module !== "undefined" && module.exports) {
     fetchPlan: fetchPlan,
     cacheableResponse: cacheableResponse,
     cachesToSweep: cachesToSweep,
+    visibleClientIn: visibleClientIn,
+    normalizePushPrefs: normalizePushPrefs,
+    pushAllowedByPrefs: pushAllowedByPrefs,
     SHELL_ASSETS: SHELL_ASSETS,
     NETWORK_FIRST_ASSETS: NETWORK_FIRST_ASSETS,
     API_DENYLIST: API_DENYLIST,
+    PREFS_CACHE: PREFS_CACHE,
+    PREFS_URL: PREFS_URL,
   };
 }

@@ -410,3 +410,213 @@ test("denied permission never mutates an existing subscription or the server", a
   assert.equal(made.registration.calls.subscribe.length, 0);
   assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key"]);
 });
+
+/* ---- PN-08 S3: per-kind switches ----
+ * The card gains one switch per notification kind (done muteable alone,
+ * every kind ON by default). Preferences live in the page's localStorage
+ * and ride a {type:"push-prefs"} message to the service worker — which
+ * applies them WITHOUT any credential. */
+
+function makeStorage(initial) {
+  const store = Object.assign({}, initial);
+  return {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    _dump: store,
+  };
+}
+
+function findToggles(root) {
+  const found = {};
+  const walk = (node) => {
+    for (const child of node.children || []) {
+      const kind = child.attributes["data-kind"];
+      if (child.attributes["class"] === "push-kind-toggle" && kind) found[kind] = child;
+      walk(child);
+    }
+  };
+  walk(root);
+  return found;
+}
+
+function makePrefsUI(storage) {
+  const posted = [];
+  const made = makeUI({
+    storage: storage || makeStorage(),
+    getRegistration: () => Promise.resolve({
+      active: { postMessage: (msg) => posted.push(msg) },
+    }),
+  });
+  return { made, posted };
+}
+
+test("the card renders one switch per kind, every kind ON by default", async () => {
+  const { made } = makePrefsUI();
+  made.http.responder.queue = [{ status: 200, json: { enabled: true, public_key: "PUBKEY" } }];
+  await made.ui.refresh();
+  const toggles = findToggles(made.doc.getElementById("push-box"));
+  assert.deepEqual(Object.keys(toggles).sort(), [
+    "blocked", "cache-warn", "cleared", "done", "error",
+    "gate", "send-error", "send-no_start", "send-stalled",
+  ]);
+  for (const kind of Object.keys(toggles)) {
+    assert.equal(toggles[kind].checked, true, kind + " defaults on");
+  }
+});
+
+test("without server keys there is nothing to mute — no switches", async () => {
+  const { made } = makePrefsUI();
+  made.http.responder.queue = [{ status: 200, json: { enabled: false, public_key: null } }];
+  await made.ui.refresh();
+  const root = made.doc.getElementById("push-box");
+  assert.deepEqual(Object.keys(findToggles(root)), []);
+});
+
+test("muting done persists locally and tells the service worker, cred-free", async () => {
+  const storage = makeStorage();
+  const { made, posted } = makePrefsUI(storage);
+  made.http.responder.queue = [{ status: 200, json: { enabled: true, public_key: "PUBKEY" } }];
+  await made.ui.refresh();
+  const toggles = findToggles(made.doc.getElementById("push-box"));
+  toggles.done.checked = false;
+  toggles.done.dispatch("change", {});
+  await new Promise((resolve) => setImmediate(resolve));  // the worker post rides a tick
+
+  const saved = JSON.parse(storage.getItem("herdr-push-prefs"));
+  assert.deepEqual(saved, { kinds: { done: false } });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].type, "push-prefs");
+  assert.deepEqual(posted[0].prefs, { kinds: { done: false } });
+});
+
+test("stored mutes survive a reload: the card renders them unchecked", async () => {
+  const storage = makeStorage({ "herdr-push-prefs": JSON.stringify({ kinds: { done: false } }) });
+  const { made } = makePrefsUI(storage);
+  made.http.responder.queue = [{ status: 200, json: { enabled: true, public_key: "PUBKEY" } }];
+  await made.ui.refresh();
+  const toggles = findToggles(made.doc.getElementById("push-box"));
+  assert.equal(toggles.done.checked, false);
+  assert.equal(toggles.blocked.checked, true);
+});
+
+test("a corrupt stored preference degrades to every kind on", async () => {
+  const storage = makeStorage({ "herdr-push-prefs": "{not json" });
+  const { made } = makePrefsUI(storage);
+  made.http.responder.queue = [{ status: 200, json: { enabled: true, public_key: "PUBKEY" } }];
+  await made.ui.refresh();
+  const toggles = findToggles(made.doc.getElementById("push-box"));
+  assert.equal(toggles.done.checked, true);
+});
+
+test("re-enabling done clears its mute entry and keeps others", async () => {
+  const storage = makeStorage({ "herdr-push-prefs": JSON.stringify({ kinds: { done: false, cleared: false } }) });
+  const { made, posted } = makePrefsUI(storage);
+  made.http.responder.queue = [{ status: 200, json: { enabled: true, public_key: "PUBKEY" } }];
+  await made.ui.refresh();
+  const toggles = findToggles(made.doc.getElementById("push-box"));
+  toggles.done.checked = true;
+  toggles.done.dispatch("change", {});
+  await new Promise((resolve) => setImmediate(resolve));  // the worker post rides a tick
+  assert.deepEqual(JSON.parse(storage.getItem("herdr-push-prefs")), { kinds: { cleared: false } });
+  assert.deepEqual(posted[0].prefs, { kinds: { cleared: false } });
+});
+
+/* ---- PN-08 S4: subscription health, from existing contracts ----
+ * The only contract that measures delivery health is POST /push/test
+ * → {sent}. The card persists that round trip (count + when) and shows
+ * it as a persistent line, so the operator can judge health without
+ * firing another test — no new server field, no new endpoint. */
+
+function makeHealthUI(storage, nowMs) {
+  let clock = nowMs || 1000000;
+  const made = makeUI({
+    storage: storage || makeStorage(),
+    now: () => clock,
+  });
+  return { made, storage: made.ui ? storage : storage, tick: (ms) => { clock += ms; } };
+}
+
+function findHealth(root) {
+  const walk = (node) => {
+    for (const child of node.children || []) {
+      if (child.attributes["class"] === "push-health") return child;
+      const found = walk(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(root);
+}
+
+test("a successful test leaves a persistent health line on the card", async () => {
+  const storage = makeStorage();
+  const { made } = makeHealthUI(storage);
+  made.http.responder.queue = [
+    { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
+    { status: 200, json: { sent: 2 } },
+  ];
+  await made.ui.refresh();
+  await made.ui.enable(findButton(made.doc.getElementById("push-box"), "push-enable"));
+  await made.ui.sendTest(findButton(made.doc.getElementById("push-box"), "push-test"));
+
+  const line = findHealth(made.doc.getElementById("push-box"));
+  assert.ok(line, "the card shows the last round trip");
+  assert.match(line.textContent, /2/);
+  assert.match(line.textContent, /0s/);  // just happened
+  assert.deepEqual(
+    JSON.parse(storage.getItem("herdr-push-health")),
+    { sent: 2, at: 1000000 }
+  );
+});
+
+test("the health line survives a reload and ages honestly", async () => {
+  const storage = makeStorage({
+    "herdr-push-health": JSON.stringify({ sent: 3, at: 1000000 }),
+  });
+  let clock = 1065000;  // 65 s later
+  const made = makeUI({ storage, now: () => clock });
+  made.ui.state().serverKeys = true;
+  made.ui.state().endpoint = SUBSCRIPTION.endpoint;
+  made.ui.render();
+  const line = findHealth(made.doc.getElementById("push-box"));
+  assert.ok(line);
+  assert.match(line.textContent, /3/);
+  assert.match(line.textContent, /65s/);
+});
+
+test("without a round trip there is no health line — honest absence", async () => {
+  const { made } = makeHealthUI(makeStorage());
+  made.ui.state().serverKeys = true;
+  made.ui.render();
+  assert.equal(findHealth(made.doc.getElementById("push-box")), null);
+});
+
+test("a failed test writes nothing to the health record", async () => {
+  const storage = makeStorage();
+  const { made } = makeHealthUI(storage);
+  made.http.responder.queue = [
+    { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
+  ];
+  await made.ui.refresh();
+  await made.ui.enable(findButton(made.doc.getElementById("push-box"), "push-enable"));
+  made.http.responder.queue = [{ status: 0, json: {} }];
+  await made.ui.sendTest(findButton(made.doc.getElementById("push-box"), "push-test"));
+  assert.equal(storage.getItem("herdr-push-health"), null);
+  assert.equal(findHealth(made.doc.getElementById("push-box")), null);
+});
+
+test("a zero-device round trip is recorded honestly too", async () => {
+  const storage = makeStorage();
+  const { made } = makeHealthUI(storage);
+  made.ui.state().endpoint = SUBSCRIPTION.endpoint;
+  made.ui.state().publicKey = "PUBKEY";
+  made.ui.state().serverKeys = true;
+  made.ui.render();
+  made.http.responder.queue = [{ status: 200, json: { sent: 0 } }];
+  await made.ui.sendTest(findButton(made.doc.getElementById("push-box"), "push-test"));
+  const line = findHealth(made.doc.getElementById("push-box"));
+  assert.ok(line, "0 devices reached is health information");
+  assert.match(line.textContent, /0/);
+});

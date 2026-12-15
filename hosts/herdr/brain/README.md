@@ -476,6 +476,27 @@ end-to-end encrypted to each subscribed phone (RFC 8291 payloads and RFC
   pane handled inside the window never reaches the phone; once delivered,
   the slot retracts (`Resuelto`) or is replaced by whoever still needs you.
   A blocked notification carries the **blocking question** as its body.
+- **Visible tab, no toast (PN-08)**: while a PWA window is visible AND
+  focused, the service worker skips the system notification — the in-app
+  UI already shows the event one screen away from where you are looking
+  (Chrome's `userVisibleOnly` fallback never fires while a visible page
+  exists). Hidden, unfocused or absent windows get the notification
+  exactly as before; both states are pinned by tests.
+- **Per-kind mutes (PN-08)**: Ajustes → **Avisos push → Qué notificar**
+  has one switch per notification kind (blocked / error / finished /
+  resolved / approvals / context cache / the three send trackers), all
+  ON by default — a device that never touches them behaves exactly as
+  before. Mutes live in the page's localStorage and ride a
+  `push-prefs` message to the service worker, which keeps them in its
+  own `brain-push-prefs` cache across worker restarts and applies them
+  **without any credential**. Unknown kinds and corrupt preferences
+  degrade to visible, never to silence.
+- **Delivery health at a glance (PN-08)**: the card shows the last
+  `Probar` round trip («Última prueba: llegó a N dispositivos · hace
+  Xs») — the existing `POST /push/test → {sent}` contract is the only
+  measurement of real end-to-end delivery, so the result persists on
+  the card (localStorage) instead of vanishing with the toast. No new
+  server field, no new endpoint; no test yet renders honest absence.
 - **Prompt-cache warning**: a pane idle too long gets one heads-up before
   its hot context dies (5 min TTL, 1 min margin), once per idle period.
   The watcher's poll supplies the activity estimate — no second timer.
@@ -489,7 +510,14 @@ end-to-end encrypted to each subscribed phone (RFC 8291 payloads and RFC
   in the page's localStorage; shipping the server's approval token inside
   a payload would put a write secret on a weaker surface). Every tap only
   focuses or opens the PWA on that gate; the decision then happens in the
-  approval card, behind the access gate, like every other write.
+  approval card, behind the access gate, like every other write. The gate
+  tap lands on `/?gate=<id>` (PN-08): a cold start opens THE approval card
+  for that live gate — resolved via the existing `GET /approval/current`
+  contract, arms only when the id matches — while an unknown, resolved or
+  expired gate gets an honest "ya no está activa" message and an
+  already-open window receives the gate as a `brain-open-gate` message
+  instead of a reload. The URL parameter is consumed once; the tap itself
+  never approves anything.
 - **Fail-closed store**: a corrupt `push-subscriptions.json` is never
   reset — subscribe answers a 500 and not one byte changes until the
   operator repairs it (the file holds per-device delivery keys).

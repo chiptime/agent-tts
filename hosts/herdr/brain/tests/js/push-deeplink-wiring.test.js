@@ -62,3 +62,56 @@ test("the message listener lives inside the serviceWorker feature check", () => 
     "the listener is registered on the serviceWorker container only when " +
     "the browser has one");
 });
+
+/* ---- PN-08 S1: the gate deep link (?gate=<id>) ----
+ *
+ * Same limits as the pane link: the boot path cannot be EXECUTED in
+ * node, so these pins hold the wiring SHAPE; approval.test.js exercises
+ * the pure recoverGate() contract and sw-push.test.js the plan that
+ * carries the gate id. The card opens for THE gate; an unknown one gets
+ * the honest localized message; the URL is consumed once; a tap never
+ * approves. */
+
+test("a deepLinkGate helper reads ?gate= once and decodes it", () => {
+  assert.ok(/function deepLinkGate\(\)/.test(appSrc), "helper exists");
+  assert.ok(appSrc.includes("[?&]gate=([^&]+)"),
+    "the helper matches the gate query param");
+  assert.ok(appSrc.includes("decodeURIComponent(m[1])"),
+    "the captured value is decoded back to the gate id");
+});
+
+test("the boot consumes the gate link before handling it", () => {
+  const boot = appSrc.indexOf("adoptCallContext().then(function () {");
+  const refresh = appSrc.indexOf("refreshState();", boot);
+  const clean = appSrc.indexOf('history.replaceState(null, "", "/")',
+    appSrc.indexOf("var linkedGate = deepLinkGate();"));
+  const gateHandle = appSrc.indexOf("openGateDeepLink(linkedGate);");
+  assert.ok(clean !== -1 && gateHandle !== -1 && clean !== -1 &&
+    clean < gateHandle && gateHandle < refresh,
+    "the gate parameter is removed from the URL before the card logic " +
+    "runs, so a reload never re-enters the deep link");
+});
+
+test("the gate link rides the shared-context boot, before refreshState", () => {
+  const start = appSrc.indexOf("adoptCallContext().then(function () {");
+  const refresh = appSrc.indexOf("refreshState();", start);
+  const gate = appSrc.indexOf("var linkedGate = deepLinkGate();", start);
+  assert.ok(gate !== -1 && gate > start && gate < refresh,
+    "the gate deep link is applied inside the same boot block, before " +
+    "the first refreshState");
+});
+
+test("the boot uses recoverGate for the requested gate id", () => {
+  const call = appSrc.indexOf("recoverGate(gateId, sessionId)");
+  assert.ok(call !== -1, "openGateDeepLink calls approvalFlow.recoverGate");
+  const honest = appSrc.indexOf("push.gate_gone");
+  assert.ok(honest !== -1, "the honest localized message key is wired");
+});
+
+test("the page listens for the worker's brain-open-gate message", () => {
+  assert.ok(appSrc.includes('data.type !== "brain-open-gate"'),
+    "the serviceWorker message listener filters brain-open-gate");
+  assert.ok(appSrc.includes("openGateDeepLink(String(data.gateId))"),
+    "the message routes into the same openGateDeepLink path (fetch the " +
+    "current gate, open the card or show the honest message)");
+});

@@ -11,8 +11,9 @@
  * Pure DOM module in the pairing.js/toast.js shape: no dependencies,
  * every seam (request, getRegistration, notificationPermission, doc,
  * showToast, storage) injected so the node --test suite drives it with
- * a fake DOM. UI copy matches the PWA's Spanish; text nodes only. */
-(function (global) {
+ * a fake DOM. UI copy matches the PWA's Spanish; text nodes only. PN-08
+ * adds the per-kind mute switches (localStorage + a push-prefs message
+ * to the credential-free worker). */(function (global) {
   "use strict";
 
   function createPushUI(options) {
@@ -28,10 +29,106 @@
     };
     var doc = options.doc || document;
     var showToast = options.showToast || function () {};
+    /* PN-08 S3: the per-kind mute prefs live in localStorage (page
+     * side) and ride a push-prefs message to the service worker, which
+     * applies them without any credential. The storage seam is injected
+     * so the node suite drives the persistence with a fake. */
+    var storage = options.storage || (function () {
+      try { return (typeof localStorage !== "undefined") ? localStorage : null; }
+      catch (err) { return null; }  /* private mode: mutes stay session-local */
+    })();
     /* i18n (S4): the page injects the dictionary runtime's t(); the
      * built-in Spanish lines stay the fallback (and the node suite's
      * single source). */
     var translate = options.t || null;
+
+    /* Every kind the coordinator can emit today (herd transitions,
+     * cache warning, tracked sends and PN-10's gate pushes). Unknown
+     * kinds default ON in the worker — the switch list is the curated
+     * surface, not the authority. */
+    var PUSH_KINDS = [
+      "blocked", "error", "done", "cleared", "gate",
+      "cache-warn", "send-error", "send-no_start", "send-stalled",
+    ];
+    var PREFS_KEY = "herdr-push-prefs";
+    /* PN-08 S4: the delivery-health record. The ONLY existing contract
+     * that measures a real round trip is POST /push/test → {sent}, so
+     * the card persists that result and shows it as a line — no new
+     * server field. */
+    var HEALTH_KEY = "herdr-push-health";
+    var now = options.now || function () { return Date.now(); };
+
+    function loadPrefs() {
+      if (!storage) return { kinds: {} };
+      try {
+        var raw = storage.getItem(PREFS_KEY);
+        var parsed = raw ? JSON.parse(raw) : null;
+        var kinds = parsed && parsed.kinds && typeof parsed.kinds === "object" ? parsed.kinds : {};
+        var out = { kinds: {} };
+        for (var kind in kinds) {
+          if (Object.prototype.hasOwnProperty.call(kinds, kind) && typeof kinds[kind] === "boolean") {
+            out.kinds[kind] = kinds[kind];
+          }
+        }
+        return out;
+      } catch (err) {
+        return { kinds: {} };  /* corrupt storage: every kind back on */
+      }
+    }
+
+    function savePrefs(prefs) {
+      if (!storage) return;
+      try { storage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (err) { /* private mode */ }
+    }
+
+    function loadHealth() {
+      if (!storage) return null;
+      try {
+        var raw = storage.getItem(HEALTH_KEY);
+        var parsed = raw ? JSON.parse(raw) : null;
+        return parsed && typeof parsed.sent === "number" && typeof parsed.at === "number"
+          ? parsed : null;
+      } catch (err) {
+        return null;  /* corrupt record: honest absence beats a wrong line */
+      }
+    }
+
+    function saveHealth(sent) {
+      if (!storage) return;
+      try { storage.setItem(HEALTH_KEY, JSON.stringify({ sent: sent, at: now() })); } catch (err) { /* private mode */ }
+    }
+
+    /* "hace 45s" / "hace 3min" — the age as the operator reads it. */
+    function healthAge(at) {
+      var s = Math.max(0, Math.round((now() - at) / 1000));
+      if (s < 120) return s + "s";
+      return Math.floor(s / 60) + "min";
+    }
+
+    function renderHealth(root) {
+      var health = loadHealth();
+      if (!health) return;
+      var when = healthAge(health.at);
+      var text = health.sent === 1
+        ? tr("push.health_one", "Última prueba: llegó a 1 dispositivo · hace {when}").replace("{when}", when)
+        : tr("push.health_many", "Última prueba: llegó a {sent} dispositivos · hace {when}")
+            .replace("{sent}", health.sent).replace("{when}", when);
+      root.appendChild(el("div", "push-health", text));
+    }
+
+    function pushPrefsToWorker(prefs) {
+      if (!getRegistration) return;
+      Promise.resolve(getRegistration()).then(function (registration) {
+        var target = registration && (registration.active || registration.installing || registration.waiting);
+        if (target && target.postMessage) {
+          try { target.postMessage({ type: "push-prefs", prefs: prefs }); } catch (err) { /* best effort */ }
+        }
+      }).catch(function () { /* no worker: nothing to tell */ });
+    }
+
+    var state = { serverKeys: null, enabled: false, endpoint: null, busy: false };
+    var subscriptionRevision = 0;
+    var prefs = loadPrefs();
 
     function tr(key, fallback) {
       if (!translate) return fallback;
@@ -40,8 +137,6 @@
     }
 
     /* The browser owns the subscription across page reloads. */
-    var state = { serverKeys: null, enabled: false, endpoint: null, busy: false };
-    var subscriptionRevision = 0;
 
     function el(tag, className, text) {
       var node = doc.createElement(tag);
@@ -103,6 +198,8 @@
       }
       root.appendChild(el("div", "push-status", status));
 
+      renderHealth(root);
+
       if (state.serverKeys === false) return;
 
       var row = el("div", "push-actions");
@@ -127,6 +224,41 @@
         row.appendChild(disable);
       }
       root.appendChild(row);
+
+      renderPrefs(root);
+    }
+
+    /* PN-08 S3: one switch per notification kind. The default is every
+     * kind ON — a device that never touched these renders exactly as
+     * before, and the worker treats an absent kind as visible too. */
+    function renderPrefs(root) {
+      var section = el("div", "push-prefs");
+      var title = el("div", "push-prefs-title", tr("push.prefs_title", "Qué notificar"));
+      section.appendChild(title);
+      var grid = el("div", "push-prefs-grid");
+      PUSH_KINDS.forEach(function (kind) {
+        var row = el("label", "push-kind");
+        var label = el("span", "push-kind-label", tr("push.kind_" + kind, kind));
+        var toggle = doc.createElement("input");
+        toggle.setAttribute("type", "checkbox");
+        toggle.setAttribute("class", "push-kind-toggle");
+        toggle.setAttribute("data-kind", kind);
+        toggle.checked = prefs.kinds[kind] !== false;
+        toggle.addEventListener("change", function () {
+          if (toggle.checked) delete prefs.kinds[kind];
+          else prefs.kinds[kind] = false;
+          savePrefs(prefs);
+          pushPrefsToWorker(prefs);
+        });
+        row.appendChild(label);
+        row.appendChild(toggle);
+        grid.appendChild(row);
+      });
+      section.appendChild(grid);
+      var hint = el("div", "push-prefs-hint", tr("push.prefs_hint",
+        "Los cambios se aplican en este dispositivo."));
+      section.appendChild(hint);
+      root.appendChild(section);
     }
 
     /* ---- the wire ---- */
@@ -294,6 +426,7 @@
           }
           return resp.json().then(function (body) {
             var sent = body && typeof body.sent === "number" ? body.sent : 0;
+            saveHealth(sent);  /* PN-08 S4: the round trip IS the record */
             showToast(
               sent > 0
                 ? tr("push.test_sent", "Notificación de prueba enviada ({sent})").replace("{sent}", sent)

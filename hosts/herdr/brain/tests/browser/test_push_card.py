@@ -181,5 +181,105 @@ def test_desactivar_unsubscribes_the_server_and_the_browser(karaoke_app):
     assert page.evaluate("() => window.__pushStub.unsubscribed") is True
 
 
+# ---- PN-08 S3: per-kind mute switches ----
+
+KINDS = [
+    "blocked", "error", "done", "cleared", "gate",
+    "cache-warn", "send-error", "send-no_start", "send-stalled",
+]
+
+
+def test_every_kind_renders_a_switch_defaulting_on(karaoke_app):
+    _harness, page = _push_page(karaoke_app)
+    page.locator("#settings-btn").click()
+
+    toggles = page.locator("#push-box .push-kind-toggle")
+    expect(toggles).to_have_count(len(KINDS))
+    kinds_on_page = page.eval_on_selector_all(
+        "#push-box .push-kind-toggle", "els => els.map(e => e.dataset.kind)"
+    )
+    assert sorted(kinds_on_page) == sorted(KINDS)
+    checked = page.eval_on_selector_all(
+        "#push-box .push-kind-toggle", "els => els.map(e => e.checked)"
+    )
+    assert all(checked), "the default is every kind on"
+
+
+def test_muting_done_persists_and_survives_a_reopen(karaoke_app):
+    harness, page = _push_page(karaoke_app)
+    page.locator("#settings-btn").click()
+    page.locator('#push-box .push-kind-toggle[data-kind="done"]').click()
+    expect(
+        page.locator('#push-box .push-kind-toggle[data-kind="done"]')
+    ).not_to_be_checked()
+
+    stored = page.evaluate("() => localStorage.getItem('herdr-push-prefs')")
+    assert json.loads(stored) == {"kinds": {"done": False}}
+
+    # A fresh render (close + reopen Ajustes → refresh()) reads the same
+    # preference back: done stays muted, the rest stay on.
+    page.locator("#settings-close").click()
+    page.locator("#settings-btn").click()
+    expect(
+        page.locator('#push-box .push-kind-toggle[data-kind="done"]')
+    ).not_to_be_checked()
+    expect(
+        page.locator('#push-box .push-kind-toggle[data-kind="blocked"]')
+    ).to_be_checked()
+
+
+def test_kind_switches_meet_the_44px_touch_floor(karaoke_app):
+    _harness, page = _push_page(karaoke_app)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#settings-btn").click()
+    expect(page.locator("#push-box .push-kind")).to_have_count(len(KINDS))
+
+    rects = page.eval_on_selector_all(
+        "#push-box .push-kind",
+        """els => els.map(e => {
+          const r = e.getBoundingClientRect();
+          return { kind: e.querySelector('.push-kind-toggle').dataset.kind,
+                   w: r.width, h: r.height };
+        })""",
+    )
+    assert len(rects) == len(KINDS)
+    for rect in rects:
+        assert rect["h"] >= 44, f"{rect['kind']} row is {rect['h']}px tall"
+        # The row is the tap target (label included); it must fill the
+        # column width without overflowing the 390px viewport.
+        assert rect["w"] >= 100
+
+
+# ---- PN-08 S4: subscription health from the /push/test round trip ----
+
+def test_the_test_round_trip_leaves_a_persistent_health_line(karaoke_app):
+    harness, page = _push_page(
+        karaoke_app,
+        subscribe_body={"endpoint": "https://push.example.invalid/f/abc"},
+        test_body={"sent": 2},
+    )
+    _stub_push_stack(page)
+    page.locator("#settings-btn").click()
+    page.locator("#push-box .push-enable").click()
+    expect(page.locator("#push-box .push-test")).to_be_visible()
+    page.locator("#push-box .push-test").click()
+
+    expect(page.locator("#push-box .push-health")).to_contain_text("2")
+    stored = page.evaluate("() => localStorage.getItem('herdr-push-health')")
+    assert json.loads(stored)["sent"] == 2
+
+    # The line survives a settings reopen (a fresh render reads it back).
+    page.locator("#settings-close").click()
+    page.locator("#settings-btn").click()
+    expect(page.locator("#push-box .push-health")).to_contain_text("2")
+
+
+def test_without_a_round_trip_there_is_no_health_line(karaoke_app):
+    _harness, page = _push_page(karaoke_app)
+    page.locator("#settings-btn").click()
+    expect(page.locator("#push-box .push-status")).to_be_visible()
+    assert page.locator("#push-box .push-health").count() == 0
+
+
 
 

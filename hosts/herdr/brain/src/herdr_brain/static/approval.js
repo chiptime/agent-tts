@@ -407,6 +407,33 @@
       return true;
     }
 
+    /* PN-08 S1 (gate deep link): the push tap landed the PWA on
+     * /?gate=<id>. Reuses the SAME /approval/current contract as
+     * recover(), but arms ONLY when the live payload's gate_id matches
+     * the requested one — an unknown, resolved or expired gate returns
+     * null so the page can show its honest localized message. Never
+     * rejects, never POSTs: the deep link is a read, and a tap never
+     * approves anything. */
+    function recoverGate(gateId, sessionId) {
+      if (!gateId) return Promise.resolve(null);
+      var qs = sessionId ? "?session_id=" + encodeURIComponent(sessionId) : "";
+      return request("/approval/current" + qs)
+        .then(function (resp) {
+          if (!resp.ok) return null;
+          return resp.json();
+        })
+        .then(function (data) {
+          var approval = data && data.approval;
+          if (!approval || !approval.gate_id || approval.gate_id !== gateId) return null;
+          arm(approval);
+          expireIfDue();
+          return gate && !expired ? approval : null;
+        })
+        .catch(function () {
+          return null;
+        });
+    }
+
     /* Boot reload recovery (T7, PRD §5): GET /approval/current with the
      * client's session id; a live gate re-enters confirming via arm()
      * (the same path as open()). Every failure — network, non-ok, or a
@@ -488,6 +515,7 @@
         arm(approval, speechId);
       },
       recover: recover,
+      recoverGate: recoverGate,
       tick: function () {
         expireIfDue();
       },

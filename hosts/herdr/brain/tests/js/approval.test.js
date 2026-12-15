@@ -837,6 +837,86 @@ test("recover(): an at-boot-expired payload (expires_in_s 0) never zombies in co
   assert.deepEqual(h.banners, []);
 });
 
+/* ---- PN-08 S1: gate deep link recovery ----
+ *
+ * The push tap lands the PWA on /?gate=<id>; the page must open THE
+ * card for THAT gate. recoverGate(gateId, sessionId) reuses the SAME
+ * /approval/current contract, but arms only when the live payload's
+ * gate_id matches — an unknown, resolved or expired gate is null and
+ * the page shows its honest message instead. Never rejects, never
+ * posts: the deep link is a read. */
+
+test("recoverGate(): a matching live gate arms the card", async () => {
+  const h = harness({
+    plan: [{ json: { approval: { ...GATE, expires_in_s: 42 } } }]
+  });
+  const payload = await h.flow.recoverGate(GATE.gate_id, "s-boot");
+  assert.equal(h.http.calls.length, 1);
+  assert.equal(h.http.calls[0].url, CURRENT_URL);
+  assert.deepEqual(payload, { ...GATE, expires_in_s: 42 });
+  assert.equal(h.flow.active(), true);
+  assert.deepEqual(h.states, ["confirming"]);
+  assert.equal(h.flow.gate().gate_id, GATE.gate_id);
+});
+
+test("recoverGate(): a different live gate never arms — honest mismatch", async () => {
+  const h = harness({
+    plan: [{ json: { approval: { ...GATE, gate_id: "another-gate", expires_in_s: 42 } } }]
+  });
+  const payload = await h.flow.recoverGate(GATE.gate_id, "s-boot");
+  assert.equal(payload, null);
+  assert.equal(h.flow.active(), false);   // the requested gate is not live
+  assert.deepEqual(h.states, []);         // nothing armed, nothing emitted
+});
+
+test("recoverGate(): a resolved gate (null approval) is null", async () => {
+  const h = harness({ plan: [{ json: { approval: null } }] });
+  const payload = await h.flow.recoverGate(GATE.gate_id, "s-boot");
+  assert.equal(payload, null);
+  assert.equal(h.flow.active(), false);
+  assert.deepEqual(h.states, []);
+});
+
+test("recoverGate(): a network failure is silent and null", async () => {
+  const h = harness({ http: { request: () => Promise.reject(new Error("offline")), calls: [] } });
+  const payload = await h.flow.recoverGate(GATE.gate_id, "s-boot");
+  assert.equal(payload, null);
+  assert.deepEqual(h.states, []);
+  assert.deepEqual(h.banners, []);
+});
+
+test("recoverGate(): without a requested id there is nothing to match", async () => {
+  const h = harness({
+    plan: [{ json: { approval: { ...GATE, expires_in_s: 42 } } }]
+  });
+  const payload = await h.flow.recoverGate(null, "s-boot");
+  assert.equal(payload, null);
+  assert.equal(h.http.calls.length, 0);   // no fetch: the guard short-circuits
+  assert.equal(h.flow.active(), false);
+});
+
+test("recoverGate(): an at-boot-expired payload is expired, not armed", async () => {
+  const h = harness({
+    plan: [{ json: { approval: { ...GATE, expires_in_s: 0 } } }]
+  });
+  const payload = await h.flow.recoverGate(GATE.gate_id, "s-boot");
+  assert.equal(payload, null);
+  assert.equal(h.flow.active(), false);
+  assert.equal(h.flow.isExpired(), true); // the gray-card path still runs
+});
+
+/* ---- PN-08 S1: the deep link is a read ---- */
+
+test("recoverGate() never writes: only the plain GET goes out", async () => {
+  const h = harness({
+    plan: [{ json: { approval: { ...GATE, expires_in_s: 10 } } }]
+  });
+  await h.flow.recoverGate(GATE.gate_id, "s-boot");
+  assert.equal(h.http.calls.length, 1);
+  assert.equal(h.http.calls[0].options, undefined);
+  assert.equal(h.http.calls[0].timeoutMs, undefined);
+});
+
 /* ---- pending-banner coexistence (T7) ----
  *
  * app.js toggles body.gate-live from the card-presence flags asserted
