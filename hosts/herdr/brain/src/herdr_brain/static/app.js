@@ -3123,6 +3123,7 @@
   replyForm.addEventListener("submit", function (event) {
     event.preventDefault();
     if (steerJustSent) { steerJustSent = false; return; }
+    closePalette();  /* PN-21: a send always dismisses the palette. */
     sendComposerReply(false);
   });
 
@@ -4359,6 +4360,11 @@
       return true;
     }
     var buttons = window.Dialogs.buttonsFor(structured);
+    /* PN-21 S2 (feedback.focused): a notes field owns the agent's
+     * keyboard — every option renders DISABLED with the stated cause,
+     * and every answer route refuses (the click guard below). Absent
+     * field: null and everything paints exactly as before. */
+    var focusedFeedback = window.Dialogs.focusedFeedbackOf(structured);
     if (buttons && structured && structured.fingerprint) {
       var identity = paneId + "|" + structured.fingerprint;
       if (identity !== lastDialogIdentity) {
@@ -4381,6 +4387,12 @@
           var button = document.createElement("button");
           button.type = "button";
           button.setAttribute("data-index", String(option.index));
+          if (focusedFeedback) {
+            /* PN-21 S2: the stated cause disables the row — the DOM
+             * never invites a tap the notes field would swallow. */
+            button.disabled = true;
+            button.setAttribute("aria-disabled", "true");
+          }
           var structuredOption = (structured.options || [])[option.index];
           if (dialogMultiSelection) {
             if (!structuredOption || structuredOption.checked == null) {
@@ -4451,6 +4463,11 @@
           submit.setAttribute("data-submit", "1");
           submit.className = "dlg-submit";
           submit.textContent = window.Dialogs.submitLabel();
+          if (focusedFeedback) {
+            /* PN-21 S2: the selection cannot be sent from here either. */
+            submit.disabled = true;
+            submit.setAttribute("aria-disabled", "true");
+          }
           dialogButtonsBox.appendChild(submit);
         }
         /* An aborted wizard keeps the plain card (the dialog stays
@@ -4470,6 +4487,16 @@
             abortCard, dialogButtonsBox.firstChild);
           setDialogStatus(window.Dialogs.wizardAbortMessage(
             wizardView.error));
+        }
+        if (focusedFeedback) {
+          /* PN-21 S2: the stated cause, topmost — the one-line why
+           * for every disabled row (the abort notice rides below it). */
+          var focusedNote = document.createElement("div");
+          focusedNote.className = "dlg-focused-note";
+          focusedNote.setAttribute("role", "status");
+          focusedNote.textContent = focusedFeedback.note;
+          dialogButtonsBox.insertBefore(
+            focusedNote, dialogButtonsBox.firstChild);
         }
       } else if (dialogMultiSelection &&
                  window.Dialogs.isMultiselect(structured)) {
@@ -4983,6 +5010,14 @@
     dialogButtonsBox.addEventListener("click", function (event) {
       var node = event.target;
       var closest = node && node.closest ? node.closest.bind(node) : null;
+      /* PN-21 S2, fail-closed: a focused card (a notes field owns the
+       * agent's keyboard) answers NOTHING from here — the paint above
+       * disables every row, and this guard refuses whatever still
+       * reaches the handler (a stale listener, a synthetic event). */
+      if (window.Dialogs &&
+          window.Dialogs.focusedFeedbackOf(lastStructured)) {
+        return;
+      }
       if (closest) {
         /* The wizard stepper's own controls route first: its option
          * rows also carry data-index, but inside a wizard every tap is
@@ -12438,6 +12473,79 @@
     if (key === lastDockKey) return;
     lastDockKey = key;
     operatorDock.update(family, pane);
+  }
+
+  /* PN-21 — the command palette: the composer's «/» surface over the
+   * dock's OWN model (dock.model(), never a second fetch) with every
+   * selection dispatched through dock.activate() — the same verified
+   * reply path, destructive guard, markings and arming idioms. Escape
+   * and the transparent backdrop dismiss with zero sends. */
+  var cmdPalette = null;
+  var cmdPaletteBackdrop = null;
+  if (window.CommandPalette) {
+    cmdPalette = CommandPalette.createCommandPalette({
+      doc: document,
+      host: $("cmd-palette"),
+      t: t,
+      entries: function () {
+        return CommandPalette.paletteEntries(operatorDock.model(), t);
+      },
+      onPick: function (kind, id) {
+        closePalette();
+        operatorDock.activate(kind, id);
+      },
+    });
+    cmdPaletteBackdrop = $("cmd-palette-backdrop");
+  }
+  function paletteBackdrop(showIt) {
+    if (cmdPaletteBackdrop) cmdPaletteBackdrop.classList.toggle("hidden", !showIt);
+  }
+  function closePalette() {
+    /* The backdrop hides even when the panel already closed itself: a
+     * pick hides the panel before onPick runs, and a stale backdrop
+     * would keep intercepting every tap on the page. */
+    if (cmdPalette && cmdPalette.isOpen()) {
+      cmdPalette.close();
+    }
+    paletteBackdrop(false);
+  }
+  if (cmdPalette) {
+    /* Typing «/» as the FIRST character opens the palette; the rest of
+     * the text is the live filter. Any other text closes it — the
+     * palette only exists for a leading slash. */
+    replyInput.addEventListener("input", function () {
+      var value = replyInput.value;
+      if (value.lastIndexOf("/", 0) === 0 && operatorDock.model()) {
+        if (!cmdPalette.isOpen()) {
+          cmdPalette.open();
+          paletteBackdrop(true);
+        }
+        cmdPalette.input(value.slice(1));
+      } else {
+        closePalette();
+      }
+    });
+    replyInput.addEventListener("keydown", function (event) {
+      if (!cmdPalette.isOpen()) return;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        cmdPalette.move(1);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        cmdPalette.move(-1);
+      } else if (event.key === "Enter") {
+        /* The palette owns this Enter: the highlighted entry is picked
+         * and the composer form must not submit behind it. */
+        event.preventDefault();
+        cmdPalette.pickHighlighted();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        closePalette();
+      }
+    });
+    if (cmdPaletteBackdrop) {
+      cmdPaletteBackdrop.addEventListener("click", function () { closePalette(); });
+    }
   }
 
   if ("serviceWorker" in navigator) {

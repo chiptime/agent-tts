@@ -12,6 +12,10 @@ from tests.browser.pwa_static import STATIC
 
 
 # Original KARAOKE-B0 static inputs, not instrumented or reconstructed scripts.
+# PN-21 re-pinned ("/", "/app.js", "/dock.js", both i18n; the new
+# "/palette.js" added): the command palette over the dock's own
+# catalog — the composer wiring, the dock's model()/activate() seam
+# and the palette.* chrome keys.
 EXPECTED_DIGESTS = {
     # Re-pinned on the MERGED bytes. Both this branch and main change the
     # served static files (the sheet grouping and the typed-reply input),
@@ -168,7 +172,7 @@ EXPECTED_DIGESTS = {
     # .dock-marked/.dock-danger/.dock-confirm dock styles; both i18n
     # gain dock.marked_confirm_title / dock.marked_danger_title /
     # dock.confirm_reason. /, /dock.js and both i18n re-pinned.
-    "/": "6b93b7018f79a1c321748d02c38813d496089804e895d37ca3055f20ae7be5b8",
+    "/": "857c88aa0ea3633c3be756d00e2f9d1c52209533f4150e17e1f8fb475427b1df",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -245,7 +249,7 @@ EXPECTED_DIGESTS = {
     # card styles ride index.html, and app.js boot-injects confirm.js
     # (no index tag: the offline-shell pin keeps index-referenced
     # assets inside sw.js's SHELL precache, untouched per S6).
-    "/app.js": "7783d65df926a58187b066fee8083ec0b76f03f02acfc6caf462f8205670ded4",
+    "/app.js": "c5090ad55544ccae4dcd257005befa9aa83b6de9e8fb5b98a5e0343744741fb9",
     "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -274,7 +278,7 @@ EXPECTED_DIGESTS = {
     # re-seeded mid-flight cannot blank it, edit(step) refuses an
     # already-sent step, and the chrome gains wizardEditSentNote /
     # wizardSendFailedMessage / wizardAbortMessage.
-    "/dialogs.js": "5b6e04879c7b6a9dc980d7359bfe9acc1ad97c7ed3748b81356e743e46951ac0",
+    "/dialogs.js": "4dcd69e778f84e81ec8f6b6456e733bdd189fac1fc25898998a844bc61f9fc43",
     "/herd-group.js": "de284c825e3c99aef07db2dd53198484ec8b7ceba94dd97dbbae0303560df399",
     "/toast.js": "cbccb72b22530ff8f83250bebd8d498ca20977db9536aa094aa759bb9632357e",
     "/reader.js": "b99edccdba5adb1c407ebc3064f7045214c0152677a1da2cfa2c388393792989",
@@ -294,7 +298,8 @@ EXPECTED_DIGESTS = {
     "/vad.js": "0bb7e5891c2da564aa1ab88b763a6d85381f374b0ed4c90e8eab498b4ffe2cad",
     # S4/S3 PWA unit: i18n runtime + dictionaries, settings sheet,
     # update notice, operator dock, offline-shell sw.js.
-    "/dock.js": "2900b141f89317338dc45154d33314e442fea5a356dc5656f7efd7c5c8061be3",
+    "/dock.js": "e9a521e74a05203eb9226071efbeda12618f8e464f958fe24dd1363b590cd94a",
+    "/palette.js": "14612ace54e90837069b6b3b6b530b6e18e6abc983c0779b3ac6e50226e75026",
     # PN-06: the destructive-send confirmation card module (new served
     # file, loaded at boot from the script tag) — pinned from its bytes.
     "/confirm.js": "e7a48a0305349984541eb70b28db0ecaf49be4bb22c03f9b3a51d02b58a1f89f",
@@ -312,8 +317,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "b709a788800a306caf771c9c2b495b7c7850c09ab5a96d1fe3de99b768a6fa6a",
-    "/i18n/es.js": "f29050bfda36be0d65098d1369f9703fa3671b35c9aa595140ce7b8486bd5723",
+    "/i18n/en.js": "f4113259b25d6920407cbc6b8c389f0e67d547e536fe1dbfe84c978966be0d06",
+    "/i18n/es.js": "0fd69645605028e7357fc67cbdcaa93c3dc7a07b2a1e29a605488e28ef1e88af",
     "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",

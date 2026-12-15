@@ -273,3 +273,124 @@ class TestPreservedContracts:
         }
         assert body["window"] == 20
         assert len(body["turns"]) == 6
+
+
+class TestHistoryGrowthStableCursor:
+    """PN-21 S3: the /history cursor keys on the served-turn boundary —
+    a transcript that GROWS between page fetches never re-serves
+    boundary turns, server-side, with NO reliance on the client trim
+    (a non-brain client paginating a growing transcript sees zero
+    duplicates). Legacy v1 tokens page exactly as today; malformed and
+    vanished boundaries degrade to the newest page exactly as before."""
+
+    SESSION = "00000000-1111-2222-3333-444444444444"
+
+    @pytest.fixture
+    def claude_client(self, tmp_path, monkeypatch, client_factory):
+        def _make(n_turns):
+            build_claude_store(tmp_path, self.SESSION, n_turns)
+            monkeypatch.setenv("CLAUDE_PROJECTS_ROOT", str(tmp_path))
+            return client_factory([make_agent()]), tmp_path
+
+        return _make
+
+    def _grow(self, tmp_path, n_turns, extra):
+        """Appends ``extra`` newer turns (chronological timestamps) by
+        rewriting the store: the transcript GROWS at the newest end."""
+        build_claude_store(tmp_path, self.SESSION, n_turns + extra)
+
+    def test_growth_between_fetches_never_re_serves_a_turn(
+        self, tmp_path, monkeypatch, claude_client
+    ):
+        client, _root = claude_client(12)
+        collected = []
+        cursor = None
+        pages = 0
+        while True:
+            qs = f"?limit=4{('&cursor=' + cursor) if cursor else ''}"
+            body = client.get("/history" + qs).json()
+            assert body["reason"] is None
+            collected = body["turns"] + collected  # pages are older-first
+            pages += 1
+            if pages == 1:
+                # Three new turns arrive while the operator reads page 1.
+                self._grow(tmp_path, 12, 3)
+            cursor = body["cursor"]
+            if cursor is None:
+                break
+            assert pages < 10, "cursor never exhausts"
+        # Every ORIGINAL turn exactly once, chronological — and the
+        # growth never re-serves nor duplicates anything into the walk
+        # (the new turns are newer than the client's newest boundary).
+        assert [t["text"] for t in collected] == [
+            f"turn {i} del historial largo" for i in range(12)
+        ]
+
+    def test_growth_between_fetches_sees_zero_duplicates_at_the_boundary(
+        self, tmp_path, monkeypatch, claude_client
+    ):
+        """The v1 offset cursor re-serves boundary turns under growth
+        (AU-05 finding #5); the boundary cursor must not, page for
+        page."""
+        client, _root = claude_client(12)
+        first = client.get("/history?limit=4").json()
+        served_newest = [t["text"] for t in first["turns"]]
+        self._grow(tmp_path, 12, 3)
+
+        second = client.get(
+            f"/history?limit=4&cursor={first['cursor']}").json()
+
+        second_texts = [t["text"] for t in second["turns"]]
+        assert not set(served_newest) & set(second_texts), (
+            "a growing transcript re-served boundary turns")
+        # The page is exactly the four turns ABOVE the served boundary.
+        assert second_texts == [f"turn {i} del historial largo" for i in range(4, 8)]
+
+    def test_legacy_v1_tokens_page_exactly_as_today(self, claude_client):
+        from herdr_brain.history_view import encode_cursor
+
+        client, _root = claude_client(25)
+        # Today's arithmetic for offset 4 and limit 4: the window is the
+        # five turns at depths 4..8 and the page its newest four.
+        body = client.get(
+            f"/history?limit=4&cursor={encode_cursor(4)}").json()
+        assert body["reason"] is None
+        assert [t["text"] for t in body["turns"]] == [
+            f"turn {i} del historial largo" for i in range(17, 21)
+        ]
+        assert body["has_more"] is True
+
+    def test_a_vanished_boundary_degrades_to_the_newest_page(self, claude_client):
+        """A v2 token whose boundary hash matches no turn (compaction,
+        a trimmed store) serves the newest page, never an error."""
+        from herdr_brain.history_view import encode_cursor
+        from herdr_brain.transcript_readers.base import Turn
+
+        client, _root = claude_client(12)
+        first = client.get("/history?limit=4").json()
+        # A boundary turn the store cannot contain.
+        vanished = encode_cursor(4, boundary=Turn(
+            role="user", text="vanished-boundary-probe", created_at=None))
+        body = client.get(f"/history?limit=4&cursor={vanished}").json()
+        assert body["reason"] is None
+        assert body["turns"][-1]["text"] == "turn 11 del historial largo"
+
+    def test_v2_cursor_round_trips_opaque_and_versioned(self, claude_client):
+        """The issued cursor is an opaque versioned token: a v2 token
+        survives its own encode/decode, and junk still degrades to the
+        newest page."""
+        from herdr_brain.history_view import decode_cursor_kind
+
+        client, _root = claude_client(12)
+        first = client.get("/history?limit=4").json()
+        assert first["cursor"]
+        kind = decode_cursor_kind(first["cursor"])
+        assert kind[0] == "v2"
+        assert kind[1] == 4  # turns already served
+        assert len(kind[2]) == 16  # the boundary digest, opaque
+
+        body = client.get(
+            f"/history?limit=4&cursor={first['cursor']}").json()
+        assert body["reason"] is None
+        assert body["turns"][0]["text"] == "turn 4 del historial largo"
+        assert body["turns"][-1]["text"] == "turn 7 del historial largo"

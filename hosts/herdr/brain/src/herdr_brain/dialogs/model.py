@@ -137,6 +137,42 @@ class StructuredDialog:
     adjust_verb: str = ""
     adjust_label: str = ""
     adjust_values: Tuple[str, ...] = ()
+    #: PN-21 S2 (feedback.focused): the notes-class field that owns the
+    #: keyboard, stated as a stable cause key (``notes_own_keyboard``).
+    #: Empty on every dialog whose keyboard is free: the payload then
+    #: keeps its exact previous shape. When set, the adapter has
+    #: stripped every answer recipe (see :meth:`as_focused`), so the
+    #: dialog renders readably — disabled options with the cause — and
+    #: the answer endpoint's own ``no_commit_key`` refusal keeps it
+    #: unanswerable server-side.
+    feedback_focused: str = ""
+
+    def as_focused(self, cause: str) -> "StructuredDialog":
+        """The focused-feedback twin of this dialog: readable, disabled,
+        unanswerable.
+
+        Labels, descriptions and checkbox states survive (the PWA
+        renders the options with the stated cause); everything that
+        could fire a keystroke does not — the options' ``keys`` and
+        ``free_text``, the walk's ``nav_keys``/``commit_keys`` and the
+        pointer ``selected``. The fingerprint is untouched: the region
+        bytes did not change, only the operator's ability to answer.
+        """
+        from dataclasses import replace
+
+        if not cause:
+            return self
+        return replace(
+            self,
+            feedback_focused=cause,
+            options=tuple(
+                replace(option, keys=(), free_text=False)
+                for option in self.options
+            ),
+            nav_keys=(),
+            commit_keys=(),
+            selected=None,
+        )
 
     def payload(self) -> dict:
         """The /view shape: everything the PWA renders, nothing it may
@@ -182,6 +218,14 @@ class StructuredDialog:
                     }
                 }
                 if self.adjust_verb
+                else {}
+            ),
+            # Additive on purpose (PN-21 S2): the focused-feedback cause
+            # rides along ONLY on dialogs whose keyboard a notes field
+            # owns — every payload without it keeps its exact shape.
+            **(
+                {"feedback": {"focused": True, "cause": self.feedback_focused}}
+                if self.feedback_focused
                 else {}
             ),
             "hint": self.hint,

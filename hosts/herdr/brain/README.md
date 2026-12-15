@@ -346,10 +346,15 @@ curl -s "localhost:8741/history?pane_id=w1:p2&limit=60"
 #     "turns":[{"role":"user","text":"…UNCLIPPED…","created_at":"…"},…],
 #     "reason":null,"cursor":"<opaque>","has_more":true,"limit":60}
 # The WHOLE transcript, one page at a time: newest-first windows walking
-# older via the opaque cursor (each page is chronological inside). Turns
-# arrive unclipped; limit is bounded to [1,200]; a malformed cursor
-# degrades to the newest page. An agent with no readable history answers
-# {"turns":[],"reason":"no-session"} — never a 500.
+# older via the opaque cursor (each page is chronological inside). The
+# cursor keys each page on the served-turn boundary (a content digest
+# plus the served count, PN-21): a transcript that GROWS between page
+# fetches never re-serves boundary turns, server-side — no reliance on
+# any client trim. Turns arrive unclipped; limit is bounded to [1,200];
+# a malformed or legacy cursor pages by its offset arithmetic today and
+# a vanished boundary degrades to the newest page. An agent with no
+# readable history answers {"turns":[],"reason":"no-session"} — never a
+# 500.
 
 curl -s "localhost:8741/pane/w1:p2/mirror?lines=40"
 # → {"pane_id":"w1:p2","agent":"opencode","status":"working",
@@ -790,10 +795,17 @@ pointer walk (one arrow, a re-read, only then the commit). Every attempt is
 audited as `pane.dialog.answer`, and the route is device-gated like every
 other write.
 
-Dialogs the recognizers deliberately do NOT trust — a notes field that owns
-the keyboard, a parked card that swallows digits, pi's multi-select — come
-back as `"unread": true` and the PWA shows the explicit **"No puedo leer
-este diálogo"** card with the manual key pad as the way out. A blocked
+Dialogs the recognizers deliberately do NOT trust — a parked card that
+swallows digits, pi's multi-select — come back as `"unread": true` and the
+PWA shows the explicit **"No puedo leer este diálogo"** card with the manual
+key pad as the way out. A notes field that owns the keyboard rides the
+additive **`feedback.focused`** state instead (PN-21): the dialog stays
+readable, the payload states the cause (`"feedback":{"focused":true,
+"cause":"notes_own_keyboard"}`) and carries NO answer recipes, so the PWA
+renders every option **disabled** under the stated cause line and the
+answer endpoint's own refusal keeps it unanswerable server-side — close the
+notes field in the terminal and the same dialog turns answerable again. A
+state the recognizer cannot classify keeps the unread card. A blocked
 screen no recognizer claimed at all keeps the pre-existing state (the
 legacy preview or the plain blocked/unknown pending notice, always the key
 pad) and `/view` carries no `structured` field for it: the field is
@@ -806,14 +818,14 @@ key pad):
 | Harness | Recognized dialogs | Recipe |
 |---|---|---|
 | claude | select, permission, trust, wizard steps | digit (+`enter` on select family) |
-| codex | folder trust, exec approval, `request_user_input` | digit alone (notes state → unread) |
+| codex | folder trust, exec approval, `request_user_input` | digit alone (notes state → focused) |
 | grok | radio ask, permission card | digit alone (parked → unread) |
 | pi / omp | the Ask box (single select) | pointer walk (multi-select → unread) |
 | opencode (1.x) | question bar, permission pill | digit alone / walk |
 | opencode2 (2.x) | question bar (session_v2 generation) | digit alone |
 | antigravity (agy) | pointed numbered lists | pointer walk (no digit verified) |
 | kiro | approval panel, workspace trust | pointer walk (`Always …` rows never buttons) |
-| muse | approval, single/multi select, trust | digit (jump) + `enter`; trust digit alone |
+| muse | approval, single/multi select, trust | digit (jump) + `enter`; trust digit alone (open note row → focused) |
 | cursor | none (dialogs replace the input box and no recipe is verified) | unread card + key pad |
 
 Rows that PERSIST a rule (codex/grok "don't ask again", kiro "Always
@@ -1023,6 +1035,19 @@ verified reply path; both guards stand). A `[[keys]]` row may set
 second, and a server `409 confirmation_required` re-arms it. Rows
 without the markings load and behave exactly as before, and the dock
 renders marked rows with an honest badge and title.
+
+**Command palette (PN-21).** Typing `/` as the first character of the
+composer opens the palette over the SAME rows the dock renders — it
+reads the dock's own model (the boot `/operator/config` fetch stays the
+only source; never a second fetch) — each entry showing its description
+(a quick reply's text, a command's line, a preset's keys). Typing
+filters (accent- and case-insensitive), ↑/↓ move, Enter picks, and a
+pick dispatches through the dock's own paths: a complete command sends
+through the verified reply path (destructive guard and markings
+included), an argument-hint command (trailing space) only fills the
+composer. Escape, the transparent backdrop, or erasing the leading `/`
+dismiss it with ZERO sends; entries are TEXT nodes with honest ≥44 px
+touch targets, and every chrome string exists in `es` and `en`.
 
 Routes (the launcher/key shapes are a frozen contract for the PWA):
 

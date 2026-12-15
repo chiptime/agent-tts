@@ -1159,3 +1159,92 @@ test("statusFor: a string-detail 409 keeps the changed line; 422 and 502 paths u
   assert.ok(/teclado/.test(Dialogs.statusFor({ status: 422 }, ["A"])));
   assert.ok(/teclado/.test(Dialogs.statusFor({ status: 502 }, ["A"])));
 });
+
+/* ---- PN-21 S2: feedback.focused — disabled options with a cause ---- */
+
+const FOCUSED_WIZARD = {
+  agent: "codex",
+  kind: "wizard_step",
+  wizard: { step: 1, steps: 1 },
+  feedback: { focused: true, cause: "notes_own_keyboard" },
+  question: "Tabs or spaces?",
+  options: [
+    { label: "Tabs (Recommended)", description: "Indent code with tab characters." },
+    { label: "Spaces", description: "Indent code with space characters." },
+  ],
+  fingerprint: "fpnotes",
+  recipe: "walk",
+};
+
+test("focusedFeedbackOf: the focused cause only on focused dialogs", () => {
+  assert.deepEqual(
+    Dialogs.focusedFeedbackOf(FOCUSED_WIZARD),
+    { cause: "notes_own_keyboard",
+      note: "El campo de notas del agente tiene el foco: ningún botón puede responder con seguridad." });
+  /* Absent field, unread card, not-focused, junk: all null. */
+  assert.equal(Dialogs.focusedFeedbackOf(STRUCTURED), null);
+  assert.equal(Dialogs.focusedFeedbackOf(
+    { unread: true, agent: "codex",
+      feedback: { focused: true, cause: "x" } }), null);
+  assert.equal(Dialogs.focusedFeedbackOf(
+    Object.assign({}, STRUCTURED,
+      { feedback: { focused: false, cause: "x" } })), null);
+  assert.equal(Dialogs.focusedFeedbackOf(null), null);
+  /* An unknown cause key still counts as focused; the note falls
+   * back to the built-in line. */
+  assert.deepEqual(
+    Dialogs.focusedFeedbackOf(
+      Object.assign({}, FOCUSED_WIZARD,
+        { feedback: { focused: true, cause: "mystery" } })).cause,
+    "mystery");
+});
+
+test("focusedFeedbackOf: the cause key translates through the page language", () => {
+  Dialogs.useTranslator(function (key) {
+    return key === "dialogs.focused_notes_own_keyboard"
+      ? "The agent's notes field has focus; no button can answer safely."
+      : key;
+  });
+  assert.equal(
+    Dialogs.focusedFeedbackOf(FOCUSED_WIZARD).note,
+    "The agent's notes field has focus; no button can answer safely.");
+  Dialogs.useTranslator(null);
+});
+
+test("wizardOf: a focused wizard payload is never a wizard", () => {
+  assert.equal(Dialogs.wizardOf(FOCUSED_WIZARD), null);
+});
+
+test("wizard: an idle machine never captures a focused payload", () => {
+  const wizard = Dialogs.wizardSession(recordingSend());
+  wizard.feed(FOCUSED_WIZARD, "w1:p3");
+
+  assert.equal(wizard.view().mode, "idle");
+  assert.equal(wizard.pick(0), false);
+});
+
+test("wizard: a focused payload mid-capture aborts honestly, nothing posts", async () => {
+  const send = recordingSend();
+  const wizard = Dialogs.wizardSession(send);
+  wizard.feed(WIZARD_STEP1, "w1:p3");
+  wizard.pick(1);
+
+  /* The notes box opened while the operator was deciding. */
+  wizard.feed(Object.assign({}, FOCUSED_WIZARD,
+    { wizard: { step: 1, steps: 2 }, fingerprint: "fpnotes" }), "w1:p3");
+
+  assert.equal(wizard.view().mode, "aborted");
+  assert.equal(send.calls.length, 0);
+});
+
+test("wizard: pick/toggle/setText refuse a focused capture", () => {
+  const wizard = Dialogs.wizardSession(recordingSend());
+  wizard.feed(WIZARD_STEP1, "w1:p3");
+  /* Force the capture's own dialog into the focused state (the belt
+   * behind the feed seam: the machine aborts before a focused payload
+   * can normally be captured). */
+  wizard.view().structured.feedback = { focused: true, cause: "notes_own_keyboard" };
+
+  assert.equal(wizard.pick(0), false);
+  assert.equal(wizard.pickedIndex(), null);
+});

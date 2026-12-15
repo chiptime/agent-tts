@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from .secrets_mask import mask_text
 from .transcripts import Turn
@@ -36,31 +37,69 @@ def clamp_limit(raw: int) -> int:
     return max(1, min(value, HISTORY_MAX_LIMIT))
 
 
-def encode_cursor(offset: int) -> str:
-    """Opaque cursor: turns already served, newest-first."""
-    payload = json.dumps({"v": 1, "o": max(0, int(offset))}, separators=(",", ":"))
+def _boundary_hash(turn: Turn) -> str:
+    """The served-edge digest (PN-21 S3): role, text and the turn's own
+    millisecond timestamp — content, not position, so a transcript that
+    grows at the newest end never moves the edge. Two turns of the same
+    shape can only collide inside one millisecond."""
+    created = turn.created_at.isoformat() if turn.created_at else ""
+    material = "\0".join((turn.role, turn.text, created)).encode("utf-8")
+    return hashlib.sha256(material).hexdigest()[:16]
+
+
+def encode_cursor(offset: int, boundary: Optional[Turn] = None) -> str:
+    """Opaque cursor. Without a boundary: the v1 token — turns already
+    served, newest-first. With one (PN-21 S3): the v2 token — the same
+    served count plus the OLDEST-served turn's digest, so the next
+    fetch locates the served edge by content and a transcript that
+    grew re-serves nothing. The token stays opaque and versioned."""
+    if boundary is None:
+        payload = json.dumps({"v": 1, "o": max(0, int(offset))}, separators=(",", ":"))
+    else:
+        payload = json.dumps(
+            {"v": 2, "o": max(0, int(offset)), "h": _boundary_hash(boundary)},
+            separators=(",", ":"),
+        )
     return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
 
 
-def decode_cursor(token: Optional[str]) -> int:
-    """Turn offset carried by ``token``; 0 for absent or malformed tokens.
-
-    A malformed cursor degrades to the newest page rather than erroring:
-    the miss costs one re-render, never a dead history view.
-    """
+def decode_cursor_kind(token: Optional[str]) -> Tuple[str, ...]:
+    """The cursor's kind for routing: ``("v1", offset)``, ``("v2",
+    offset, digest)`` or ``("bad", 0)``. Absent, malformed, wrong
+    version or a negative/non-int offset all degrade to ``bad`` — the
+    caller serves the newest page, exactly today's behavior."""
     if not token:
-        return 0
+        return ("bad", 0)
     try:
         padded = token + "=" * (-len(token) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
     except (ValueError, binascii.Error, json.JSONDecodeError):
-        return 0
-    if not isinstance(payload, dict) or payload.get("v") != 1:
-        return 0
+        return ("bad", 0)
+    if not isinstance(payload, dict):
+        return ("bad", 0)
     offset = payload.get("o")
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
-        return 0
-    return offset
+        return ("bad", 0)
+    version = payload.get("v")
+    if version == 1:
+        return ("v1", offset)
+    if version == 2:
+        digest = payload.get("h")
+        if not isinstance(digest, str) or not digest:
+            return ("bad", 0)
+        return ("v2", offset, digest)
+    return ("bad", 0)
+
+
+def decode_cursor(token: Optional[str]) -> int:
+    """Turn offset carried by a LEGACY v1 ``token``; 0 for absent,
+    malformed or non-v1 tokens.
+
+    A malformed cursor degrades to the newest page rather than erroring:
+    the miss costs one re-render, never a dead history view. v1 tokens
+    keep answering today's exact arithmetic (PN-21 S3 differential)."""
+    kind = decode_cursor_kind(token)
+    return kind[1] if kind[0] == "v1" else 0
 
 
 def _turn_dict(turn: Turn) -> dict:
@@ -70,6 +109,88 @@ def _turn_dict(turn: Turn) -> dict:
         # rewrites a byte.
         "text": mask_text(turn.text),
         "created_at": turn.created_at.isoformat() if turn.created_at else None,
+    }
+
+
+def _read_boundary_page(
+    reader: object,
+    session_id: str,
+    bounded: int,
+    offset: int,
+    digest: str,
+) -> Optional[dict]:
+    """The boundary-keyed page (PN-21 S3): locate the served edge BY
+    CONTENT and serve strictly older turns.
+
+    ``offset`` is the served count at issue time — the probe HINT. One
+    probe read of ``2*bounded+1`` turns, positioned one page below the
+    hint, brackets the stable edge (one page below and one above it),
+    so the at-rest case costs ONE read: the extra turn answers
+    ``has_more`` without a second pass. Growth since the last page
+    shifts the edge toward the newest end by the same amount, still
+    inside the window; a bigger shift, a compacted store or a vanished
+    turn answers ``None`` — the caller degrades to the newest page.
+
+    First match wins scanning newest-first: the ms timestamps keep a
+    same-text twin from matching twice, so the first match IS the edge.
+    """
+    probe_skip = max(0, offset - bounded)
+    window: List[Turn] = reader.read(session_id, 2 * bounded + 1, skip_newest=probe_skip)
+    if not window:
+        return None
+
+    edge_at = None
+    for index in range(len(window) - 1, -1, -1):
+        if _boundary_hash(window[index]) == digest:
+            edge_at = index
+            break
+    if edge_at is None:
+        return None
+
+    # The page: the bounded turns immediately OLDER than the edge, in
+    # chronological order (the window is chronological; its tail is the
+    # newest turn — the edge itself).
+    page_start = max(0, edge_at - bounded)
+    if edge_at >= bounded:
+        page = window[page_start:edge_at]
+        below = window[:page_start]
+        if below:
+            has_more = True
+        else:
+            # The window cannot see past its own oldest turn: one tiny
+            # read settles whether anything lives below the page.
+            rest = reader.read(session_id, 1, skip_newest=probe_skip + len(window))
+            has_more = bool(rest)
+    else:
+        # Growth since the last page lifted the edge toward the newest
+        # end, so the window holds FEWER older turns than one page: one
+        # positioned re-read fetches the edge, the full page below it
+        # and one extra turn for ``has_more``.
+        edge_depth = probe_skip + len(window) - 1 - edge_at
+        re_read = reader.read(session_id, bounded + 2, skip_newest=edge_depth)
+        # The window's tail is its NEWEST turn: the re-read spans the
+        # edge's depth and older, so the edge itself sits at the tail.
+        if not re_read or re_read[-1] != window[edge_at]:
+            return None
+        # The re-read's tail is the edge; the page is the bounded turns
+        # immediately OLDER than it (the head is the probe turn only
+        # when the full span exists).
+        page = re_read[max(0, len(re_read) - 1 - bounded):len(re_read) - 1]
+        # The full request coming back is the probe turn's existence —
+        # anything shorter means the transcript ended below the page.
+        has_more = len(re_read) >= bounded + 2
+    if not page:
+        # The edge sits at the window's very bottom and nothing older
+        # is visible: serve the newest page instead of a stale empty
+        # page that would re-issue the same cursor forever.
+        return None
+    served = offset + len(page)
+    return {
+        "turns": [_turn_dict(turn) for turn in page],
+        "reason": None,
+        "cursor": encode_cursor(served, boundary=page[0]) if has_more else None,
+        "has_more": has_more,
+        "limit": bounded,
     }
 
 
@@ -86,6 +207,13 @@ def read_history_page(
     page itself arrives in chronological order so a client prepends it
     under what it already holds. One extra turn is read past the page to
     answer ``has_more`` without a second pass.
+
+    The cursor the server ISSUES is always the v2 boundary token: the
+    next page locates the served edge by content, so a transcript that
+    grows between fetches re-serves nothing server-side (PN-21 S3) —
+    no reliance on any client trim. Tokens the server did not issue
+    keep today's exact behavior: a legacy v1 token pages by its offset
+    arithmetic; an absent or malformed one degrades to the newest page.
     """
     bounded = clamp_limit(limit)
     if reader is None or not session_id:
@@ -97,7 +225,16 @@ def read_history_page(
             "limit": bounded,
         }
 
-    offset = decode_cursor(cursor)
+    kind = decode_cursor_kind(cursor)
+    if kind[0] == "v2":
+        page = _read_boundary_page(reader, session_id, bounded, kind[1], kind[2])
+        if page is not None:
+            return page
+        # Vanished or out-of-reach boundary: the newest page, one honest
+        # re-render, and the next cursor re-keys from it.
+        kind = ("v1", 0)
+
+    offset = kind[1] if kind[0] == "v1" else 0
     turns: List[Turn] = reader.read(session_id, bounded + 1, skip_newest=offset)
     has_more = len(turns) > bounded
     # The connector returns the window in chronological order, so the
@@ -108,7 +245,11 @@ def read_history_page(
     return {
         "turns": [_turn_dict(turn) for turn in page],
         "reason": None,
-        "cursor": encode_cursor(offset + len(page)) if has_more else None,
+        "cursor": (
+            encode_cursor(offset + len(page), boundary=page[0])
+            if has_more and page
+            else None
+        ),
         "has_more": has_more,
         "limit": bounded,
     }

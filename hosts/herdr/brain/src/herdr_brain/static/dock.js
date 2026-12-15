@@ -392,6 +392,22 @@
           })
           .catch(function () { hide(); return false; });
       },
+
+      /* PN-21: the rendered model, read-only — the command palette's
+       * ONLY source (never a second fetch of the same contract). Null
+       * before the first successful update or when the dock hides. */
+      model: function model() {
+        return current;
+      },
+
+      /* PN-21: run a row exactly as a tap on its dock button would —
+       * the SAME onRow path (verified reply, destructive guard, the
+       * confirm/danger cards, the two-tap arming). The command palette
+       * dispatches every selection through here and never re-derives
+       * an action of its own. An unknown row sends nothing. */
+      activate: function activate(kind, id) {
+        onRow(String(kind || ""), String(id || ""));
+      },
     };
   }
 

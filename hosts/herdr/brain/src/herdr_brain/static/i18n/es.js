@@ -148,6 +148,7 @@
     "dialogs.submit_selection": "Enviar selección",
     "dialogs.none_selected": "Marca al menos una opción antes de enviar.",
     "dialogs.unavailable_checkbox": "Esta casilla no se puede cambiar desde aquí; márcala en el terminal.",
+    "dialogs.focused_notes_own_keyboard": "El campo de notas del agente tiene el foco: ningún botón puede responder con seguridad. Ciérralo primero en el terminal.",
     "dialogs.free_text_placeholder": "Escribe tu respuesta…",
     "dialogs.free_text_send": "Enviar respuesta",
     "dialogs.changed": "El diálogo cambió antes de responder; nada se envió. Mira la pantalla y responde al diálogo nuevo, o usa el teclado.",
@@ -670,6 +671,13 @@
     "dock.cwd_missing": "No se pudo lanzar: falta el directorio de trabajo",
     "dock.launch_failed": "No se pudo lanzar — prueba otra vez",
     "dock.preset_failed": "No se pudo enviar el preset — prueba otra vez",
+
+    /* ---- paleta de comandos (PN-21): la superficie «/» del composer
+     * sobre el catálogo del propio dock. Solo cadenas propias — las
+     * etiquetas y comandos del operador viajan verbatim como datos. ---- */
+    "palette.launch_desc": "Lanza un programa en el terminal",
+    "palette.empty": "Sin comandos que coincidan",
+    "palette.aria": "Paleta de comandos",
 
     /* ---- calls history (T5) ---- */
     "calls.title": "Llamadas",
