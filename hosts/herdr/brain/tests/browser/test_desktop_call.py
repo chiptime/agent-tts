@@ -147,6 +147,10 @@ def make_route(
             # Held Claude hook permissions (f7e S3): the 5s-beat poll of
             # the global hold card; nothing held keeps it hidden.
             return route.fulfill(json={"pending": []})
+        if method == "GET" and path == "/state" and not query:
+            # PN-09 S1: opening the conversation sheet refetches /state for
+            # the mux note; no `mux` key keeps the older-server stance.
+            return route.fulfill(json={"active": False})
         if method == "GET" and path == "/session/roots" and not query:
             return route.fulfill(json={"roots": [], "recents": [], "spaces": [],
                                        "harnesses": [], "mux": {"name": "herdr", "children": ["herdr"]}})

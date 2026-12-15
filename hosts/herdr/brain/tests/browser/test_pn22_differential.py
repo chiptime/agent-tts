@@ -95,6 +95,18 @@ CALLS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _require_base_revision():
+    """The differential reads the PN-22 base tree from git history, which a
+    shallow CI checkout does not carry: skip there, run on any full clone."""
+    probe = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "cat-file", "-e", f"{BASE_REV}^{{commit}}"],
+        capture_output=True,
+    )
+    if probe.returncode != 0:
+        pytest.skip(f"base revision {BASE_REV} is not in this checkout (shallow clone)")
+
+
 def _materialise_base(tmp: Path) -> Path:
     """Every served static file at BASE_REV, under the pytest temp dir."""
     base = tmp / "base-static"
@@ -116,7 +128,7 @@ def _materialise_base(tmp: Path) -> Path:
 
 
 SESSION_ID_RE = re.compile(r"s-[a-z0-9]{8}-[a-z0-9]{8}")
-CLOCK_RE = re.compile(r"\b\d{2}:\d{2}:\d{2}\b")
+CLOCK_RE = re.compile(r"\b\d{1,2}:\d{2}:\d{2}\b")
 
 
 def _normalise(text: str) -> str:
