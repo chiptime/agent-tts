@@ -476,6 +476,21 @@ end-to-end encrypted to each subscribed phone (RFC 8291 payloads and RFC
   pane handled inside the window never reaches the phone; once delivered,
   the slot retracts (`Resuelto`) or is replaced by whoever still needs you.
   A blocked notification carries the **blocking question** as its body.
+- **Visible tab, no toast (PN-08)**: while a PWA window is visible AND
+  focused, the service worker skips the system notification — the in-app
+  UI already shows the event one screen away from where you are looking
+  (Chrome's `userVisibleOnly` fallback never fires while a visible page
+  exists). Hidden, unfocused or absent windows get the notification
+  exactly as before; both states are pinned by tests.
+- **Per-kind mutes (PN-08)**: Ajustes → **Avisos push → Qué notificar**
+  has one switch per notification kind (blocked / error / finished /
+  resolved / approvals / context cache / the three send trackers), all
+  ON by default — a device that never touches them behaves exactly as
+  before. Mutes live in the page's localStorage and ride a
+  `push-prefs` message to the service worker, which keeps them in its
+  own `brain-push-prefs` cache across worker restarts and applies them
+  **without any credential**. Unknown kinds and corrupt preferences
+  degrade to visible, never to silence.
 - **Prompt-cache warning**: a pane idle too long gets one heads-up before
   its hot context dies (5 min TTL, 1 min margin), once per idle period.
   The watcher's poll supplies the activity estimate — no second timer.

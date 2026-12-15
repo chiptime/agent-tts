@@ -525,6 +525,17 @@
     "push.test_none": "No se envió nada — ¿hay otro dispositivo suscrito?",
     "push.test_failed": "La prueba no llegó al brain — sin conexión",
     "push.gate_gone": "Esa aprobación ya no está activa — quizá fue resuelta o caducó.",
+    "push.prefs_title": "Qué notificar",
+    "push.prefs_hint": "Los cambios se aplican en este dispositivo.",
+    "push.kind_blocked": "Bloqueado",
+    "push.kind_error": "Error",
+    "push.kind_done": "Terminó",
+    "push.kind_cleared": "Resuelto",
+    "push.kind_gate": "Aprobaciones",
+    "push.kind_cache-warn": "Caché del contexto",
+    "push.kind_send-error": "Envío fallido",
+    "push.kind_send-no_start": "Envío sin arrancar",
+    "push.kind_send-stalled": "Envío colgado",
 
     /* ---- status cards (POST-08): cuotas de IA + carga del host ---- */
     "quotas.title": "Cuotas de IA",

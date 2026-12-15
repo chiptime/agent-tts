@@ -525,6 +525,17 @@
     "push.test_none": "Nothing was sent — is another device subscribed?",
     "push.test_failed": "The test never reached the brain — no connection",
     "push.gate_gone": "That approval is no longer active — it was probably resolved or expired.",
+    "push.prefs_title": "What to notify",
+    "push.prefs_hint": "Changes apply on this device.",
+    "push.kind_blocked": "Blocked",
+    "push.kind_error": "Error",
+    "push.kind_done": "Finished",
+    "push.kind_cleared": "Resolved",
+    "push.kind_gate": "Approvals",
+    "push.kind_cache-warn": "Context cache",
+    "push.kind_send-error": "Send failed",
+    "push.kind_send-no_start": "Send never started",
+    "push.kind_send-stalled": "Send stalled",
 
     /* ---- status cards (POST-08): AI quotas + host load ---- */
     "quotas.title": "AI quotas",

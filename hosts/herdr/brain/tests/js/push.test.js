@@ -410,3 +410,113 @@ test("denied permission never mutates an existing subscription or the server", a
   assert.equal(made.registration.calls.subscribe.length, 0);
   assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key"]);
 });
+
+/* ---- PN-08 S3: per-kind switches ----
+ * The card gains one switch per notification kind (done muteable alone,
+ * every kind ON by default). Preferences live in the page's localStorage
+ * and ride a {type:"push-prefs"} message to the service worker — which
+ * applies them WITHOUT any credential. */
+
+function makeStorage(initial) {
+  const store = Object.assign({}, initial);
+  return {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    _dump: store,
+  };
+}
+
+function findToggles(root) {
+  const found = {};
+  const walk = (node) => {
+    for (const child of node.children || []) {
+      const kind = child.attributes["data-kind"];
+      if (child.attributes["class"] === "push-kind-toggle" && kind) found[kind] = child;
+      walk(child);
+    }
+  };
+  walk(root);
+  return found;
+}
+
+function makePrefsUI(storage) {
+  const posted = [];
+  const made = makeUI({
+    storage: storage || makeStorage(),
+    getRegistration: () => Promise.resolve({
+      active: { postMessage: (msg) => posted.push(msg) },
+    }),
+  });
+  return { made, posted };
+}
+
+test("the card renders one switch per kind, every kind ON by default", async () => {
+  const { made } = makePrefsUI();
+  made.http.responder.queue = [{ status: 200, json: { enabled: true, public_key: "PUBKEY" } }];
+  await made.ui.refresh();
+  const toggles = findToggles(made.doc.getElementById("push-box"));
+  assert.deepEqual(Object.keys(toggles).sort(), [
+    "blocked", "cache-warn", "cleared", "done", "error",
+    "gate", "send-error", "send-no_start", "send-stalled",
+  ]);
+  for (const kind of Object.keys(toggles)) {
+    assert.equal(toggles[kind].checked, true, kind + " defaults on");
+  }
+});
+
+test("without server keys there is nothing to mute — no switches", async () => {
+  const { made } = makePrefsUI();
+  made.http.responder.queue = [{ status: 200, json: { enabled: false, public_key: null } }];
+  await made.ui.refresh();
+  const root = made.doc.getElementById("push-box");
+  assert.deepEqual(Object.keys(findToggles(root)), []);
+});
+
+test("muting done persists locally and tells the service worker, cred-free", async () => {
+  const storage = makeStorage();
+  const { made, posted } = makePrefsUI(storage);
+  made.http.responder.queue = [{ status: 200, json: { enabled: true, public_key: "PUBKEY" } }];
+  await made.ui.refresh();
+  const toggles = findToggles(made.doc.getElementById("push-box"));
+  toggles.done.checked = false;
+  toggles.done.dispatch("change", {});
+  await new Promise((resolve) => setImmediate(resolve));  // the worker post rides a tick
+
+  const saved = JSON.parse(storage.getItem("herdr-push-prefs"));
+  assert.deepEqual(saved, { kinds: { done: false } });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].type, "push-prefs");
+  assert.deepEqual(posted[0].prefs, { kinds: { done: false } });
+});
+
+test("stored mutes survive a reload: the card renders them unchecked", async () => {
+  const storage = makeStorage({ "herdr-push-prefs": JSON.stringify({ kinds: { done: false } }) });
+  const { made } = makePrefsUI(storage);
+  made.http.responder.queue = [{ status: 200, json: { enabled: true, public_key: "PUBKEY" } }];
+  await made.ui.refresh();
+  const toggles = findToggles(made.doc.getElementById("push-box"));
+  assert.equal(toggles.done.checked, false);
+  assert.equal(toggles.blocked.checked, true);
+});
+
+test("a corrupt stored preference degrades to every kind on", async () => {
+  const storage = makeStorage({ "herdr-push-prefs": "{not json" });
+  const { made } = makePrefsUI(storage);
+  made.http.responder.queue = [{ status: 200, json: { enabled: true, public_key: "PUBKEY" } }];
+  await made.ui.refresh();
+  const toggles = findToggles(made.doc.getElementById("push-box"));
+  assert.equal(toggles.done.checked, true);
+});
+
+test("re-enabling done clears its mute entry and keeps others", async () => {
+  const storage = makeStorage({ "herdr-push-prefs": JSON.stringify({ kinds: { done: false, cleared: false } }) });
+  const { made, posted } = makePrefsUI(storage);
+  made.http.responder.queue = [{ status: 200, json: { enabled: true, public_key: "PUBKEY" } }];
+  await made.ui.refresh();
+  const toggles = findToggles(made.doc.getElementById("push-box"));
+  toggles.done.checked = true;
+  toggles.done.dispatch("change", {});
+  await new Promise((resolve) => setImmediate(resolve));  // the worker post rides a tick
+  assert.deepEqual(JSON.parse(storage.getItem("herdr-push-prefs")), { kinds: { cleared: false } });
+  assert.deepEqual(posted[0].prefs, { kinds: { cleared: false } });
+});
