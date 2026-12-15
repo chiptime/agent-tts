@@ -476,7 +476,9 @@ self.addEventListener("push", function (event) {
 self.addEventListener("notificationclick", function (event) {
   var plan = clickPlan(event);
   event.notification.close();
-  event.waitUntil(focusOrOpen(plan.url, plan.paneId || null, plan.gateId || null));
+  event.waitUntil(
+    focusOrOpen(plan.url, plan.paneId || null, plan.gateId || null,
+      plan.hostId || null));
 });
 
 /* Focus wins; a focused window keeps its URL — the pane switch rides a
@@ -484,8 +486,11 @@ self.addEventListener("notificationclick", function (event) {
  * brain-open-gate message (both are page-side CARD opens; neither ever
  * approves anything — a reload would drop the live call state for a
  * mere switch). Only a NEW window navigates to the deep link the plan
- * carries. */
-function focusOrOpen(url, paneId, gateId) {
+ * carries. PN-43 S1: a relayed tap also names its machine — the message
+ * carries hostId additively so the page can verify the host exactly
+ * like the boot deep link does; a payload without host posts exactly
+ * the pre-PN-43 message. */
+function focusOrOpen(url, paneId, gateId, hostId) {
   return self.clients.matchAll({ type: "window", includeUncontrolled: true })
     .then(function (windows) {
       for (var i = 0; i < windows.length; i++) {
@@ -494,7 +499,9 @@ function focusOrOpen(url, paneId, gateId) {
           if (client.url && client.url.indexOf("/?gate=") !== -1) continue;
           if (paneId && client.postMessage) {
             try {
-              client.postMessage({ type: "brain-open-pane", paneId: paneId });
+              var msg = { type: "brain-open-pane", paneId: paneId };
+              if (hostId) msg.hostId = hostId;
+              client.postMessage(msg);
             } catch (err) { /* best effort: the focus still happens */ }
           }
           if (gateId && client.postMessage) {
@@ -515,6 +522,7 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     pushNotificationOptions: pushNotificationOptions,
     clickPlan: clickPlan,
+    focusOrOpen: focusOrOpen,
     shellFromIndex: shellFromIndex,
     cacheName: cacheName,
     fetchPlan: fetchPlan,
