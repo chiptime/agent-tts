@@ -83,6 +83,14 @@ def test_installed_shell_mounts_calls_when_offline(browser):
                 sw.addEventListener('controllerchange', check);
                 check();
             })""")
+            # Runtime-filled shell assets (/confirm.js is injected by app.js
+            # and absent from the rendered index) only enter the worker's
+            # cache once it CONTROLS a boot: on this registering load the
+            # boot-time injection request bypasses the claim-late worker,
+            # so nothing filled it yet. One extra ONLINE reload lets the
+            # controlling worker fill /confirm.js (network-first); offline,
+            # that cached copy is the fallback (PN-36b).
+            page.reload(wait_until="load")
             calls = page.locator("#calls-container")
             expect(calls.locator(".calls-empty:not(.hidden)")).to_have_count(1)
             expect(page.locator("#offline-banner")).to_be_hidden()
