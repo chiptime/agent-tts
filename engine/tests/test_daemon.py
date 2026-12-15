@@ -134,6 +134,73 @@ def _play_async(d: Daemon, payload: dict):
     return box, t
 
 
+# PN-39 (S3) true-hang budget: a blocking play parks on ``waiter.event.wait()``
+# (daemon.py), which has no timeout of its own. Every finalize path releases
+# it (worker finally, watchdog cut at the 30 s default wedged timeout,
+# shutdown refusal), so a healthy reply lands in seconds. This budget is
+# deliberately >2x the watchdog so it can only ever trip on a true hang
+# (kernel-level stall on a CI runner), never on a slow machine — and when it
+# trips it fails LOUD with the queue state instead of hanging CI forever.
+PLAY_TRUE_HANG_BUDGET_SEC = 60.0
+
+
+def _handle_command_bounded(d: Daemon, command: str, budget: float = PLAY_TRUE_HANG_BUDGET_SEC) -> str:
+    """One ``d.handle_command(...)`` off the main thread, bounded (PN-39 S3)."""
+
+    def call():
+        return d.handle_command(command)
+
+    box = []
+
+    def run():
+        box.append(call())
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout=budget)
+    if t.is_alive():
+        snap = d.queue_manager.snapshot()
+        raise AssertionError(
+            f"daemon command {command.split(maxsplit=1)[0]!r} never replied within "
+            f"{budget:.0f}s (true-hang bound; a wedged item is cut by the watchdog "
+            f"at the daemon's wedged timeout, so only a real hang trips this). "
+            f"queue_len={snap.queue_len} active={'yes' if snap.active else 'no'} "
+            f"failed_count={snap.failed_count} wedged_count={snap.wedged_count} "
+            f"last_error={snap.last_error!r} "
+            f"failed={[(v.id, v.error) for v in snap.failed]}"
+        )
+    return box[0]
+
+
+def _send_play_bounded(payload: dict, socket_path: str, budget: float = PLAY_TRUE_HANG_BUDGET_SEC):
+    """One blocking ``send_play`` off the main thread, bounded (PN-39 S3).
+
+    ``send_play`` reads the reply with no socket timeout by design
+    (blocking play semantics); this wrapper only bounds the TEST's wait
+    and turns a forever-hang into a loud failure.
+    """
+    from agent_tts.daemon import send_play
+
+    def call():
+        return send_play(payload, socket_path=socket_path)
+
+    box = []
+
+    def run():
+        box.append(call())
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout=budget)
+    if t.is_alive():
+        raise AssertionError(
+            f"send_play never replied within {budget:.0f}s (true-hang bound, PN-39): "
+            "the daemon-side play never finalized; see the queue snapshot in the "
+            "daemon's stderr trace lines"
+        )
+    return box[0]
+
+
 def _wait_session_registered(d: Daemon, timeout_sec: float = 5.0) -> None:
     deadline = time.monotonic() + timeout_sec
     while time.monotonic() < deadline:
@@ -223,8 +290,9 @@ def test_status_during_playback_extends_session_status_with_uptime(channel, monk
 def test_play_runs_pipeline_and_replies_done(channel, monkeypatch):
     d = _start_daemon(channel, monkeypatch)
     try:
-        reply = d.handle_command(
-            "play " + json.dumps({"text": "hola mundo", "voice": "elvira", "rate": "+20%"})
+        reply = _handle_command_bounded(
+            d,
+            "play " + json.dumps({"text": "hola mundo", "voice": "elvira", "rate": "+20%"}),
         )
         assert reply == "status=done"
         # The cached engine served the synthesis with the payload options.
@@ -255,7 +323,7 @@ def test_play_failure_replies_err(channel, monkeypatch):
         raise RuntimeError("synthesis exploded")
 
     with mock.patch.object(d._cli, "_play_speech", side_effect=failing_speech):
-        reply = d.handle_command("play " + json.dumps({"text": "boom"}))
+        reply = _handle_command_bounded(d, "play " + json.dumps({"text": "boom"}))
     assert reply == "ok=false error=synthesis exploded"
     with d._lock:
         assert d.active_session is None
@@ -273,8 +341,9 @@ def test_play_no_play_mode_synthesizes_without_session(channel, monkeypatch):
         return real_build(playback, label, **kwargs)
 
     with mock.patch.object(d._cli, "_build_playback_session", side_effect=recording_build):
-        reply = d.handle_command(
-            "play " + json.dumps({"text": "solo síntesis", "no_play": True, "provider": "edge"})
+        reply = _handle_command_bounded(
+            d,
+            "play " + json.dumps({"text": "solo síntesis", "no_play": True, "provider": "edge"}),
         )
     assert reply == "status=done"
     assert builds == []  # no playback session is built in no-play mode
@@ -304,7 +373,7 @@ def test_play_with_file_plays_through_session(channel, monkeypatch, tmp_path):
 
     monkeypatch.setattr(AudioSession, "play", recording_play)
     try:
-        reply = d.handle_command("play " + json.dumps({"file": str(wav_path)}))
+        reply = _handle_command_bounded(d, "play " + json.dumps({"file": str(wav_path)}))
         assert reply == "status=done"
         # miniaudio.decode converts to its standard format (44.1 kHz
         # stereo): assert the 0.1 s duration survived, not a frame count.
@@ -353,7 +422,7 @@ def test_play_file_with_unavailable_remote_target_falls_back_to_local(
 
     monkeypatch.setattr(AudioSession, "play", recording_play)
     try:
-        reply = d.handle_command("play " + json.dumps({"file": wav_path}))
+        reply = _handle_command_bounded(d, "play " + json.dumps({"file": wav_path}))
         assert reply == "status=done"
         # The local session carried the audio, not a remote one.
         assert played == ["AudioSession"]
@@ -391,10 +460,8 @@ def test_large_play_payload_round_trips_through_the_channel(channel, monkeypatch
     """A >= 1 MB delegated play crosses the socket complete, not truncated."""
     d = _start_daemon(channel, monkeypatch)
     try:
-        from agent_tts.daemon import send_play
-
         big_text = "a" * (1024 * 1024)
-        reply = send_play({"text": big_text, "no_play": True}, socket_path=channel["sock"])
+        reply = _send_play_bounded({"text": big_text, "no_play": True}, socket_path=channel["sock"])
         assert reply == "status=done"
         # The daemon synthesized the FULL text: framing did not drop bytes.
         assert d._test_engine.calls and d._test_engine.calls[0]["text"] == big_text
@@ -477,7 +544,9 @@ def test_no_play_request_does_not_displace_active_playback(channel, monkeypatch)
 
         # A synthesis-only request while audio plays must not orphan the
         # active session's control: active_session is not clobbered.
-        assert d.handle_command("play " + json.dumps({"text": "solo texto", "no_play": True})) == "status=done"
+        assert _handle_command_bounded(
+            d, "play " + json.dumps({"text": "solo texto", "no_play": True})
+        ) == "status=done"
 
         # stop still controls the ORIGINAL playback; it cannot lie.
         ipc.send_ipc_command("stop", socket_path=channel["sock"])
@@ -752,7 +821,8 @@ def test_play_winhost_endpoint_crosses_ipc_boundary(channel, monkeypatch):
 
     try:
         with mock.patch.object(d._cli, "_build_playback_session", side_effect=recording_build):
-            d.handle_command(
+            _handle_command_bounded(
+                d,
                 "play "
                 + json.dumps(
                     {
@@ -762,10 +832,11 @@ def test_play_winhost_endpoint_crosses_ipc_boundary(channel, monkeypatch):
                         "winhost_port": 7799,
                         "no_play": False,
                     }
-                )
+                ),
             )
-            d.handle_command(
-                "play " + json.dumps({"text": "sin endpoint", "playback": "local"})
+            _handle_command_bounded(
+                d,
+                "play " + json.dumps({"text": "sin endpoint", "playback": "local"}),
             )
         # The daemon passed the client's winhost endpoint into session
         # construction as an env overlay the remote session resolves
@@ -798,10 +869,10 @@ def test_playback_target_resolved_at_startup_from_env(channel, monkeypatch):
 
     with mock.patch.object(d._cli, "_build_playback_session", side_effect=fake_build):
         # No explicit target in the payload: the startup target applies.
-        d.handle_command("play " + json.dumps({"text": "uno"}))
+        _handle_command_bounded(d, "play " + json.dumps({"text": "uno"}))
         assert builds == ["winhost"]
         # An event can force the target (RF-AT-04-6).
-        d.handle_command("play " + json.dumps({"text": "dos", "playback": "local"}))
+        _handle_command_bounded(d, "play " + json.dumps({"text": "dos", "playback": "local"}))
         assert builds == ["winhost", "local"]
     _stop_daemon(d)
 
@@ -1193,8 +1264,8 @@ def test_play_file_releases_decoded_pcm_after_buffer_load(channel, monkeypatch, 
 def test_daemon_reuses_warm_engine_across_plays(channel, monkeypatch):
     d = _start_daemon(channel, monkeypatch)
     try:
-        d.handle_command("play " + json.dumps({"text": "primera"}))
-        d.handle_command("play " + json.dumps({"text": "segunda"}))
+        _handle_command_bounded(d, "play " + json.dumps({"text": "primera"}))
+        _handle_command_bounded(d, "play " + json.dumps({"text": "segunda"}))
         # One stub engine instance served both plays (cache hit).
         assert len(d.providers._instances) == 1
         assert [c["text"] for c in d._test_engine.calls] == ["primera", "segunda"]
