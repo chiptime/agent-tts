@@ -271,7 +271,13 @@ EXPECTED_DIGESTS = {
     # card styles ride index.html, and app.js boot-injects confirm.js
     # (no index tag: the offline-shell pin keeps index-referenced
     # assets inside sw.js's SHELL precache, untouched per S6).
-    "/app.js": "3dccee2f6ff26f33d89e678fc77bd911f964a4d86397e6ccb6385eb11e4381e2",
+    # PN-43: app.js re-pinned for the PN-09 follow-ups — the focus path
+    # honors the host (the brain-open-pane message carries hostId
+    # additively and the handler reuses the boot's bounded host verdict),
+    # ?gate= survives next to ?h= (consumed once inside the host-aware
+    # applier), and host-prefixed announcement toasts keep their
+    # dismissal group.
+    "/app.js": "07c15014e6f7712ea7f284956b444e9e8ec119ad8ecad9f3009626d453619bbc",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "014d8d1ae36ea61e30e9b845522b715acfa587521be6143f8d1e9aa463ae1e73",
@@ -283,7 +289,10 @@ EXPECTED_DIGESTS = {
     # pill/strip render, drawer, audio queue + karaoke, voice engines,
     # barge-in, ask pipeline, voice diag), extracted verbatim; the
     # speech/announce-wiring/header-new-dedup JS suites re-point here.
-    "/call-engine.js": "ec708314c5bd8036c291cc536fc050b62aebe9e75eec90307d1fe3f506156bf3",
+    # PN-43: call-engine.js re-pinned for the in-call announcement host
+    # label (PN-09 AS-4) — the three announcement toast sites prepend the
+    # herd.host_prefix label; the karaoke popup stays un-prefixed.
+    "/call-engine.js": "bd1946466c964c682e74a027c7e33deea416d4c9830438eb45e13f1b36ae116d",
     "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
     "/push.js": "c114b764e69f2c23ccb8a32bb637b608903d9625d296c9034f8e3d5b17956d09",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",

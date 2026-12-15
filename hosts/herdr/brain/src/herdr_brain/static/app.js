@@ -390,21 +390,43 @@
 
   /* The host-aware pane deep link (PN-09 S4). Without `h` the plain
    * pane link keeps the pre-PN-09 behavior byte-for-byte. With `h` the
-   * host is VERIFIED against the live crew view before anything moves:
-   * an unknown or unreachable machine — or one that cannot be verified
-   * because the herd never answered — gets an honest localized toast
-   * and NOTHING is sent (no selection, no publish POST). The verdict
-   * waits (bounded) for a REAL /herd answer, because an offline boot is
-   * not an unknown crew. */
+   * host is VERIFIED against the live crew view before anything moves
+   * (the bounded verdict below): an unknown or unreachable machine —
+   * or one that cannot be verified because the herd never answered —
+   * gets an honest localized toast and NOTHING is sent (no selection,
+   * no publish POST). */
   function applyPaneDeepLink() {
     var linked = deepLinkPane();
     var host = deepLinkHost();
+    /* PN-43 S3: a hand-crafted ?gate=<id>&h=<member> link keeps BOTH.
+     * The ONE replaceState below cleans the whole query, so the gate is
+     * consumed HERE — before the cleanup — and handed to the honest
+     * gate resolver (recoverGate arms only on THE live gate; the card
+     * never approves anything). Only the h-carrying form consumes the
+     * gate: the plain ?gate= cold start keeps its PN-08 boot path, and
+     * ?gate= next to ?pane_id= without h behaves exactly as before. */
+    var gate = host ? deepLinkGate() : null;
     if (!linked && !host) return;
     try { history.replaceState(null, "", "/"); } catch (err) { /* offline origin */ }
+    if (gate) openGateDeepLink(gate);
     if (!host) {
       if (linked && linked !== selectedPane) selectAgent(linked);
       return;
     }
+    verifyHerdHost(host, function () {
+      if (linked && linked !== selectedPane) selectAgent(linked);
+    });
+  }
+
+  /* The bounded host verdict (PN-09 S4 boot path, PN-43 S1 focus path):
+   * ONE helper for both — it waits (bounded) for a REAL /herd answer,
+   * then judges the host against the live crew view. Unknown,
+   * unreachable or unverifiable machines get the honest localized
+   * toast and NOTHING is sent; onKnown runs ONLY for a host the crew
+   * actually knows, so each caller decides what a known host unlocks
+   * (the boot selects its linked pane; the focus message switches to
+   * the tapped one). An offline boot is not an unknown crew. */
+  function verifyHerdHost(host, onKnown) {
     var waitedMs = 0;
     var HERD_WAIT_MS = 10000;  // two full poll beats, then answer honestly
     var timer = setInterval(function () {
@@ -427,7 +449,7 @@
         showToast(t("push.host_unknown", { host: host }), 6000);
         return;
       }
-      if (linked && linked !== selectedPane) selectAgent(linked);
+      onKnown();
     }, 250);
   }
 
@@ -3923,15 +3945,23 @@
     mountFormatted: reader.mountTurn
   });
 
-  function showToast(text, durationMs, kind, html, action) {
+  function showToast(text, durationMs, kind, html, action, group) {
     /* Announcement toasts read "🔊 <label>: <phrase>" phrase by phrase: the
      * label is their dismissal group, so closing one closes the whole
-     * announcement instead of re-opening on the next phrase. Anything else
-     * is ungrouped and can never be suppressed. */
-    var group = null;
-    if (typeof text === "string" && text.indexOf("\ud83d\udd0a ") === 0) {
-      var colon = text.indexOf(": ");
-      group = colon > 2 ? text.slice(2, colon) : text;
+     * announcement instead of re-opening on the next phrase. PN-43 S4:
+     * the announcement composition sites (the announcer wrapper below and
+     * call-engine's announcement toasts) pass the group EXPLICITLY,
+     * derived from the UNPREFIXED announcement text — the untrusted host
+     * label can never pollute or defeat the group. Every other call site
+     * still derives the group from the text itself, byte-for-byte the
+     * pre-PN-43 rule (marker at the start, label up to ": "). Anything
+     * else is ungrouped and can never be suppressed. */
+    if (group === undefined) {
+      group = null;
+      if (typeof text === "string" && text.indexOf("\ud83d\udd0a ") === 0) {
+        var colon = text.indexOf(": ");
+        group = colon > 2 ? text.slice(2, colon) : text;
+      }
     }
     toast.show(text, { durationMs: durationMs, kind: kind, html: html, group: group, action: action });
   }
@@ -4091,11 +4121,21 @@
   function announcerHostLabel(host) {
     return t("herd.host_prefix", { host: String(host) });
   }
+  /* PN-43 S4: the dismissal group derives from the UNPREFIXED
+   * announcement text — the same marker→label rule the plain path uses —
+   * and rides showToast's explicit group argument, so the untrusted
+   * host label can never pollute or defeat the grouping. */
+  function announcerToastGroup(text) {
+    if (typeof text !== "string" || text.indexOf("\ud83d\udd0a ") !== 0) return null;
+    var colon = text.indexOf(": ");
+    return colon > 2 ? text.slice(2, colon) : text;
+  }
   var announcer = (function () {
     var inner = Announce.createAnnouncer({
       play: function (ann) { enqueueAudio(ann.audio_url, ann); },
       showToast: function (text, durationMs, kind, html, action) {
-        showToast(announcerHostPrefix + text, durationMs, kind, html, action);
+        showToast(announcerHostPrefix + text, durationMs, kind, html, action,
+          announcerToastGroup(text));
       },
       isMuted: muted,
       isInCall: function () { return CallEngineUI.isInCallGet(); },
@@ -6600,11 +6640,23 @@
      * it and sends the chat here (it never reloads a live window). A
      * pane the herd no longer knows (stale notification) is ignored so
      * it cannot hijack the shared selection; an unloaded herd applies
-     * anyway and degrades through the effective-pane fallback. */
+     * anyway and degrades through the effective-pane fallback.
+     * PN-43 S1: a relayed tap names its machine — the SAME bounded host
+     * verdict the boot deep link uses. Unknown, unreachable or
+     * unverifiable hosts get the honest localized message and the pane
+     * switch never moves; a known host selects through the ordinary
+     * flow. Without hostId (older worker) the message applies exactly
+     * as before. */
     navigator.serviceWorker.addEventListener("message", function (event) {
       var data = event && event.data;
       if (!data || data.type !== "brain-open-pane" || !data.paneId) return;
       var target = String(data.paneId);
+      if (data.hostId) {
+        verifyHerdHost(String(data.hostId), function () {
+          if (target !== selectedPane) selectAgent(target);
+        });
+        return;
+      }
       if (!HerdSheetUI.lastHerdGet().length || herdEntry(target)) selectAgent(target);
     });
     /* PN-08 S1: a gate tap on an ALREADY-OPEN window rides the same

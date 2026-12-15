@@ -1013,6 +1013,27 @@
     pumpAudio();
   }
 
+  /* PN-43 S2 (PN-09 AS-4): an in-call relayed announcement names its
+   * machine exactly like the out-of-call toasts do — the SAME
+   * herd.host_prefix seam, composed as plain text and prepended to the
+   * announce.toast string; an announcement without host yields the
+   * EMPTY prefix, so its toasts render byte-for-byte as before. `host`
+   * is untrusted text: it only ever rides the string the injected
+   * showToast renders through textContent. */
+  function announcementHostPrefix(ann) {
+    return ann && ann.host ? t("herd.host_prefix", { host: String(ann.host) }) : "";
+  }
+
+  /* PN-43 S4: the dismissal group derives from the UNPREFIXED announce
+   * text (the same marker→label rule the plain path uses) and rides the
+   * explicit group argument of the injected showToast — the untrusted
+   * host label can never pollute or defeat the grouping. */
+  function announceToastGroup(plainText) {
+    if (typeof plainText !== "string" || plainText.indexOf("\ud83d\udd0a ") !== 0) return null;
+    var colon = plainText.indexOf(": ");
+    return colon > 2 ? plainText.slice(2, colon) : plainText;
+  }
+
   function selectMainKaraoke(plan, index) {
     if (!mainKaraokeTurn(plan)) return;
     cancelGlanceTap();
@@ -1107,6 +1128,7 @@
     }
     karaokeMedia = null;
     if (item.announcement) {
+      var announcePlain;
       if (item.announcement.chunks && item.announcement.chunks.length > 1) {
         /* Teleprompter replay: paint the FIRST ~2-line window; the
          * timeupdate listener advances it. State rides the queue item
@@ -1116,10 +1138,13 @@
          * piece's chunkOffset so the advance never repaints backwards. */
         item.teleprompter = item.announcement.chunks;
         item.teleprompterIdx = item.announcement.chunkOffset || 0;
-        showToast(t("announce.toast", { label: item.announcement.label, text: item.teleprompter[0] }));
+        announcePlain = t("announce.toast", { label: item.announcement.label, text: item.teleprompter[0] });
+        showToast(announcementHostPrefix(item.announcement) + announcePlain,
+          undefined, null, null, undefined, announceToastGroup(announcePlain));
       } else {
-        showToast(t("announce.toast", { label: item.announcement.label, text: item.announcement.text }),
-          undefined, null, item.announcement.html);
+        announcePlain = t("announce.toast", { label: item.announcement.label, text: item.announcement.text });
+        showToast(announcementHostPrefix(item.announcement) + announcePlain,
+          undefined, null, item.announcement.html, undefined, announceToastGroup(announcePlain));
       }
       /* FR13: distinct anuncio bubble in the call + toast above drawer. */
       if (inCall && !item.announcementShown) addAnnouncementTurn(item.announcement.label, item.announcement.text);
@@ -1354,7 +1379,10 @@
       var idx = (audioFinished.chunkOffset || 0) + localIdx;   // global window number
       if (idx === audioFinished.teleprompterIdx) return;  // same window: keep it
       audioFinished.teleprompterIdx = idx;
-      showToast(t("announce.toast", { label: audioFinished.announcement.label, text: chunks[localIdx] }));
+      var announcePlain = t("announce.toast",
+        { label: audioFinished.announcement.label, text: chunks[localIdx] });
+      showToast(announcementHostPrefix(audioFinished.announcement) + announcePlain,
+        undefined, null, null, undefined, announceToastGroup(announcePlain));
     } catch (err) {
       /* cosmetic sync only: swallow, playback is untouchable */
     }
