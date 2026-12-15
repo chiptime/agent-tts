@@ -68,7 +68,7 @@ Objective: expand the preset key grammar to what the live herdr dialect accepts 
 ## Log
 
 - L1 (2026-12-11, quoted from `_COMMON.md`): "The operator approved the roadmap and wave 1 on 2026-12-11: the defaults in these briefs ARE the approved plan. Start now; no plan approval is needed in your tab."
-- L2 (2026-12-14 13:08): dossier received. Worktree was cut from `main` @ `47e70d8` before the brief existed; fast-forwarded to `5bcc139` (brief + roadmap note only, no code change) so the brief lives in this worktree. Working-hours window ACTIVE (Monday 13:xx CET) → everything stays commit-ready, uncommitted (per `_COMMON.md`; lead commits after the window).
+- L2 (2026-12-14 13:08): dossier received. Worktree was cut from `main` @ `d17e62c` before the brief existed; fast-forwarded to `9c41e4a` (brief + roadmap note only, no code change) so the brief lives in this worktree. Working-hours window ACTIVE (Monday 13:xx CET) → everything stays commit-ready, uncommitted (per `_COMMON.md`; lead commits after the window).
 - L3 (2026-12-14 13:10): environment ready — `uv sync --extra dev` done in this worktree's `hosts/herdr/brain`. `herdr status`: server 0.9.1 running, protocol 22. `HERDR_ENV` unset in this session → probes must not use `--current`/focused-pane paths; disposable workspace created with `--no-focus` only.
 - L4 (2026-12-14 13:15): S1 probes executed — verbatim transcript below (T1).
 

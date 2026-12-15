@@ -1,6 +1,6 @@
 # PN-42 — Every shell script reference carries the build stamp (`/palette.js` is bare)
 
-Objective: stamp the bare `/palette.js` shell reference (PN-21 omission) and make the stamping guard generic (derive refs from the source `index.html`). Branch `fix/pn-42-stamp-shell-refs` · worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-42-stamp-refs` (base `main` @ `97b427d`) · Delivery: single work unit, commit-ready UNCOMMITTED inside the operator work window (Tue 09:00-19:00) · Test runner: `uv run --extra dev python -m pytest` from `hosts/herdr/brain` with the `_COMMON.md` isolation env.
+Objective: stamp the bare `/palette.js` shell reference (PN-21 omission) and make the stamping guard generic (derive refs from the source `index.html`). Branch `fix/pn-42-stamp-shell-refs` · worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-42-stamp-refs` (base `main` @ `50c1efb`) · Delivery: single work unit, commit-ready UNCOMMITTED inside the operator work window (Tue 09:00-19:00) · Test runner: `uv run --extra dev python -m pytest` from `hosts/herdr/brain` with the `_COMMON.md` isolation env.
 
 ## Specs
 
@@ -48,7 +48,7 @@ Objective: stamp the bare `/palette.js` shell reference (PN-21 omission) and mak
 
 ## Log
 
-- L1 (2026-12-15, dossier task verbatim): "Spec and brief: `odd/roadmaps/parity-next/briefs/PN-42.md` in your worktree (S# quoted verbatim there) plus `odd/roadmaps/parity-next/briefs/_COMMON.md`. Read both fully, create `odd/tasks/pn-42-stamp-shell-refs.md` (header, `## Specs` quoting the S# verbatim, `## Tasks`, `## Log` with this dossier's task as L1) and execute with ODD and test-first (observed RED then GREEN then refactor where deterministic). Report which S# you covered. Worktree (already created, base main @ 97b427d): /home/bruno/Code/personal/agent-tts-worktrees/pn-42-stamp-refs · branch fix/pn-42-stamp-shell-refs. Work only there. Lane B: you are the only worker allowed to edit server.py. Do NOT touch static/ (PN-22 owns it)."
+- L1 (2026-12-15, dossier task verbatim): "Spec and brief: `odd/roadmaps/parity-next/briefs/PN-42.md` in your worktree (S# quoted verbatim there) plus `odd/roadmaps/parity-next/briefs/_COMMON.md`. Read both fully, create `odd/tasks/pn-42-stamp-shell-refs.md` (header, `## Specs` quoting the S# verbatim, `## Tasks`, `## Log` with this dossier's task as L1) and execute with ODD and test-first (observed RED then GREEN then refactor where deterministic). Report which S# you covered. Worktree (already created, base main @ 50c1efb): /home/bruno/Code/personal/agent-tts-worktrees/pn-42-stamp-refs · branch fix/pn-42-stamp-shell-refs. Work only there. Lane B: you are the only worker allowed to edit server.py. Do NOT touch static/ (PN-22 owns it)."
 - L2 (2026-12-15): Pre-read finding — `tests/browser/conftest.py` serves static routes from on-disk bytes (`route.fulfill(body=(STATIC / name).read_bytes())`) and `test_karaoke_harness.py` builds `served_on_disk` from `STATIC` files with `/` ↔ raw `index.html`; the harness never runs `render_index`, so `_VERSIONED_REFS` changes cannot move any `EXPECTED_DIGESTS` hash. Verdict to confirm by running the harness (T3).
 - L3 (2026-12-15): L2 verdict CONFIRMED by execution: karaoke digest harness 12 passed over the modified `server.py` with zero digest edits.
 

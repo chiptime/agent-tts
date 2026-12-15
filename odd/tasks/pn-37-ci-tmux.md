@@ -1,6 +1,6 @@
 # PN-37 — brain CI job runs a real tmux (precompiled 3.8.x, pinned checksum)
 
-Objective: give the `brain-tests` CI job a pinned precompiled tmux ≥ 3.7 so `tests/test_mux_tmux_live.py` really runs (13 passed) instead of skipping on the runner's 3.6a. Branch `fix/pn-37-ci-tmux`, worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-37-ci-tmux`, base `main @ 189bd59`. Runner: `python -m pytest` from `hosts/herdr/brain/` (uv-managed venv), isolation per `_COMMON.md`.
+Objective: give the `brain-tests` CI job a pinned precompiled tmux ≥ 3.7 so `tests/test_mux_tmux_live.py` really runs (13 passed) instead of skipping on the runner's 3.6a. Branch `fix/pn-37-ci-tmux`, worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-37-ci-tmux`, base `main @ 4d8b7e9`. Runner: `python -m pytest` from `hosts/herdr/brain/` (uv-managed venv), isolation per `_COMMON.md`.
 
 ## Specs
 
@@ -56,6 +56,6 @@ Fleet has no dedicated verifier worker for this milestone (`pn-wizedit-v` was PN
 
 ## Log
 
-- L1 (2026-12-11): Operator approved the `parity-next` roadmap and wave 1 (per `odd/roadmaps/parity-next/briefs/_COMMON.md`): "The operator approved the roadmap and wave 1 on 2026-12-11: the defaults in these briefs ARE the approved plan. Start now; no plan approval is needed in your tab." The PN-37 brief (read from `main @ 1231ffc` via `git show`, not yet in this worktree's checkout at base `189bd59`) is the approved plan for this milestone.
+- L1 (2026-12-11): Operator approved the `parity-next` roadmap and wave 1 (per `odd/roadmaps/parity-next/briefs/_COMMON.md`): "The operator approved the roadmap and wave 1 on 2026-12-11: the defaults in these briefs ARE the approved plan. Start now; no plan approval is needed in your tab." The PN-37 brief (read from `main @ 83dc216` via `git show`, not yet in this worktree's checkout at base `4d8b7e9`) is the approved plan for this milestone.
 - L2 (2026-12-14): Implementation complete, all tasks T1–T6 done with observed results above. Working-hours note: Monday 2026-12-14 is inside the 09:00–19:00 window, so the work is left **commit-ready but uncommitted** for the lead to commit when the window closes (per `_COMMON.md` + dossier). Scratch: `/dev/shm/pn37` (sandbox, stub, downloaded binary, isolation state), `/dev/shm/pn37-uv-sync.log` — outside the worktree.
 - L3 (2026-12-14): Independent verifier completed in two rounds (see Verifier section): S1–S4 pass; only the runner-side download execution and the merged-main CI-green remain as the lead's confirmation. Worktree state at close: `M .github/workflows/ci.yml`, `M hosts/herdr/brain/README.md`, new `odd/tasks/pn-37-ci-tmux.md` — commit-ready, uncommitted (work window).

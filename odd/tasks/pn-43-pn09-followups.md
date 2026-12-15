@@ -4,7 +4,7 @@ Objective: close PN-09's five verification advisories — host on the focus path
 in-call toasts, gate+h deep link, toast dismissal grouping, doc nit — with the
 strings/digests/traffic contract (S6) pinned.
 Branch `feat/pn-43-pn09-followups` · Worktree
-`/home/bruno/Code/personal/agent-tts-worktrees/pn-43-pn09-followups` (base `main` @ `182104c`)
+`/home/bruno/Code/personal/agent-tts-worktrees/pn-43-pn09-followups` (base `main` @ `ac77cc2`)
 · Test runner: `node --test tests/js/` + `python -m pytest` (isolate HOME/TMPDIR per
 `_COMMON.md`; browser files with `--browser-channel chrome`).
 Delivery: work-unit slices (S1 alone / S2+S4 / S3 / S5) left COMMIT-READY but UNCOMMITTED
@@ -27,7 +27,7 @@ Delivery: work-unit slices (S1 alone / S2+S4 / S3 / S5) left COMMIT-READY but UN
 | T2 | S3 | inline | done | `applyPaneDeepLink` consumes gate only when host present (no new replaceState — pn09 boot pin count stays 1); browser gate+h unknown/known/no-host + verifier's requested-gate regression probe; `?gate=`-alone re-pin; test_push_gate_deeplink green |
 | T3 | S4 | inline | done | explicit dismissal group derived from the UNPREFIXED text (`announcerToastGroup`/`announceToastGroup`); fallback derivation byte-identical; JS RED 2-fail→GREEN; hostile-host probe structurally unreachable |
 | T4 | S2 | inline | done | call-engine `announcementHostPrefix` (herd.host_prefix, empty without host) + explicit groups at the 3 announcement toast sites; karaoke popup untouched; JS RED 4-fail→GREEN; html+host impossible (closed relay schema — advisory) |
-| T5 | S5 | inline | done | key count re-verified against base afbe071 (16 added keys, es=en identical sets); T5 row + S5 verdict corrected in pn-09 doc, L5 note appended |
+| T5 | S5 | inline | done | key count re-verified against base a7698fa (16 added keys, es=en identical sets); T5 row + S5 verdict corrected in pn-09 doc, L5 note appended |
 | T6 | S6 | inline | done | final digests re-pinned (/app.js 07c15014…, /call-engine.js bd194646…; sw.js excepted) and harness-verified post-correction; no new strings/controls/fetches; full suites green (see Verification) |
 
 ## Verification (commands and observed results, 2026-12-15)
@@ -128,7 +128,7 @@ Full battery (all observed green, AFTER the verifier correction batch):
   other call site is byte-for-byte the pre-PN-43 rule; the rendered
   text is never cut; toast.js was not edited (off-surface).
 - **S5 — done.** The real key set was re-verified by this worker against
-  base `afbe071` (16 added keys in es, 16 in en, identical sets — not
+  base `a7698fa` (16 added keys in es, 16 in en, identical sets — not
   trusted from the verdict alone); both "19" mentions in
   `odd/tasks/pn-09-mux-crew-ui.md` corrected to 16 with an L5 note.
 - **S6 — done.** No new user-facing strings (reused `herd.host_prefix`,
@@ -176,7 +176,7 @@ Full battery (all observed green, AFTER the verifier correction batch):
 
 - **L1** (2026-12-15, dossier): Fleet worker `pn-followups` on `parity-next-r6`. Hito PN-43
   (seguimientos de PN-09), tipo feature, alcance pequeño. Branch `feat/pn-43-pn09-followups`,
-  worktree `.../pn-43-pn09-followups`, base `main` @ `182104c`. El operador aceptó ("dale") el
+  worktree `.../pn-43-pn09-followups`, base `main` @ `ac77cc2`. El operador aceptó ("dale") el
   2026-12-15; los defaults del brief SON el plan aprobado. Contratos: C1 un solo worker en
   `static/` (server.py, tools.py, crew/**, webpush/** NO son míos); C4 fail-closed y
   enmascarado; C5 payloads aditivos; C6 el commit de S1 va solo; C7 ODD obligatorio; C8 sin

@@ -203,7 +203,7 @@ the REASON by exposing a more specific rule (`sudo x; <b>rm</b> -rf
 build`: base answered sudo, PN-35 answers rm -r; the flag is kept,
 per the spec's own rule priority). Confirmed by probe; comments
 corrected in both twins, corpus case `markup-sharpened-reason-over-segments`
-and a JS reason pin added, digest re-pinned (commit f6f85e1).
+and a JS reason pin added, digest re-pinned (commit 0154635).
 
 ### Final verifier verdict per S#
 
@@ -225,7 +225,7 @@ and a JS reason pin added, digest re-pinned (commit f6f85e1).
 
 Independent verifier overall: **pass** (round 2, 2026-12-14).
 
-### Final verification (exact final HEAD f6f85e1)
+### Final verification (exact final HEAD 0154635)
 
 - parity suite: **165 passed**.
 - `node --test tests/js/`: **998 tests, 998 pass, 0 fail**.
@@ -237,7 +237,7 @@ Independent verifier overall: **pass** (round 2, 2026-12-14).
 
 Commits: 11a26c1 fix + corpus/tests, fa5cde1 docs + digest,
 0aa5eba redirect case-sensitivity, 0e0b5a8 raw-first view +
-mkfs union, f6f85e1 comment qualification + pins. Branch
+mkfs union, 0154635 comment qualification + pins. Branch
 `fix/pn-35-destructive-guard-evasion`, 5 commits ahead of the base,
 worktree clean, no merge, no push.
 

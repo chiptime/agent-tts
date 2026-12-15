@@ -3,7 +3,7 @@
 Objective: the PWA explains the active multiplexer (capabilities, dead child localized), shows
 `host` on remote events, and consumes the `?h=<member>` push deep link.
 Branch `feat/pn-09-mux-crew-ui` · Worktree `~/Code/personal/agent-tts-worktrees/pn-09-mux-crew-ui`
-(base `main` @ `afbe071`) · Test runner: `node --test tests/js/` + `python -m pytest`
+(base `main` @ `a7698fa`) · Test runner: `node --test tests/js/` + `python -m pytest`
 (isolate HOME/TMPDIR per `_COMMON.md`; browser files with `--browser-channel chrome`).
 Delivery: work-unit slices (S1+S2 / S3 / S4 alone) left COMMIT-READY but UNCOMMITTED
 (work window active — the lead commits after 19:00).
@@ -64,7 +64,7 @@ files, with `--browser-channel chrome` (no browsers installed).
 
 - **L1** (2026-12-15, dossier): Operator launched PN-09 explicitly ("lanzalo"); the brief's defaults
   ARE the approved plan. Worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-09-mux-crew-ui`,
-  branch `feat/pn-09-mux-crew-ui`, base `main` @ `afbe071`. Contracts: C1 single worker in `static/`;
+  branch `feat/pn-09-mux-crew-ui`, base `main` @ `a7698fa`. Contracts: C1 single worker in `static/`;
   C4 fail-closed + masking; C5 additive payloads; C6 the `?h=` commit goes alone; C7 ODD mandatory;
   C8 no push, no service restart, no merge. Work window active (Tue ~16:5x): NOTHING is committed
   until 19:00 — leave commit-ready and say so in the report. Independent verifier mandatory; if a
@@ -92,6 +92,6 @@ files, with `--browser-channel chrome` (no browsers installed).
   pre-existing deep links; anything else stays blocked). Without it every `?h=` cold start is
   `ERR_BLOCKED_BY_CLIENT` in all harnesses.
 - **L5** (2026-12-15, PN-43 S5 doc correction): the key count in T5 and the S5 verdict said
-  "19 new keys"; the real PN-09 key set is 16 (re-verified by PN-43 against base `afbe071`:
+  "19 new keys"; the real PN-09 key set is 16 (re-verified by PN-43 against base `a7698fa`:
   16 added keys in es, 16 in en, identical sets). Corrected in place — content unchanged
   otherwise.

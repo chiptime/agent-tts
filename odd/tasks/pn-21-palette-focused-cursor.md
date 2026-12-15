@@ -1,6 +1,6 @@
 # PN-21 — palette «/», feedback.focused, /history turn-boundary cursor
 
-Worker pn-palette-r2 (fleet parity-next-r2) · Branch `feat/pn-21-palette-focused-cursor` · Worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-21-palette` (base `main` @ `ccf19a5`).
+Worker pn-palette-r2 (fleet parity-next-r2) · Branch `feat/pn-21-palette-focused-cursor` · Worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-21-palette` (base `main` @ `7dcf90a`).
 
 ## Specs (verbatim from odd/roadmaps/parity-next/briefs/PN-21.md)
 
@@ -32,12 +32,12 @@ Worker pn-palette-r2 (fleet parity-next-r2) · Branch `feat/pn-21-palette-focuse
 
 ### Known environmental failures
 
-- `tests/browser/test_sw_offline.py::test_installed_shell_mounts_calls_when_offline` fails on this worktree with system Chrome 157: the offline reload logs `/confirm.js: ERR_INTERNET_DISCONNECTED` (confirm.js is boot-injected by app.js, deliberately absent from sw.js's SHELL precache per PN-06, routed "bypass" by the worker). **Proof it is environmental, not a regression**: a throwaway detached worktree at the PRISTINE PN-20 merge `f247e8a` (created with `git worktree add`, removed afterwards) fails the SAME test with the SAME error under the same browser. The failing mechanism (injection + bypass + offline HTTP-cache fallback) differs in no byte between `f247e8a` and this branch; the variable is the browser build (system Chrome vs Playwright's chromium 1255, whose cache the 2026-12-14 incident destroyed). Not fixed here: `tests/browser/` is ours, but this is a pre-existing/base-only finding — follow-up for the lead.
+- `tests/browser/test_sw_offline.py::test_installed_shell_mounts_calls_when_offline` fails on this worktree with system Chrome 157: the offline reload logs `/confirm.js: ERR_INTERNET_DISCONNECTED` (confirm.js is boot-injected by app.js, deliberately absent from sw.js's SHELL precache per PN-06, routed "bypass" by the worker). **Proof it is environmental, not a regression**: a throwaway detached worktree at the PRISTINE PN-20 merge `dde245d` (created with `git worktree add`, removed afterwards) fails the SAME test with the SAME error under the same browser. The failing mechanism (injection + bypass + offline HTTP-cache fallback) differs in no byte between `dde245d` and this branch; the variable is the browser build (system Chrome vs Playwright's chromium 1255, whose cache the 2026-12-14 incident destroyed). Not fixed here: `tests/browser/` is ours, but this is a pre-existing/base-only finding — follow-up for the lead.
 
 ## Log
 
 - L1 (operator, verbatim): «Eres el worker de PN-21 (paleta de comandos «/» en el composer, feedback.focused explícito en diálogos, cursor de historial de /history por frontera de turno). Lee PRIMERO odd/roadmaps/parity-next/briefs/PN-21.md y odd/roadmaps/parity-next/briefs/_COMMON.md en tu worktree, crea odd/tasks/pn-21-palette-focused-cursor.md y ejecuta el hito con ODD y test-first: RED por sub-feature, GREEN, refactor, tres commits de unidad de trabajo (uno por sub-feature). server.py y tools.py NO son tuyos: un seam necesario ahí es una question al lead, nunca una ampliación silenciosa. Reporta al terminar qué S# cubriste y con qué evidencia.»
-- 2026-12-14: briefs read; no fleet worktree existed — created `/home/bruno/Code/personal/agent-tts-worktrees/pn-21-palette` on `feat/pn-21-palette-focused-cursor` from `main` @ `ccf19a5` (safe local git op, main checkout untouched).
+- 2026-12-14: briefs read; no fleet worktree existed — created `/home/bruno/Code/personal/agent-tts-worktrees/pn-21-palette` on `feat/pn-21-palette-focused-cursor` from `main` @ `7dcf90a` (safe local git op, main checkout untouched).
 - Design decisions:
   - S2 fail-closed without server.py: focused dialogs strip executable material (option `keys`, `free_text`, `nav_keys`, `commit_keys`, `selected`) via `as_focused(cause)`; the answer endpoint's own `no_commit_key` refusal then keeps them unanswerable — no server seam needed.
   - S2 wizard hazard pinned: the stepper never captures a focused payload (`feed` treats it as non-wizard; active capture aborts honestly); `pick`/`toggle`/free-text capture refuse when focused.
@@ -72,6 +72,6 @@ Worker pn-palette-r2 (fleet parity-next-r2) · Branch `feat/pn-21-palette-focuse
 ## Signed closure (appended per dossier)
 
 - Date: 2026-12-15 00:57 CET (commit window open).
-- Commits: `8531977` feat(palette) — unit 1 / S1; `acb903f` feat(dialogs) — unit 2 / S2; `060ff62` feat(history) — unit 3 / S3 (+ this task doc); `8bd0docs` this signed-block update. Branch `feat/pn-21-palette-focused-cursor`, worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-21-palette`, base `ccf19a5`. NOTE: the shared `EXPECTED_DIGESTS` file (unit 1) pins the TIP's bytes — intermediate commit trees are not digest-consistent by construction; the branch tip is the verified state.
-- Verification: the eight command lines under "Verification evidence" with observed results; unit/API suite 6044 passed / 2 skipped; one known environmental failure (`test_sw_offline` offline test) documented with pristine-base `f247e8a` proof.
+- Commits: `ee2a9d6` feat(palette) — unit 1 / S1; `43e7337` feat(dialogs) — unit 2 / S2; `175e38e` feat(history) — unit 3 / S3 (+ this task doc); `8bd0docs` this signed-block update. Branch `feat/pn-21-palette-focused-cursor`, worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-21-palette`, base `7dcf90a`. NOTE: the shared `EXPECTED_DIGESTS` file (unit 1) pins the TIP's bytes — intermediate commit trees are not digest-consistent by construction; the branch tip is the verified state.
+- Verification: the eight command lines under "Verification evidence" with observed results; unit/API suite 6044 passed / 2 skipped; one known environmental failure (`test_sw_offline` offline test) documented with pristine-base `dde245d` proof.
 - Status: S1/S2/S3 + S4 differentials DONE; verifier PENDING (lead dispatches); worktree clean (everything committed on the branch); no push, no merge, no service restart.

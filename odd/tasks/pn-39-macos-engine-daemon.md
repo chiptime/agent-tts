@@ -51,8 +51,8 @@ Conclusion: no provable defect exists on Linux (suite green, all in-file waits b
 
 ## Commits
 
-- `a5b90fe` — test(engine): pin PN-39 macOS hang-candidate contracts with Linux probes (`engine/tests/test_daemon_pn39.py`).
-- `267987c` — test(engine): bound daemon tests' main-thread blocking plays with loud true-hang failures (`engine/tests/test_daemon.py`, +90/−19).
+- `c2159cd` — test(engine): pin PN-39 macOS hang-candidate contracts with Linux probes (`engine/tests/test_daemon_pn39.py`).
+- `17530f5` — test(engine): bound daemon tests' main-thread blocking plays with loud true-hang failures (`engine/tests/test_daemon.py`, +90/−19).
 - this doc — docs(tasks): PN-39 diagnosis, verification evidence and capture plan (`odd/tasks/pn-39-macos-engine-daemon.md`).
 
 ## Capture plan (next macOS failure)
@@ -64,6 +64,6 @@ Conclusion: no provable defect exists on Linux (suite green, all in-file waits b
 ## Signed check
 
 - Date: 2026-12-15 02:26 CET (Tuesday, inside the authorized commit window).
-- Commits/Files: `a5b90fe` engine/tests/test_daemon_pn39.py (new, 4 probes) · `267987c` engine/tests/test_daemon.py (+90/−19, bounded main-thread plays) · `5802d68` + this commit odd/tasks/pn-39-macos-engine-daemon.md. Worktree clean, branch fix/pn-39-macos-engine-daemon, base 8f946d8.
+- Commits/Files: `c2159cd` engine/tests/test_daemon_pn39.py (new, 4 probes) · `17530f5` engine/tests/test_daemon.py (+90/−19, bounded main-thread plays) · `07fe71b` + this commit odd/tasks/pn-39-macos-engine-daemon.md. Worktree clean, branch fix/pn-39-macos-engine-daemon, base 8355021.
 - Verification: baseline focused `49 passed in 41.54s` / full `1567 passed, 10 skipped in 171.12s` / ruff clean; after: probes `4 passed in 2.55s`, focused repeated `53 passed in 43.27s` and `53 passed in 43.49s`, full `1571 passed, 10 skipped, 2 warnings, 10 subtests in 171.26s`, ruff `All checks passed!`. All commands run in the foreground with an isolated short `mktemp -d` sandbox under /tmp (same-invocation create/use/remove); scratch path pattern `/tmp/p39.XXXXXX`, removed via trap; no scratch left inside the worktree.
 - Status: implemented, all four S# covered, verifier pending (dispatched by the lead). Blockers: none. Gaps: the expired CI log could not be fetched (no network authorization), so the macOS-specific root cause remains ranked-diagnosis-only; capture plan for the next failure is in this doc. `engine/src/agent_tts/daemon.py` untouched (no proven defect — S3 branch).

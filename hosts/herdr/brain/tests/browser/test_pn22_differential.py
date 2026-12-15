@@ -34,7 +34,7 @@ from tests.browser import conftest as harness_conftest
 REPO_ROOT = Path(__file__).resolve().parents[5]
 STATIC_REL = "hosts/herdr/brain/src/herdr_brain/static"
 STATIC = REPO_ROOT / STATIC_REL
-BASE_REV = os.environ.get("PN22_BASE_REV", "97b427d")
+BASE_REV = os.environ.get("PN22_BASE_REV", "50c1efb")
 NEW_MODULES = ("call-engine.js", "cockpit.js", "herd-sheet.js")
 VIEWPORT = {"width": 390, "height": 844}
 

@@ -27,9 +27,9 @@ Branch `refactor/pn-22-appjs-phase1` · Worktree `/home/bruno/Code/personal/agen
 
 ## Log
 
-- L1 (2026-12-15, dossier): «Read both fully, create `odd/tasks/pn-22-appjs-phase1.md` (header, `## Specs` quoting the S# verbatim, `## Tasks`, `## Log` with this dossier's task as L1) and execute with ODD and test-first (observed RED then GREEN then refactor where deterministic). Report which S# you covered.» Worktree base main @ 97b427d; lane S (static/ mine alone; server.py NOT mine until lead says PN-42 in main — keep bare refs, rebase later for `_VERSIONED_REFS`). COMMIT WINDOW: Tue 10:15 now → NO commits until `date` ≥ 19:00; report done as «commit-ready, uncommitted (work window)». Browser harnesses with `--browser-channel chrome`. Never touch main checkout; no push/PR/merge/deploy; no `#call-btn` live calls.
+- L1 (2026-12-15, dossier): «Read both fully, create `odd/tasks/pn-22-appjs-phase1.md` (header, `## Specs` quoting the S# verbatim, `## Tasks`, `## Log` with this dossier's task as L1) and execute with ODD and test-first (observed RED then GREEN then refactor where deterministic). Report which S# you covered.» Worktree base main @ 50c1efb; lane S (static/ mine alone; server.py NOT mine until lead says PN-42 in main — keep bare refs, rebase later for `_VERSIONED_REFS`). COMMIT WINDOW: Tue 10:15 now → NO commits until `date` ≥ 19:00; report done as «commit-ready, uncommitted (work window)». Browser harnesses with `--browser-channel chrome`. Never touch main checkout; no push/PR/merge/deploy; no `#call-btn` live calls.
 
-## S0 — Extraction map (v1, computed from app.js @ 97b427d, 12621 lines / 398 functions)
+## S0 — Extraction map (v1, computed from app.js @ 50c1efb, 12621 lines / 398 functions)
 
 Method: mechanical declaration scan (`function`/`var` at 2-space indent, brace-matched ranges), a regex identifier-reference graph between the 874 top-level declarations, and per-cluster seam reports (OUT = cluster→app.js refs; IN = app.js→cluster call sites). The three new modules follow the established factory pattern (`createX(deps)` inside an IIFE, `module.exports` for `node --test`, `global.X = api` in the browser), loaded by `index.html` BEFORE `app.js`.
 
@@ -82,7 +82,7 @@ Elements/state consts, `servedBuild`, `t`, theme boot, session/shared context (5
 
 - `renderPill`'s `resolve` refs: `Promise.resolve()` excluded from the seam counters by tokenizer; real `resolve` (theme) refs verified at move time.
 - `karaokeTurnSequence` is mutated by both sides (`mountMainKaraoke` app-side, `selectGlanceReplay` engine-side) → accessor pair injected into CallEngine.
-- The differential harness (S2b) needs bootable fixtures for cockpit + herd sheet + calls view on base and candidate — one harness file, two static roots (base via `git show 97b427d:...` into a temp dir OUTSIDE the worktree).
+- The differential harness (S2b) needs bootable fixtures for cockpit + herd sheet + calls view on base and candidate — one harness file, two static roots (base via `git show 50c1efb:...` into a temp dir OUTSIDE the worktree).
 - server.py `_VERSIONED_REFS` additions are deferred until the lead confirms PN-42 is in main (S3 keeps bare refs until then).
 
 ## Progress notes (per task — keep appended, newest last)
@@ -169,18 +169,18 @@ New tests: `tests/js/pn22-modules.test.js` (15), `tests/browser/test_pn22_differ
 ## Signed check
 
 - **Date:** 2026-12-15 12:40 CET (Tuesday — operator working window: NOTHING committed; `date` re-checked before every would-be commit).
-- **Files/Commits:** uncommitted on `refactor/pn-22-appjs-phase1` (base `97b427d`): modified `hosts/herdr/brain/src/herdr_brain/static/{app.js,index.html,sw.js}`, `hosts/herdr/brain/tests/browser/{pwa_static.py,test_karaoke_harness.py}`, `hosts/herdr/brain/tests/js/{agent-tabs-wiring,announce-wiring,crew-herd-wiring,header-new-dedup,push-deeplink-wiring,rail,spaces-switch,speech}.test.js`, `hosts/herdr/brain/README.md`; new `static/{call-engine.js,cockpit.js,herd-sheet.js}`, `tests/js/pn22-modules.test.js`, `tests/browser/test_pn22_differential.py`, this doc. Planned work-unit commits (outside the window): (1) `refactor(brain): extract cockpit view into cockpit.js`, (2) `refactor(brain): extract the conversation sheet into herd-sheet.js`, (3) `refactor(brain): extract the live call engine into call-engine.js`, (4) `test(brain): PN-22 differential harness + module contracts` (+ docs). Conventional Commits, no AI attribution.
+- **Files/Commits:** uncommitted on `refactor/pn-22-appjs-phase1` (base `50c1efb`): modified `hosts/herdr/brain/src/herdr_brain/static/{app.js,index.html,sw.js}`, `hosts/herdr/brain/tests/browser/{pwa_static.py,test_karaoke_harness.py}`, `hosts/herdr/brain/tests/js/{agent-tabs-wiring,announce-wiring,crew-herd-wiring,header-new-dedup,push-deeplink-wiring,rail,spaces-switch,speech}.test.js`, `hosts/herdr/brain/README.md`; new `static/{call-engine.js,cockpit.js,herd-sheet.js}`, `tests/js/pn22-modules.test.js`, `tests/browser/test_pn22_differential.py`, this doc. Planned work-unit commits (outside the window): (1) `refactor(brain): extract cockpit view into cockpit.js`, (2) `refactor(brain): extract the conversation sheet into herd-sheet.js`, (3) `refactor(brain): extract the live call engine into call-engine.js`, (4) `test(brain): PN-22 differential harness + module contracts` (+ docs). Conventional Commits, no AI attribution.
 - **Verification:** JS 1108/0 · unit/API 6047 passed 2 skipped · full browser 636 passed 6 skipped · differential base≡candidate · mutations 6/6.
 - **Status/Blockers:** commit-ready, UNCOMMITTED (work window). Blocker for full S3: PN-42 not in `main` yet (bare refs by instruction). Independent verifier pending.
 
 ## Addendum — lead go for the pending items (2026-12-15 12:44 CET)
 
-- **Rebase onto main**: `git stash push -u` → `git merge --ff-only main` (97b427d → **d169e87**, 9 commits: PN-42, PN-15, PN-11b…) → `git stash pop`: NO conflicts (main touched only README.md @1334 and `test_wizard_stepper.py` in my surfaces; no `static/` change → the 23-minute full browser run on the pre-merge tree still stands).
+- **Rebase onto main**: `git stash push -u` → `git merge --ff-only main` (50c1efb → **76178e5**, 9 commits: PN-42, PN-15, PN-11b…) → `git stash pop`: NO conflicts (main touched only README.md @1334 and `test_wizard_stepper.py` in my surfaces; no `static/` change → the 23-minute full browser run on the pre-merge tree still stands).
 - **S3 server.py (now complete)**: 3 additive `_VERSIONED_REFS` tuples (`/call-engine.js`, `/cockpit.js`, `/herd-sheet.js`, same shape as `/dock.js`, +8 lines incl. the comment) — `tests/test_server.py`: **115 passed**, including the PN-42 guard `test_index_stamps_every_local_ref_from_source`. Script order untouched (stamp = string replacement).
 - **Seam-completeness check (the class that bit this milestone)**: 2 new tests in `tests/js/pn22-modules.test.js` — every `CallEngineUI./CockpitUI./HerdSheetUI.` member referenced by app.js or another module must be in that module's returned API, and every `window.<Module>.<member>` use must name the exported factory. Proven: removing `prepareReaderControls` from the engine api → the test fails naming `CallEngineUI.prepareReaderControls`; restored → green.
 - **Commits** (operator lifted the window for integrations; Conventional Commits, no attribution):
-  - `21c8642` refactor(brain): partition app.js into call-engine, cockpit and herd-sheet modules (JS 1093/0 at this tree: the 9 re-pointed suites + shell plumbing + digest pins).
-  - `12c9eaf` fix(brain): stamp the three app.js partition modules with the build (server.py only; test_server.py 115/0).
+  - `bd5cb31` refactor(brain): partition app.js into call-engine, cockpit and herd-sheet modules (JS 1093/0 at this tree: the 9 re-pointed suites + shell plumbing + digest pins).
+  - `8e3cc78` fix(brain): stamp the three app.js partition modules with the build (server.py only; test_server.py 115/0).
   - this commit: test(brain)+docs — `tests/js/pn22-modules.test.js`, `tests/browser/test_pn22_differential.py`, README «PWA shell modules», this doc.
   - Final HEAD gates: see the report (JS 1110/0, test_server 115/0, differential + karaoke digest + palette/push/sw_offline harnesses, unit/API suite once).
 - **Final HEAD gates (re-run after the commits, from `hosts/herdr/brain`, `_COMMON.md` isolation, `--browser-channel chrome`)**:
@@ -188,4 +188,4 @@ New tests: `tests/js/pn22-modules.test.js` (15), `tests/browser/test_pn22_differ
   - `uv run --extra dev python -m pytest tests/test_server.py -q`: **115 passed** (PN-42 guard included).
   - `uv run --extra dev python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e --ignore=tests/test_mux_tmux_live.py --ignore=tests/test_mux_zellij_live.py -q`: **6111 passed, 2 skipped** (6047 base + the suites main gained with PN-42/PN-15/PN-11b).
   - Browser, one process each: `test_pn22_differential.py` 2 passed · `test_karaoke_harness.py` 12 passed · `test_command_palette.py` 10 passed · `test_push_card.py` 11 passed · `test_push_gate_deeplink.py` 3 passed · `test_sw_offline.py` 1 passed.
-  - Full browser suite NOT re-run after the merge: main @ d169e87 changed no `static/` file and no code changed after the 636-passed run except the server.py stamping (covered by test_server.py) and tests/docs.
+  - Full browser suite NOT re-run after the merge: main @ 76178e5 changed no `static/` file and no code changed after the 636-passed run except the server.py stamping (covered by test_server.py) and tests/docs.

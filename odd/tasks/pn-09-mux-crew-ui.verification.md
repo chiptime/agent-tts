@@ -1,7 +1,7 @@
 # PN-09 — Independent read-only verification verdict (pn-mux-crew-v)
 Date: 2026-12-15 · Verifier: fleet worker pn-mux-crew-v (independent, not the author)
 Candidate: worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-09-mux-crew-ui`,
-branch `feat/pn-09-mux-crew-ui`, base `main` @ afbe071, ALL UNCOMMITTED
+branch `feat/pn-09-mux-crew-ui`, base `main` @ a7698fa, ALL UNCOMMITTED
 (9 modified + 5 new files — matches the dossier). Diff surfaces: app.js, herd-sheet.js,
 sw.js, index.html, i18n/{es,en}.js, tests (conftest.py, test_karaoke_harness.py,
 push-deeplink-wiring.test.js) + new tests (test_pn09_mux_host_ui.py, 3 JS files,
@@ -14,7 +14,7 @@ evidence re-executed.
 - `pytest tests/browser/test_pn09_mux_host_ui.py --browser-channel chrome -q`: 9 passed.
 - `pytest tests/browser/test_crew_herd_pwa.py tests/browser/test_push_gate_deeplink.py tests/browser/test_conv_sheet_spaces_layout.py tests/browser/test_karaoke_harness.py tests/browser/test_pn22_differential.py --browser-channel chrome -q`: 36 passed (candidate).
 - `pytest tests/ --ignore=tests/browser --ignore=tests/e2e --ignore=tests/test_mux_tmux_live.py --ignore=tests/test_mux_zellij_live.py -q`: 6111 passed, 2 skipped (first attempt had 1 fail in test_hook_permissions — my too-long TMPDIR broke the AF_UNIX socket path; with a short scratch dir: green. Environmental, not the diff).
-- Base differential: git archive afbe071 → scratch → same 5 browser files: 34 passed + 2 failed. Both failures are `test_pn22_differential` infrastructure tests that shell out to `git -C <scratch>` — they cannot run in a git-less archive copy (CalledProcessError exit 128). All comparable harness tests behave identically base ↔ candidate.
+- Base differential: git archive a7698fa → scratch → same 5 browser files: 34 passed + 2 failed. Both failures are `test_pn22_differential` infrastructure tests that shell out to `git -C <scratch>` — they cannot run in a git-less archive copy (CalledProcessError exit 128). All comparable harness tests behave identically base ↔ candidate.
 - EXPECTED_DIGESTS re-pinned: recomputed sha256 myself for `/`, `/app.js`, `/herd-sheet.js`, `/i18n/en.js`, `/i18n/es.js` — ALL 5 match the pins byte-for-byte.
 
 ## Attack probes (live browser, scratch copy in /tmp, removed after)
@@ -45,4 +45,4 @@ None. (First suite failure was my own too-long scratch path; reproduced clean pe
 - **AS-5 — doc nit.** Task doc says "19 new keys"; the actual PN-09 key set is 16 (all present in es+en, verified).
 
 ## Scratch paths
-All created and removed in the same invocations: `/tmp/pn09v-*` (test isolation), `/tmp/p9v-*` (isolation), `/tmp/pn09v-probe-*` (browser probe copy incl. probe file), `/tmp/pn09v-base-*` (afbe071 archive for differential). Nothing left; nothing written inside the worktree or the main checkout; PYTHONDONTWRITEBYTECODE used for probes.
+All created and removed in the same invocations: `/tmp/pn09v-*` (test isolation), `/tmp/p9v-*` (isolation), `/tmp/pn09v-probe-*` (browser probe copy incl. probe file), `/tmp/pn09v-base-*` (a7698fa archive for differential). Nothing left; nothing written inside the worktree or the main checkout; PYTHONDONTWRITEBYTECODE used for probes.

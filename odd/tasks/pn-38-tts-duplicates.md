@@ -74,6 +74,6 @@ GREEN after the fix — same command: all 6 cases OK.
 ## Log
 
 - L1: Roadmap `parity-next` approved by the operator on 2026-12-11 (`_COMMON.md`: "The operator approved the roadmap and wave 1 on 2026-12-11: the defaults in these briefs ARE the approved plan. Start now; no plan approval is needed in your tab."). Brief dispatched to worker `pn-dupann` 2026-12-14; hypothesis to PROVE (not a fact): announcement/reminders/pending-queue loop in `lib/` interacting with PN-31 daemon idle-exit — a queued announcement surviving an exit/restart cycle could fire twice. Golden rule: `bin/herdr-tts` only with `--help`-verified args; no live calls/phone/ntfy in tests.
-- L2 (2026-12-14): Brief `PN-38.md` was absent from the worktree (branch point `189bd59` predates `1231ffc` which adds it); read verbatim from the main checkout read-only. No edits outside the worktree.
+- L2 (2026-12-14): Brief `PN-38.md` was absent from the worktree (branch point `4d8b7e9` predates `83dc216` which adds it); read verbatim from the main checkout read-only. No edits outside the worktree.
 - L3 (2026-12-14): Root cause proven (stop_audio watcher reaping → duplicate watchers → debounce TOCTOU); PN-31 hypothesis refuted (recover() → uncertain, no auto-replay). S2 route: mechanical (double-subscription) → implemented RED→GREEN.
 - L4 (2026-12-14): Session runs inside the operator's working window (Mon 09:00-19:00): work left COMMITTED-READY but UNCOMMITTED per `_COMMON.md`; the lead commits when the window closes.

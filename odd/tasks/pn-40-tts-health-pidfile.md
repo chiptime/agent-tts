@@ -1,6 +1,6 @@
 # PN-40 — tts health pid file: diagnosis-first milestone
 
-Objective: map every pid-file transition of the herdr-tts daemon with file:line evidence, fix the in-repo lifecycle gap (takeover ordering race), and record the deployment/procedure note for the live incident. Branch `fix/pn-40-tts-health-pidfile` · worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-40-tts-health-pidfile` · base `main` @ `ccf19a5` · delivery `ask-on-risk` · runner: plugin bash harness (`CASE <name> START/OK|FAIL`), brain `python -m pytest tests/test_tts_daemon.py`.
+Objective: map every pid-file transition of the herdr-tts daemon with file:line evidence, fix the in-repo lifecycle gap (takeover ordering race), and record the deployment/procedure note for the live incident. Branch `fix/pn-40-tts-health-pidfile` · worktree `/home/bruno/Code/personal/agent-tts-worktrees/pn-40-tts-health-pidfile` · base `main` @ `7dcf90a` · delivery `ask-on-risk` · runner: plugin bash harness (`CASE <name> START/OK|FAIL`), brain `python -m pytest tests/test_tts_daemon.py`.
 
 ## Specs (verbatim from odd/roadmaps/parity-next/briefs/PN-40.md)
 
@@ -19,7 +19,7 @@ Objective: map every pid-file transition of the herdr-tts daemon with file:line 
 - T5 [S4] Docs: pid-file lifecycle documented in `hosts/herdr/tts-plugin/README.md` — route: inline — status: done
 - T6 [S3/S2] Contract question to the lead: probe resilience to external pid-file deletion — route: report — status: done — **ANSWERED: fallback DECLINED by the lead; contract frozen pid-file-only (see L4/L7)**
 
-## S1 — Pid-file transition map (evidence; repo @ ccf19a5 unless noted)
+## S1 — Pid-file transition map (evidence; repo @ 7dcf90a unless noted)
 
 ### Two separate pid namespaces (the brief's premise needs one correction)
 
@@ -73,7 +73,7 @@ After this branch merges: restart the watcher daemon so it runs the fixed code �
 - L5 (2026-12-14, verification evidence, all in the worktree):
   - `CASES=daemon_takeover_waits_for_old_daemon_exit bash hosts/herdr/tts-plugin/tests/lifecycle_cases.sh` → pre-fix: FAIL (RED observed); post-fix: OK.
   - `bash hosts/herdr/tts-plugin/tests/all_bash_harnesses.sh` → exit 0 (full suite incl. the existing takeover differential `daemon_takeover_spares_unrelated_process` and `daemon_stop_clean` — previous behavior preserved).
-  - `engine/.venv/bin/python -m pytest tests/<six plugin test_*.py>` (from `hosts/herdr/tts-plugin/`) → 198 passed, 2.84s. Note: running them with the brain venv fails 26 + 1 collection error (`ModuleNotFoundError: agent_tts`) — environmental, requires the engine package; reproduced identical on base `ccf19a5` scratch? not needed: the failures were import-environment, all green with the engine venv.
+  - `engine/.venv/bin/python -m pytest tests/<six plugin test_*.py>` (from `hosts/herdr/tts-plugin/`) → 198 passed, 2.84s. Note: running them with the brain venv fails 26 + 1 collection error (`ModuleNotFoundError: agent_tts`) — environmental, requires the engine package; reproduced identical on base `7dcf90a` scratch? not needed: the failures were import-environment, all green with the engine venv.
   - `tests/test_tts_daemon.py` (brain, isolated `mktemp -d /tmp/pn40XXXX`, HOME/TMPDIR/HERDR_BRAIN_STATE_DIR/XDG_* exported) → 13 passed, 0.10s (differential: a well-formed pid file probes exactly as today; matrix untouched — no brain code change).
   - Scratch `/tmp/opencode/pn40-base` created during a base-differential attempt and left; cleaned below.
 - L6 (2026-12-14): S# coverage summary — S1 done (map above, file:line, incl. corrections to two brief premises); S2 done via the first branch (minimal writer fix, owner: plugin — the daemon owns its pid file; engine namespace untouched, no engine code changed); S3 covered by existing brain tests (stale/missing/garbage/pid-reuse all pinned `down`) + the map proving idle-exit never touches the brain-facing pid file; the residual "external deletion" honesty gap is NOT fixable write-side and is raised as the contract question (L4); S4 done (harness addition + differential, no existing test moved, `server.py` untouched); S5 done (zero writes/kills/invocations against the live service; only read-only evidence).
