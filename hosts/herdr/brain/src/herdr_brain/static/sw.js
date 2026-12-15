@@ -184,13 +184,21 @@ function pushNotificationOptions(payload) {
  * ALWAYS { focus: true, url } — never an approving POST (see the
  * decision note above). A gate action lands on the gate's deep link so
  * the PWA can surface the live approval card; a plain click lands on
- * the app root. */
+ * the app root. PN-08 S1: a gate tap also carries the gate id on the
+ * plan — a NEW window navigates to the deep link, but an ALREADY-OPEN
+ * window keeps its URL (no reload, the live call state stays), so the
+ * worker hands it the gate as a brain-open-gate message instead. */
 function clickPlan(event) {
   var notification = (event && event.notification) || {};
   var data = notification.data || {};
   var action = (event && event.action) || "";
   if (action === "approve" || action === "reject") {
-    return { focus: true, url: data.gate ? "/?gate=" + encodeURIComponent(data.gate) : "/" };
+    var gate = data.gate ? String(data.gate) : null;
+    return {
+      focus: true,
+      url: gate ? "/?gate=" + encodeURIComponent(gate) : "/",
+      gateId: gate,
+    };
   }
   /* A body tap opens the chat the notification is about: the pane id
    * rides the notification data, so the deep link lands the PWA on
@@ -349,14 +357,16 @@ self.addEventListener("push", function (event) {
 self.addEventListener("notificationclick", function (event) {
   var plan = clickPlan(event);
   event.notification.close();
-  event.waitUntil(focusOrOpen(plan.url, plan.paneId || null));
+  event.waitUntil(focusOrOpen(plan.url, plan.paneId || null, plan.gateId || null));
 });
 
 /* Focus wins; a focused window keeps its URL — the pane switch rides a
- * brain-open-pane message instead (a navigate here would reload the
- * app and drop the live call state for a mere chat switch). Only a NEW
- * window navigates to the deep link the plan carries. */
-function focusOrOpen(url, paneId) {
+ * brain-open-pane message and, PN-08 S1, a gate tap rides a
+ * brain-open-gate message (both are page-side CARD opens; neither ever
+ * approves anything — a reload would drop the live call state for a
+ * mere switch). Only a NEW window navigates to the deep link the plan
+ * carries. */
+function focusOrOpen(url, paneId, gateId) {
   return self.clients.matchAll({ type: "window", includeUncontrolled: true })
     .then(function (windows) {
       for (var i = 0; i < windows.length; i++) {
@@ -366,6 +376,11 @@ function focusOrOpen(url, paneId) {
           if (paneId && client.postMessage) {
             try {
               client.postMessage({ type: "brain-open-pane", paneId: paneId });
+            } catch (err) { /* best effort: the focus still happens */ }
+          }
+          if (gateId && client.postMessage) {
+            try {
+              client.postMessage({ type: "brain-open-gate", gateId: gateId });
             } catch (err) { /* best effort: the focus still happens */ }
           }
           return client.focus();

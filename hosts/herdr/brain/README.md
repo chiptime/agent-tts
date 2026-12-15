@@ -489,7 +489,14 @@ end-to-end encrypted to each subscribed phone (RFC 8291 payloads and RFC
   in the page's localStorage; shipping the server's approval token inside
   a payload would put a write secret on a weaker surface). Every tap only
   focuses or opens the PWA on that gate; the decision then happens in the
-  approval card, behind the access gate, like every other write.
+  approval card, behind the access gate, like every other write. The gate
+  tap lands on `/?gate=<id>` (PN-08): a cold start opens THE approval card
+  for that live gate — resolved via the existing `GET /approval/current`
+  contract, arms only when the id matches — while an unknown, resolved or
+  expired gate gets an honest "ya no está activa" message and an
+  already-open window receives the gate as a `brain-open-gate` message
+  instead of a reload. The URL parameter is consumed once; the tap itself
+  never approves anything.
 - **Fail-closed store**: a corrupt `push-subscriptions.json` is never
   reset — subscribe answers a 500 and not one byte changes until the
   operator repairs it (the file holds per-device delivery keys).

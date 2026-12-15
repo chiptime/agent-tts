@@ -552,6 +552,35 @@
     } catch (err) { return null; }
   }
 
+  /* Push gate deep link (PN-08 S1): a gate notification tap lands the
+   * PWA on /?gate=<id>. Same consume-once discipline as the pane link:
+   * the boot cleans the URL BEFORE handling, and the card opens only
+   * when the server still holds THAT live gate — an unknown, resolved
+   * or expired id gets the honest localized message and nothing is
+   * ever approved from the link itself. */
+  function deepLinkGate() {
+    try {
+      var m = window.location.search.match(/[?&]gate=([^&]+)/);
+      return m ? decodeURIComponent(m[1]) : null;
+    } catch (err) { return null; }
+  }
+
+  /* Resolve a requested gate id into THE approval card: recoverGate
+   * arms only when /approval/current returns that exact live gate; any
+   * other answer (resolved, expired, unknown, offline) is an honest
+   * message — never a wrong gate rendered as the requested one. */
+  function openGateDeepLink(gateId) {
+    if (!gateId) return;
+    approvalFlow.recoverGate(gateId, sessionId).then(function (payload) {
+      if (payload) {
+        approvalCardDismissed = false;  // the tap asked for this card
+        renderApprovalCard();
+      } else {
+        showToast(t("push.gate_gone"), 6000);
+      }
+    });
+  }
+
   function adoptCallContext() {
     return readFetch("/call/context")
       .then(function (resp) { return resp.ok ? resp.json() : null; })
@@ -12187,6 +12216,14 @@
       try { history.replaceState(null, "", "/"); } catch (err) { /* offline origin */ }
       if (linked !== selectedPane) selectAgent(linked);
     }
+    /* The gate deep link (PN-08 S1), consumed the same way: cleaned
+     * from the URL first, then resolved against the LIVE gate — the
+     * cold start and the fresh-navigation paths land here. */
+    var linkedGate = deepLinkGate();
+    if (linkedGate) {
+      try { history.replaceState(null, "", "/"); } catch (err) { /* offline origin */ }
+      openGateDeepLink(linkedGate);
+    }
     refreshState();
     /* T7 reload recovery (PRD §5): ask the server whether the session
      * still has a live gate (mid-gate reload — or a handover from the
@@ -12559,6 +12596,15 @@
       if (!data || data.type !== "brain-open-pane" || !data.paneId) return;
       var target = String(data.paneId);
       if (!lastHerd.length || herdEntry(target)) selectAgent(target);
+    });
+    /* PN-08 S1: a gate tap on an ALREADY-OPEN window rides the same
+     * channel (the focused window keeps its URL — no reload). The
+     * openGateDeepLink path fetches /approval/current, opens THE card
+     * for that gate or shows the honest message; it never approves. */
+    navigator.serviceWorker.addEventListener("message", function (event) {
+      var data = event && event.data;
+      if (!data || data.type !== "brain-open-gate" || !data.gateId) return;
+      openGateDeepLink(String(data.gateId));
     });
     navigator.serviceWorker.register("/sw.js").then(function (reg) {
       /* Tell the worker which shell build THIS page booted with, so

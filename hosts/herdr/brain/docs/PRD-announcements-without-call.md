@@ -436,8 +436,16 @@ nada falla.
   puede probar que el texto está libre de secretos. El sender re-enmascara
   en el wire como defensa en profundidad, nunca como garantía. Nunca un
   bearer de dispositivo, token de aprobación, token de habla o request id.
-  El tap solo enfoca o abre `/?gate=<id>` — el contrato del Service Worker
-  no cambió (`sw.js` intacto); el consumo del deep link es de PN-08.
+   El tap solo enfoca o abre `/?gate=<id>` — el contrato del Service Worker
+   no cambió (`sw.js` intacto); el consumo del deep link es de PN-08.
+   PN-08 lo consumió (S1): el boot lee `?gate=<id>` una vez (URL limpia con
+   `replaceState` ANTES de actuar), consulta el contrato existente
+   `GET /approval/current` y solo arma la tarjeta cuando el gate vivo
+   devuelve ESE `gate_id` — un id desconocido, resuelto o caducado muestra
+   el mensaje honesto localizado («Esa aprobación ya no está activa…») y no
+   envía nada. Una ventana YA abierta recibe el gate por mensaje
+   `brain-open-gate` del worker (sin reload: el estado de llamada vivo se
+   conserva); el tap jamás aprueba ni rechaza por sí mismo.
 - **Camino serial**: un gate se abre en el thread de un request `/ask`, pero
   el push lo maneja el ciclo del watcher. El observer del store solo encola
   en un feed (`_GateFeed`); `HerdNotifier.tick` dispara primero el vencido

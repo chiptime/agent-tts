@@ -524,6 +524,7 @@
     "push.test_sent": "Test notification sent ({sent})",
     "push.test_none": "Nothing was sent — is another device subscribed?",
     "push.test_failed": "The test never reached the brain — no connection",
+    "push.gate_gone": "That approval is no longer active — it was probably resolved or expired.",
 
     /* ---- status cards (POST-08): AI quotas + host load ---- */
     "quotas.title": "AI quotas",

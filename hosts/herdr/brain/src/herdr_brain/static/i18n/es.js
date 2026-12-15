@@ -524,6 +524,7 @@
     "push.test_sent": "Notificación de prueba enviada ({sent})",
     "push.test_none": "No se envió nada — ¿hay otro dispositivo suscrito?",
     "push.test_failed": "La prueba no llegó al brain — sin conexión",
+    "push.gate_gone": "Esa aprobación ya no está activa — quizá fue resuelta o caducó.",
 
     /* ---- status cards (POST-08): cuotas de IA + carga del host ---- */
     "quotas.title": "Cuotas de IA",

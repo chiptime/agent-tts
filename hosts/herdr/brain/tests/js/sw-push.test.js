@@ -98,7 +98,9 @@ test("an approve action focuses the gate's deep link, never posts", () => {
     action: "approve",
     notification: { data: { paneId: "w2:p1", gate: "g_abc123" } },
   });
-  assert.deepEqual(plan, { focus: true, url: "/?gate=g_abc123" });
+  /* PN-08 S1: the id rides the plan for the focus message — still a
+   * focus/open, never an approving POST. */
+  assert.deepEqual(plan, { focus: true, url: "/?gate=g_abc123", gateId: "g_abc123" });
 });
 
 test("a reject action also only focuses", () => {
@@ -106,7 +108,7 @@ test("a reject action also only focuses", () => {
     action: "reject",
     notification: { data: { gate: "g_abc123" } },
   });
-  assert.deepEqual(plan, { focus: true, url: "/?gate=g_abc123" });
+  assert.deepEqual(plan, { focus: true, url: "/?gate=g_abc123", gateId: "g_abc123" });
 });
 
 test("an action without a gate id lands on the app root", () => {
@@ -114,7 +116,7 @@ test("an action without a gate id lands on the app root", () => {
     action: "approve",
     notification: { data: { gate: null } },
   });
-  assert.deepEqual(plan, { focus: true, url: "/" });
+  assert.deepEqual(plan, { focus: true, url: "/", gateId: null });
 });
 
 test("a plain click opens the chat the notification is about", () => {
@@ -133,4 +135,30 @@ test("a plain click without a pane still lands on the app root", () => {
     notification: { data: { paneId: null, gate: null } },
   });
   assert.deepEqual(plan, { focus: true, url: "/" });
+});
+
+/* ---- PN-08 S1: an already-open window learns the gate by message ----
+ * A focused window keeps its URL (no reload — the live call state
+ * stays); the gate id must therefore ride the plan so the worker can
+ * hand it to the page as a brain-open-gate message. Still never an
+ * approving POST: the page only OPENS the card. */
+
+test("a gate action's plan carries the gate id for the focus message", () => {
+  const plan = clickPlan({
+    action: "approve",
+    notification: { data: { paneId: "w2:p1", gate: "g_abc123" } },
+  });
+  assert.equal(plan.gateId, "g_abc123");
+  assert.equal(plan.focus, true);
+  assert.equal(plan.url, "/?gate=g_abc123");
+  assert.equal(plan.paneId, undefined);   // the gate beats the chat here
+});
+
+test("a plan without a gate carries no gate id", () => {
+  const plan = clickPlan({
+    action: "",
+    notification: { data: { paneId: "w2:p1", gate: null } },
+  });
+  assert.equal(plan.gateId, undefined);
+  assert.equal(plan.paneId, "w2:p1");
 });

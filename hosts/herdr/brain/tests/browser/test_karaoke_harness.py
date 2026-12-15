@@ -53,6 +53,10 @@ EXPECTED_DIGESTS = {
     # + the brain-open-pane worker message); sw.js rides the same change
     # but is not served (nor requested) in this harness. Includes the
     # concurrent live-engine app.js hunks on this tree.
+    # PN-08 S1 re-pin (/app.js, /approval.js, both i18n): the gate deep
+    # link (?gate=<id> consumed once, recoverGate arms only the matching
+    # live gate, the brain-open-gate worker message) and the honest
+    # "ya no está activa" toast copy.
     # Re-pinned again for the live-call drawer work (2026-11-17): the
     # stacked interim strip + the ✚ new-call button (index.html, app.js,
     # both i18n) and the 80dvh sheet diving behind the footer (index.html)
@@ -249,7 +253,7 @@ EXPECTED_DIGESTS = {
     # card styles ride index.html, and app.js boot-injects confirm.js
     # (no index tag: the offline-shell pin keeps index-referenced
     # assets inside sw.js's SHELL precache, untouched per S6).
-    "/app.js": "c5090ad55544ccae4dcd257005befa9aa83b6de9e8fb5b98a5e0343744741fb9",
+    "/app.js": "64453ef9e77599833e95a65e2e8ed6e4194621e7e217cb76de200530c20bfb12",
     "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
     "/push.js": "28e9dd9c444f8f5948d7fc3186a461cf113c1d4de8266e9de769c0781502eaa7",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -292,7 +296,7 @@ EXPECTED_DIGESTS = {
     # fields (destructive/reason); app.js paints the .ap-reason line and
     # the .ap-card.destructive highlight (styles + approval.destructive_
     # reason key in index.html/both i18n).
-    "/approval.js": "3102929d8dffdad4274c37a8760ceab0afb83f8f298a17363f8832b604bc5431",
+    "/approval.js": "49f306d5c3bb6060ed63fd3a3b034df97739ce115a39e2e716d26a7ac4226760",
     "/consult.js": "fc2e4d18c206164fcec7a8baf2be1697e5b6d86152ed12c432169a70c1113bc4",
     "/endpointing.js": "7f5b6e58ecbae33f3134625fb242e6f5b5001c579714ad79cddb18f4044eb9f8",
     "/vad.js": "0bb7e5891c2da564aa1ab88b763a6d85381f374b0ed4c90e8eab498b4ffe2cad",
@@ -317,8 +321,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "f4113259b25d6920407cbc6b8c389f0e67d547e536fe1dbfe84c978966be0d06",
-    "/i18n/es.js": "0fd69645605028e7357fc67cbdcaa93c3dc7a07b2a1e29a605488e28ef1e88af",
+    "/i18n/en.js": "5eab6df5b3804c6f9ad6f7cd5fb17f73582dd828d52c596d96117efce88419bc",
+    "/i18n/es.js": "447efbc81ed6d169c4f275491ad4f14b7bbb50224b484576135df8a071b9fc58",
     "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",
