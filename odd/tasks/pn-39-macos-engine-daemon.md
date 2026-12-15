@@ -60,3 +60,10 @@ Conclusion: no provable defect exists on Linux (suite green, all in-file waits b
 1. In the failing job's log, keep: the full `=== FAILURES ===` block, the `short test summary` lines, and the `== X failed, Y passed in Zs ==` line. A MISSING summary line means a true wedge (C2 class) — then the last log line before the kill names the wedged test.
 2. Re-run the macOS job's suite step with `python -m pytest tests/test_daemon.py -q --tb=long -rfE` (lead decision; ci.yml is not this milestone's file) — the long traceback pins the exact assert and local variables.
 3. Recommended (lead decision, needs `engine/pyproject.toml` — outside this milestone's surfaces): add `pytest-timeout` to dev extras with a generous per-test timeout (e.g. `--timeout=120 --timeout-method=thread`) so a true C2 wedge fails with a thread-dump instead of eating the job.
+
+## Signed check
+
+- Date: 2026-12-15 02:26 CET (Tuesday, inside the authorized commit window).
+- Commits/Files: `a5b90fe` engine/tests/test_daemon_pn39.py (new, 4 probes) · `267987c` engine/tests/test_daemon.py (+90/−19, bounded main-thread plays) · `5802d68` + this commit odd/tasks/pn-39-macos-engine-daemon.md. Worktree clean, branch fix/pn-39-macos-engine-daemon, base 8f946d8.
+- Verification: baseline focused `49 passed in 41.54s` / full `1567 passed, 10 skipped in 171.12s` / ruff clean; after: probes `4 passed in 2.55s`, focused repeated `53 passed in 43.27s` and `53 passed in 43.49s`, full `1571 passed, 10 skipped, 2 warnings, 10 subtests in 171.26s`, ruff `All checks passed!`. All commands run in the foreground with an isolated short `mktemp -d` sandbox under /tmp (same-invocation create/use/remove); scratch path pattern `/tmp/p39.XXXXXX`, removed via trap; no scratch left inside the worktree.
+- Status: implemented, all four S# covered, verifier pending (dispatched by the lead). Blockers: none. Gaps: the expired CI log could not be fetched (no network authorization), so the macOS-specific root cause remains ranked-diagnosis-only; capture plan for the next failure is in this doc. `engine/src/agent_tts/daemon.py` untouched (no proven defect — S3 branch).
