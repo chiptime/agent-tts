@@ -58,8 +58,30 @@
       return null;
     }
 
+    var voicePicker = null;
     function updateVoice() {
-      state.voice = getBestVoice();
+      var voices = speechSynth && speechSynth.getVoices ? speechSynth.getVoices() : [];
+      var previous = state.voice;
+      state.voice = voices.find(function (v) {
+        return previous && v.name === previous.name && v.lang === previous.lang && v.voiceURI === previous.voiceURI;
+      }) || getBestVoice();
+      if (!voicePicker) return;
+      voicePicker.replaceChildren();
+      voicePicker.hidden = !voices.length;
+      var system = doc.createElement('option');
+      system.textContent = 'Voz del sistema';
+      voicePicker.appendChild(system);
+      voices.forEach(function (voice) {
+        var option = doc.createElement('option');
+        option.textContent = voice.name + ' (' + voice.lang + ')';
+        option.selected = !useDefaultVoice && voice === state.voice;
+        voicePicker.appendChild(option);
+      });
+      voicePicker.onchange = function () {
+        state.voice = voices[voicePicker.selectedIndex - 1] || null;
+        useDefaultVoice = !state.voice;
+        if (state.currentIndex >= 0) playFromIndex(state.currentIndex);
+      };
     }
 
     if (speechSynth && 'onvoiceschanged' in speechSynth) {
@@ -387,6 +409,16 @@
       }
     }
 
+    var activeUtterance = null;
+    var useDefaultVoice = false;
+    var startTimer = null;
+
+    function releaseUtterance() {
+      clearTimeout(startTimer);
+      startTimer = null;
+      activeUtterance = null;
+    }
+
     // Reproducción frase a frase con protección contra los bugs de Chromium
     function playFromIndex(index) {
       if (!supported) return;
@@ -410,51 +442,75 @@
         onSpeechStateChange({ isPlaying: true, index: index, total: state.sentences.length });
       }
 
-      // Cancelar cualquier audio previo
-      speechSynth.cancel();
+      // Invalidar antes de cancelar: pueden llegar eventos de la frase anterior.
+      if (activeUtterance || speechSynth.speaking || speechSynth.pending) {
+        releaseUtterance();
+        speechSynth.cancel();
+      }
+      if (speechSynth.paused && speechSynth.resume) speechSynth.resume();
 
-      // Retardo de 40ms para que Chromium limpie la cola interna y no cancele de inmediato
-      setTimeout(function () {
-        if (!state.isPlaying || state.currentIndex !== index) return;
+      var utterance = new win.SpeechSynthesisUtterance(sentence.text);
+      activeUtterance = utterance;
+      utterance.rate = state.rate;
+      utterance.pitch = 1;
+      if (!useDefaultVoice) {
+        var voice = state.voice || getBestVoice();
+        if (voice) utterance.voice = voice;
+        else utterance.lang = 'es-ES';
+      }
 
-        if (speechSynth.resume) speechSynth.resume();
-
-        var utterance = new win.SpeechSynthesisUtterance(sentence.text);
-        utterance.rate = state.rate;
-        utterance.lang = 'es-ES';
-
-        var voice = getBestVoice();
-        if (voice) {
-          utterance.voice = voice;
+      function fail(reason) {
+        if (activeUtterance !== utterance) return;
+        releaseUtterance();
+        state.isPlaying = false;
+        state.isPaused = false;
+        speechSynth.cancel();
+        updatePlayPauseButton();
+        var status = doc && doc.getElementById('tts-status-text');
+        var message = reason + ' · Reintentar: ▶';
+        if (reason === 'synthesis-failed') {
+          message = useDefaultVoice ? 'Falló la voz del sistema' : 'synthesis-failed · ▶ Probar voz del sistema';
+          useDefaultVoice = true;
+          if (voicePicker) voicePicker.selectedIndex = 0;
         }
+        if (status) status.textContent = message;
+        if (onSpeechStateChange) onSpeechStateChange({ isPlaying: false, index: index });
+      }
 
-        utterance.onend = function () {
-          if (state.isPlaying && state.currentIndex === index) {
-            playFromIndex(index + 1);
-          }
-        };
+      utterance.onstart = function () {
+        if (activeUtterance !== utterance) return;
+        clearTimeout(startTimer);
+        startTimer = null;
+        updateStatusUI();
+      };
+      utterance.onend = function () {
+        if (activeUtterance !== utterance) return;
+        releaseUtterance();
+        if (state.isPlaying && state.currentIndex === index) playFromIndex(index + 1);
+      };
+      utterance.onerror = function (err) { fail(err.error || 'Error de voz'); };
 
-        utterance.onerror = function (err) {
-          // Ignorar cancelaciones e interrupciones voluntarias para evitar bucle infinito
-          if (err.error === 'interrupted' || err.error === 'canceled') {
-            return;
-          }
-          console.warn('TTS error en síntesis:', err.error);
-          state.isPlaying = false;
-          state.isPaused = false;
-          updatePlayPauseButton();
-          if (onSpeechStateChange) onSpeechStateChange({ isPlaying: false, index: index });
-        };
-
+      // Mantener speak dentro del toque; el temporizador solo vigila el inicio.
+      startTimer = setTimeout(function () { fail('La voz no responde'); }, 6000);
+      try {
         speechSynth.speak(utterance);
-      }, 40);
+        if (activeUtterance === utterance) updateStatusUI();
+      } catch (err) {
+        fail(err.name || 'Error de voz');
+      }
     }
 
     function pausePlayback() {
       if (!supported) return;
       state.isPlaying = false;
       state.isPaused = true;
-      speechSynth.pause();
+      updateStatusUI();
+      if (startTimer !== null) {
+        releaseUtterance();
+        speechSynth.cancel();
+      } else {
+        speechSynth.pause();
+      }
       updatePlayPauseButton();
       if (onSpeechStateChange) onSpeechStateChange({ isPlaying: false, isPaused: true, index: state.currentIndex });
     }
@@ -474,8 +530,9 @@
       state.isPlaying = true;
       state.isPaused = false;
 
-      if (speechSynth.paused && speechSynth.resume) {
+      if (activeUtterance && speechSynth.paused && speechSynth.resume) {
         speechSynth.resume();
+        updateStatusUI();
         updatePlayPauseButton();
         if (onSpeechStateChange) onSpeechStateChange({ isPlaying: true, index: state.currentIndex });
       } else {
@@ -488,6 +545,7 @@
       state.isPlaying = false;
       state.isPaused = false;
       state.currentIndex = -1;
+      releaseUtterance();
       speechSynth.cancel();
 
       if (doc) {
@@ -549,6 +607,8 @@
 
     function closePlayerBar() {
       stopPlayback();
+      useDefaultVoice = false;
+      updateVoice();
       state.isOpen = false;
       var bar = doc ? doc.getElementById('tts-bar') : null;
       if (bar) bar.classList.remove('tts-open');
@@ -585,7 +645,11 @@
       var current = state.currentIndex >= 0 ? state.currentIndex + 1 : 0;
 
       if (current > 0) {
-        statusText.textContent = 'Frase ' + current + ' de ' + total;
+        var phase = state.isPaused ? 'Pausa' : '';
+        if (activeUtterance && state.isPlaying) {
+          phase = startTimer !== null ? 'Esperando voz' : 'Leyendo';
+        }
+        statusText.textContent = (phase ? phase + ' · ' : '') + 'Frase ' + current + ' de ' + total;
       } else {
         statusText.textContent = total + ' frases listas · Toca una frase para escuchar';
       }
@@ -686,12 +750,14 @@
           '</button>' +
         '</div>' +
         '<div class="tts-status-row">' +
-          '<span id="tts-status-text">Cargando lectura...</span>' +
-          '<span class="tts-hint">💡 Toca cualquier texto para saltar</span>' +
+          '<span id="tts-status-text" role="status">Cargando lectura...</span>' +
+          '<select id="tts-voice" aria-label="Voz de lectura" title="Cambiar voz y repetir la frase" style="min-width:0;max-width:48%;min-height:32px"></select>' +
         '</div>';
 
       var container = mountTarget || doc.body;
       if (container) container.appendChild(bar);
+      voicePicker = doc.getElementById('tts-voice');
+      updateVoice();
 
       var playBtn = doc.getElementById('tts-play-btn');
       var stopBtn = doc.getElementById('tts-stop-btn');

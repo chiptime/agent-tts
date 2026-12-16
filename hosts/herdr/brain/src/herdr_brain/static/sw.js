@@ -74,7 +74,8 @@ for (var i = 0; i < SHELL_ASSETS.length; i++) SHELL_ASSET_SET[SHELL_ASSETS[i]] =
  * destructive-confirmation card next to a NEWER app.js — in the PWA
  * forever (the 2026-11-06 mixed-shell lesson). They stay in SHELL_ASSETS
  * for the offline fallback, but the network is always tried first. */
-var NETWORK_FIRST_ASSETS = { "/stream-worklet.js": true, "/confirm.js": true };
+// The running server can also serve a new karaoke engine under the same stamp.
+var NETWORK_FIRST_ASSETS = { "/stream-worklet.js": true, "/confirm.js": true, "/tts-engine.js": true };
 
 /* The API denylist, spelled out for the reader — the routing rule is
  * default-deny, so this list is documentation plus a belt: even if a
@@ -136,7 +137,7 @@ function shellFromIndex(html) {
 
 /* One request URL → routing strategy.
  *  "navigation"           — network-first, cached-shell fallback
- *  "asset-network-first"  — shell asset that must refresh (worklet)
+ *  "asset-network-first"  — shell asset that must refresh (worklet, karaoke)
  *  "asset"                — cache-first (explicit shell list only)
  *  "bypass"               — the worker never touches it (network only) */
 function fetchPlan(url, method) {
@@ -379,7 +380,7 @@ self.addEventListener("fetch", function (event) {
   }
 
   if (plan === "asset-network-first") {
-    /* Freshness wins for the worklet; the cached copy (current build,
+    /* Freshness wins for audio scripts; the cached copy (current build,
      * 200/basic only) is the offline fallback. */
     event.respondWith(
       fetch(event.request).then(function (resp) {

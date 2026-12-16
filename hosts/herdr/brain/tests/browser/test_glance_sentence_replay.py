@@ -80,6 +80,33 @@ def app(karaoke_app, *, texts=(RAW,), html=HTML, user=False):
     return harness
 
 
+def test_browser_speech_launch_from_glance(karaoke_app):
+    harness = karaoke_app()
+    responses(harness, payload(texts=('Hola mundo.',), html=(
+        '<p><span class="tts-sent" data-sent-idx="0">Hola mundo.</span></p>'
+    )))
+    harness.context.add_init_script("""(() => {
+        localStorage.setItem('herdr-brain-voice-engine', 'navegador');
+        window.spoken = [];
+        speechSynthesis.speak = u => window.spoken.push(u);
+    })();""")
+    page = harness.page
+    page.set_viewport_size({'width': 412, 'height': 892})
+    harness.load()
+    anchor(harness, 0).click(timeout=4000)
+    assert page.evaluate('spoken.map(u => u.text)') == ['Hola mundo.']
+    status = page.locator('#tts-status-text')
+    expect(status).to_contain_text('Esperando voz', timeout=1000)
+    page.evaluate('spoken[0].onerror({error: "synthesis-failed"})')
+    expect(status).to_contain_text('synthesis-failed')
+    page.locator('#tts-play-btn').click()
+    assert page.evaluate('spoken.map(u => u.text)') == ['Hola mundo.'] * 2
+    page.evaluate('spoken[1].onstart()')
+    expect(status).to_contain_text('Leyendo')
+    page.evaluate('spoken[1].onend()')
+    expect(page.locator('.tts-active')).to_have_count(0)
+
+
 def anchor(harness, index=1, owner=0, continuation=False):
     cls = ".tts-sent-cont" if continuation else ".tts-sent"
     return harness.page.locator(SURFACE).nth(owner).locator(cls + f'[data-sent-idx="{index}"]').first

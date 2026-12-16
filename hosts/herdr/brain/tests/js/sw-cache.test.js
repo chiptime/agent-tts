@@ -114,6 +114,11 @@ test("explicit shell assets are cache-first, stamped or bare", () => {
   assert.equal(sw.fetchPlan(new URL(ORIGIN + "/sw.js"), "GET"), "asset");
 });
 
+test("karaoke refreshes even when the running server reuses its build stamp", () => {
+  assert.equal(sw.fetchPlan(new URL("/tts-engine.js?v=ab69618", ORIGIN), "GET"), "asset-network-first");
+  assert.ok(sw.SHELL_ASSETS.includes("/tts-engine.js"));
+});
+
 test("the audio worklet is network-first so a stale build never serves", () => {
   // /stream-worklet.js feeds the live uplink and is not referenced by the
   // rendered index, so it has no build stamp of its own. Serving it

@@ -387,7 +387,7 @@ EXPECTED_DIGESTS = {
     "/pairing.js": "e3ae1c584ba282050c908eb953ccda7e39fa5d153094b9a54866e05dd6f9ec03",
     "/stream-uplink.js": "b6219ada4a8f5753cdd3608b6e5733eba477f0027c79811b00914c85230f2324",
     "/stream-worklet.js": "af0ce65c1775eac8babad1c6727c345b30c59906581edd4f07d70ac8d2b61eec",
-    "/tts-engine.js": "f7e024a9b95b9006f33dc469e0e8b5f124a5eee03a77c535d4eed0b6b838b911",
+    "/tts-engine.js": "9af61a2bf9d708c552206d57bcba0bf0b730c4722c014f3c9ab807d890bd0aba",
 }
 
 
