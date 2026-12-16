@@ -49,6 +49,15 @@ TURNS_PAYLOAD = {
 
 def _load_app(karaoke_app):
     harness = karaoke_app()
+    # Headless Linux Chromium exposes zero voices and fires synthesis-failed
+    # asynchronously, which would overwrite #tts-status-text mid-assertion.
+    harness.context.add_init_script(
+        "(() => { if (!window.speechSynthesis) return; "
+        "speechSynthesis.speak = u => { if (u && u.onstart) Promise.resolve().then(() => u.onstart()); }; "
+        "speechSynthesis.cancel = () => {}; "
+        "speechSynthesis.pause = () => {}; "
+        "speechSynthesis.resume = () => {}; })();"
+    )
     harness.respond("/conversation", TURNS_PAYLOAD, query=("pane_id",))
     harness.respond("/conversation/fixture%3Areader/rendered", TURNS_PAYLOAD)
     harness.load()
