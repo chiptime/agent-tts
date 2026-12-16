@@ -1981,7 +1981,16 @@ stop_audio() {
   # duplicated announcements. Watcher reaping belongs to the daemon-exit
   # cleanup trap, which kills CHILD_PIDS alongside the locks.
 
-  rm -f "$LOCK_FILE" "$PID_FILE" "$IPC_SOCKET" /tmp/agent-tts-player.sock /tmp/agent-tts-playing.lock /tmp/agent-tts-current.pid
+  # S1: never unlink the engine's transport files here. A live daemon keeps
+  # accepting on its bound fd, but once the path is gone no client can
+  # connect: every later stop is a silent no-op while audio keeps playing,
+  # and the next playback spawns a SECOND implicit daemon on the freed path
+  # (two listeners on one path, the orphan unreachable — the observed
+  # stuck-talking state). The daemon removes its own socket on orderly exit
+  # (ownership-aware cleanup, RF-AT-09-3) and the next bind reclaims a
+  # stale path, so sweeping them here buys nothing. The lock/pid sweep
+  # stays: that is this plugin's own playing-mutex semantics.
+  rm -f "$LOCK_FILE" "$PID_FILE"
 
   if [[ "$stopped" == true ]]; then
     echo "$(tt player.stopped)"
