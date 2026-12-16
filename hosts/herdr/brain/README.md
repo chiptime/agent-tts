@@ -1709,6 +1709,12 @@ the pytest PID and producing false `FAIL daemon` reports. Keep the temp
 path short: a long `TMPDIR` breaks the hook-permission socket tests
 (`AF_UNIX` path limit).
 
+Cleanup belongs to the same command that created the sandbox: `export`
+does not survive to the next agent tool call, so a later `rm -rf "$HOME"`
+resolves to the real home (on 2026-12-14 that erased `/home/bruno` until
+the tool timeout killed it). Remove it with `rm -rf "${T:?}"` in that same
+invocation, or with a `trap` inside a script; never `rm -rf` `$HOME` or `~`.
+
 ```bash
 .venv/bin/python -m pytest -q        # unit tests; ALL herdr/herdr-tts subprocess mocked
 scripts/smoke_readonly.sh           # live READ-ONLY checks only, never sends prompts
