@@ -14,7 +14,10 @@ tests/test_server_permission.py tests/test_config.py` desde
   cfg.opencode_url actual; v2 con un nuevo cfg.opencode2_url configurable por
   HERDR_BRAIN_OPENCODE2_URL, por defecto desactivado/None)".
 - S2: "elegido con la MISMA evidencia de origen que usa la flota (en qué DB
-  vive el id de sesión) y NUNCA por título/puerto/etiqueta".
+  vive el id de sesión) y NUNCA por título/puerto/etiqueta" — CORREGIDO por
+  el lead (m4a-fix, L8): con opencode2_url configurado, una DB ausente/
+  ilegible/bloqueada/desconocida NO demuestra ausencia del id => evidencia
+  incompleta => rechazo sin envíos; solo con v2 NO configurado no se lee DB.
 - S3: "el payload de respuesta conserva {"reply": once|always|reject} salvo
   que una sonda real demuestre otra forma: sonda primero, adaptar después,
   jamás adivinar".
@@ -45,6 +48,10 @@ tests/test_server_permission.py tests/test_config.py` desde
 - T5 (S1-S5): tests RED primero (test_permissions/test_server_permission/test_config) y GREEN. [route: inline] DONE — RED 11 fallas observado, GREEN 67/67.
 - T6 (S5): diferencial base (e2e8f190) vs candidato para la superficie de permisos. [route: inline] DONE — L7.
 - T7: ## Cierre + mem_save + informe done al lead. [route: inline] DONE.
+- T8 (S2, m4a-fix): DB ausente/ilegible/bloqueada/esquema desconocido con v2
+  configurado => rechazo sin envíos (ambas direcciones); higiene de
+  credenciales del userinfo; bloque de sonda reproducible en el ODD.
+  [route: inline] DONE — L9.
 
 ## Log
 
@@ -132,6 +139,144 @@ tests/test_server_permission.py tests/test_config.py` desde
   `test_app_shutdown_stops_the_hook_socket` — y `test_mux_zellij_live`
   (9) que requieren zellij/sesión viva. Ningún test de la superficie
   tocada falla.
+- L8 (m4a-fix, 2026-12-17, corrección del lead — verbatim resumido): "con
+  opencode2_url CONFIGURADO y la DB v2 AUSENTE, router.reply('req','once',
+  'only1') (id solo en v1) devuelve True y envía {reply:once} a v1 ... No lo
+  acepto: si el operador configuró un servidor v2, una DB que no puedes
+  abrir NO demuestra que el id no esté en v2 ... la regla del programa es
+  'sin pruebas, no mutar / cero envíos ante ambigüedad' (C1). Cambia: con
+  opencode2_url configurado, v2 DB ausente/ilegible/bloqueada/esquema
+  desconocido => OpenCodeOriginError (422 acotado), CERO envíos a ninguno;
+  SOLO con opencode2_url NO configurado el comportamiento es el de siempre
+  (sin lecturas). Invierte tu test (RED primero con el del verificador:
+  test_configured_missing_v2_db_refuses_without_sending ...) y añade los
+  casos: v2 DB ilegible (basura), esquema sin session_v2, DB bloqueada
+  (lock exclusivo desde otro proceso tuyo: error acotado sin colgarse), y
+  la simétrica: v1 DB ausente/ilegible con v2 configurado y el id solo en
+  v2 => también cero envíos. Comprueba que ningún mensaje de error ni log
+  contiene credenciales del userinfo de la URL (test con
+  http://opencode:SECRETPW@127.0.0.1:1/ y búsqueda de SECRETPW en
+  excepciones, respuestas y logs capturados). Además deja en el ODD, en un
+  bloque exacto y ejecutable, la sonda de la ruta real v2 ... sin imprimir
+  la contraseña".
+  Acción: SessionOriginResolver ahora EXIGE ambas tiendas legibles cuando
+  se usa (solo se construye con v2 configurado): ausente/ilegible/bloqueada
+  /sin tabla esperada => OpenCodeOriginError que nombra la tienda; "ausente
+  = no está" ELIMINADO del resolver. Test del verificador invertido a RED
+  primero; casos añadidos en ambas direcciones; higiene SECRETPW testada
+  (excepción, detalle HTTP, logs); bloque de sonda reproducible añadido
+  abajo (## Sonda reproducible).
+- L9 (m4a-fix, resultados observados 2026-12-17): RED del test del
+  verificador observado contra el resolver ANTERIOR (git checkout del
+  archivo + correr + re-aplicar el parche): id `only1` solo en v1, DB v2
+  ausente → `DID NOT RAISE OpenCodeOriginError` (el código viejo enrutaba
+  a v1 y devolvía True — exactamente el defecto reportado). NOTA honesta:
+  el primer intento de RED del test del verificador PASÓ contra el código
+  viejo porque la DB v1 de MIS datos contenía `SESSION` y no `only1`
+  (probaba "en ninguno", no "solo en v1"); corregido el id antes de
+  declarar el RED. GREEN tras implementar: 76/76 en los tres archivos
+  (9 tests nuevos de m4a-fix). Diferencial de base re-ejecutado: 37/37
+  tests de e2e8f190 sin modificaciones contra el candidato. Suite
+  completa unit/API (sandbox corto /tmp): 6172 passed, 1 failed
+  (`test_app_shutdown_stops_the_hook_socket` — path-length AF_UNIX,
+  REPRODUCIDO IDÉNTICO en la base con el mismo sandbox; verificado
+  aparte), 2 skipped; los errores de mux zellij-live de la corrida previa
+  no aparecieron con el sandbox corto. Higiene SECRETPW: httpx aplica
+  Basic desde userinfo (verificado) y ni `str(exc)` ni caplog ni el
+  detalle HTTP contienen la contraseña en bruto ni en base64 (tests). El
+  lock exclusivo desde un subprocess propio produce error acotado
+  ("database is locked") sin colgarse (test con terminate+wait).
+
+## Sonda reproducible (M4a) — forma real de la ruta de permisos de v2.5.1
+
+Reproduce la evidencia de L4/L5 con el binario REAL de OpenCode 2 solo vía
+el runner autorizado. Nada imprime la contraseña: se lee de serve.log DENTRO
+del sandbox y solo se pasa al proceso python interno. Lo que DEMUESTRA: el
+esquema declarado por el propio servidor (`/openapi.json`), el orden de
+validación (sesión antes que cuerpo) y los códigos exactos para
+`{"decision"}` vs `{"reply"}` sobre un id de request inexistente. Lo que NO
+demuestra: el flujo live de un agente esperando en ask (no se reproducó:
+`permission.create` por API nunca quedó pendiente) ni el comportamiento del
+auth de cara a un navegador real; tampoco el matching de reglas ask de
+config (queda PENDIENTE con el mismo permiso).
+
+```bash
+# 0) Sandboxed dir (fixed name; refuse if it already exists), layout the
+#    runner requires, fake provider copied from dotfiles, synthetic config.
+SB=/tmp/opencode/oc2p-realbin.m4abrain.pX   # pX = your suffix; refuse if exists
+mkdir -p "$SB/home" "$SB/etc" "$SB/home/sbx/.config/opencode" "$SB/home/sbx/prov" "$SB/home/sbx/proj"
+cp /home/bruno/.dotfiles/scripts/fixtures/oc2p-realbin/fake-provider.py "$SB/home/sbx/prov/"
+cat > "$SB/home/sbx/.config/opencode/opencode.json" <<'EOF'
+{
+  "autoupdate": false,
+  "provider": {
+    "fake": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {"baseURL": "http://127.0.0.1:46931/v1", "apiKey": "oc2p-fake-key"},
+      "models": {"fake-chat": {"name": "FC"}}
+    }
+  }
+}
+EOF
+
+# 1) Probe (serve on loopback; password read inside the sandbox, never echoed).
+/home/bruno/.dotfiles/scripts/oc2p-sandbox-run --sandbox "$SB" --timeout 90 -- /bin/bash -c '
+  cd /home/sbx/proj
+  /opt/opencode2/2.5.1/opencode serve --port 46932 --hostname 127.0.0.1 >/home/sbx/serve.log 2>&1 & SP=$!
+  sleep 2
+  PW=$(sed -n "s/^server password //p" /home/sbx/serve.log | head -1)
+  python3 - "$PW" <<PY
+import base64, json, sys, time, urllib.request, urllib.error
+pw = sys.argv[1].strip()
+base = "http://127.0.0.1:46932"
+token = base64.b64encode(("opencode:" + pw).encode()).decode()
+def call(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(base + path, data=data, method=method)
+    req.add_header("Authorization", "Basic " + token)
+    if data: req.add_header("Content-Type", "application/json")
+    try:
+        r = urllib.request.urlopen(req, timeout=10)
+        raw = r.read()
+        return r.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+for _ in range(30):
+    try: call("GET", "/openapi.json"); break
+    except Exception: time.sleep(0.5)
+st, d = call("GET", "/openapi.json")
+json.dump(d, open("/home/sbx/openapi.json", "w"))
+p = d["paths"]["/api/session/{sessionID}/permission/{requestID}/reply"]["post"]
+print("REPLY_BODY_SCHEMA", json.dumps(p["requestBody"]["content"]["application/json"]["schema"]))
+print("REPLY_RESPONSES", sorted(p["responses"].keys()))
+st, sess = call("POST", "/api/session", {"title": "oc2p-m4a-shape"})
+sid = sess["data"]["id"]
+FAKE_RID = "per_oc2pnosuchrequest00000000000000"
+for body in ({"reply": "once"}, {"decision": "once", "message": None}, {"decision": "bogus"}):
+    st, b = call("POST", f"/api/session/{sid}/permission/{FAKE_RID}/reply", body)
+    print("REPLY_PROBE", json.dumps(body), "->", st, json.dumps(b)[:160])
+st, b = call("GET", f"/api/session/{sid}/permission")
+print("LIST_NO_SUCH", st, json.dumps(b))
+PY
+  kill $SP 2>/dev/null
+'
+
+# 2) Read the dumped openapi OUTSIDE the runner (no credentials in it), then
+#    clean up YOUR OWN sandbox (guarded rm, prefix-checked in the same invocation).
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1]+"/home/sbx/openapi.json")); print("reply schema ok:", "decision" in json.dumps(d["paths"]["/api/session/{sessionID}/permission/{requestID}/reply"]))' "$SB"
+rm -rf -- "$SB"
+```
+
+Observado 2026-12-16 (binario 2.5.1, sha 68a16c6e…): `REPLY_BODY_SCHEMA`
+exige `decision` (enum `once|always|reject`, `message` string|null,
+additionalProperties false) y responde 204; `REPLY_PROBE {"reply": "once"}`
+→ 400 `InvalidRequestError "Missing key at [\"decision\"]"`;
+`{"decision": "once", "message": null}` → 404 `PermissionNotFoundError`
+(cuerpo VÁLIDO, llegó a la búsqueda); `{"decision": "bogus"}` → 400
+`Expected Permission.Reply`; `LIST_NO_SUCH` (sesión creada, sin pendientes)
+→ 200 `{"data": []}`. La sesión se crea ANTES (la búsqueda de sesión
+precede a la validación del cuerpo: con sesión inexistente AMBOS cuerpos
+dan 404 y no demuestran nada sobre el cuerpo).
 
 ## Cierre
 
@@ -157,9 +302,13 @@ tests/test_server_permission.py tests/test_config.py` desde
   - S1: CUBIERTO — mapa por origen con v1 `cfg.opencode_url` y v2
     `cfg.opencode2_url` (HERDR_BRAIN_OPENCODE2_URL, default None =
     desactivado); tests test_config::TestOpencode2Url.
-  - S2: CUBIERTO — SessionOriginResolver lee AMBAS DBs read-only
-    (`session` / `session_v2`), nunca título/puerto/etiqueta; los tests
-    fijan que el cliente elegido depende solo de la DB dueña del id.
+  - S2: CUBIERTO (m4a-fix) — SessionOriginResolver lee AMBAS DBs read-only
+    (`session` / `session_v2`), nunca título/puerto/etiqueta; con v2
+    configurado AMBAS tiendas deben existir y ser legibles: ausente/
+    ilegible/bloqueada/sin tabla => OpenCodeOriginError (422 acotado) y
+    CERO envíos a ninguno, en ambas direcciones (tests del verificador +
+    simétricos + lock + higiene SECRETPW); solo con v2 NO configurado no
+    se lee DB.
   - S3: CUBIERTO por sonda real — v2 demostrado `{"decision": ...}`
     (adaptado), v1 conserva `{"reply": ...}` (test existente intacto);
     sin adivinanzas: openapi + probes vivos citados en L4.
