@@ -127,10 +127,17 @@ from .speech import (
 # read at USE time so monkeypatching them in speech affects this server.
 from . import speech as _speech
 from .permissions import (
+    DEFAULT_OPENCODE2_DB,
     OpenCodeError,
     OpenCodeNotFound,
+    OpenCodeOriginError,
     OpenCodePermissions,
+    ORIGIN_OPENCODE,
+    ORIGIN_OPENCODE2,
+    OriginPermissionRouter,
+    REPLY_KEY_V2,
     REPLIES as PERMISSION_REPLIES,
+    SessionOriginResolver,
 )
 from .stt import STATE_READY, STATE_UNAVAILABLE, UNAVAILABLE_HINT, LiveTranscriber, Transcriber
 from .stt_engine import EngineTranscriber
@@ -142,7 +149,7 @@ from .tools import (
     CrewTargetRefused,
 )
 from .tools import status_payload as _status_payload
-from .transcripts import recent_sessions, resume_target
+from .transcripts import DEFAULT_OPENCODE_DB, recent_sessions, resume_target
 from .tts import (
     TTS_BACKEND_MISSING,
     TTS_BACKEND_OK,
@@ -1285,12 +1292,16 @@ def _known_workspace(tools, workspace_id: str) -> bool:
 def _opencode_http_error(exc: OpenCodeError) -> HTTPException:
     """Maps an opencode permission failure onto the phone's HTTP surface.
 
-    A request that is already gone is a 404 (the tap came too late); every
-    other failure — transport, status, payload shape — is a 502, so the PWA
-    never reports success it did not get.
+    A request that is already gone is a 404 (the tap came too late); origin
+    evidence that cannot name exactly one runtime is a 422 — nothing was
+    sent (oc2p M4a S4), so the tap went nowhere and the phone must know;
+    every other failure — transport, status, payload shape — is a 502, so
+    the PWA never reports success it did not get.
     """
     if isinstance(exc, OpenCodeNotFound):
         return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, OpenCodeOriginError):
+        return HTTPException(status_code=422, detail=str(exc))
     return HTTPException(status_code=502, detail=str(exc))
 
 def default_llm_factory(settings: Settings, tools: BrainTools) -> BrainLLM:
@@ -1841,9 +1852,29 @@ def create_app(
     # while it waits at one, so the PWA answers through opencode's own
     # permission API. Injectable like every other seam; the client is inert
     # until called, so boot works with no opencode server running.
-    permissions_client = (
-        permissions if permissions is not None else OpenCodePermissions(cfg.opencode_url)
-    )
+    # oc2p M4a: with a SECOND (v2) opencode server configured
+    # (cfg.opencode2_url / HERDR_BRAIN_OPENCODE2_URL) the client is chosen
+    # per call by ORIGIN EVIDENCE — which opencode database holds the
+    # session id (v1 `session`, v2 `session_v2`) — the same rule the fleet
+    # uses, never a title, port or Herdr label. Without v2 nothing changes:
+    # the single v1 client is built exactly as before and no DB is read.
+    if permissions is not None:
+        permissions_client = permissions
+    elif not cfg.opencode2_url:
+        permissions_client = OpenCodePermissions(cfg.opencode_url)
+    else:
+        origin_resolver = SessionOriginResolver(
+            v1_db=cfg.opencode_db or os.environ.get("OPENCODE_DB") or DEFAULT_OPENCODE_DB,
+            v2_db=os.environ.get("OPENCODE2_DB") or DEFAULT_OPENCODE2_DB,
+        )
+        permissions_client = OriginPermissionRouter(origin_resolver, {
+            ORIGIN_OPENCODE: OpenCodePermissions(cfg.opencode_url),
+            # The real v2 probe (2.5.1, oc2p-realbin sandbox) validated the
+            # reply body key `decision`, not v1's `reply`.
+            ORIGIN_OPENCODE2: OpenCodePermissions(
+                cfg.opencode2_url, reply_key=REPLY_KEY_V2
+            ),
+        })
 
     # Web Push (S5): soft-off without VAPID keys — the server runs,
     # nothing sends. A PRESENT but broken key configuration is loud but

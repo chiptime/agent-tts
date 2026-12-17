@@ -245,6 +245,12 @@ class Settings:
     # Where the local opencode server listens (see DEFAULT_OPENCODE_URL).
     # Defaulted like every field above it: tests build Settings(**kwargs).
     opencode_url: str = DEFAULT_OPENCODE_URL
+    # Second (v2) opencode server for origin-aware permission routing
+    # (oc2p M4a). Disabled by default: None keeps every boot exactly the
+    # single-server behavior it always had. May embed Basic auth userinfo
+    # (http://opencode:<password>@host:port) — the real v2 server pairs
+    # with a per-boot password it prints at startup.
+    opencode2_url: Optional[str] = None
     # ── Device pairing + access gate (F1 security) ──
     # Appended WITH defaults like every knob above: tests construct
     # Settings(**SETTINGS_KWARGS), so a required field would break every
@@ -503,6 +509,7 @@ def load_settings(env: Optional[dict] = None) -> Settings:
         crew_host=getenv("HERDR_BRAIN_CREW_HOST", DEFAULT_CREW_HOST).strip()
         or DEFAULT_CREW_HOST,
         opencode_url=getenv("HERDR_BRAIN_OPENCODE_URL", DEFAULT_OPENCODE_URL),
+        opencode2_url=getenv("HERDR_BRAIN_OPENCODE2_URL").strip() or None,
         approval_token=getenv("HERDR_BRAIN_APPROVAL_TOKEN").strip(),
         # ── Device pairing + access gate (F1 security) ──
         state_dir=Path(getenv("HERDR_BRAIN_STATE_DIR", DEFAULT_STATE_DIR)).expanduser(),

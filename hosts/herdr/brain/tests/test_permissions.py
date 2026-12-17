@@ -166,3 +166,237 @@ def test_reply_raises_when_unreachable():
 
     with pytest.raises(OpenCodeError):
         client_for(handler).reply("per_abc123", REPLY_ONCE, SESSION)
+
+
+# -- oc2p M4a: origin evidence + per-origin clients ---------------------------
+#
+# Sonda real (oc2p-realbin.m4abrain.p1, opencode 2.5.1 vía oc2p-sandbox-run):
+# GET /openapi.json — POST /api/session/{sid}/permission/{rid}/reply wants
+# {"decision": "once"|"always"|"reject", "message": string|null} (required
+# "decision", additionalProperties false) and answers 204; {"reply": ...}
+# is rejected with 400 InvalidRequestError `Missing key at ["decision"]`.
+# GET .../permission returns {"data": [Permission.Request]} with required
+# id/sessionID/action/resources — the same parse the v1 client already does.
+
+from herdr_brain.permissions import (  # noqa: E402
+    DEFAULT_OPENCODE2_DB,
+    ORIGIN_OPENCODE,
+    ORIGIN_OPENCODE2,
+    OpenCodeOriginError,
+    OriginPermissionRouter,
+    REPLY_KEY_V1,
+    REPLY_KEY_V2,
+    SessionOriginResolver,
+)
+
+V1_BASE = "http://127.0.0.1:4096"
+V2_BASE = "http://127.0.0.1:4097"
+
+
+def _mock_client(handler):
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+class RecordingClient:
+    """A fake per-origin client that records every call it receives.
+
+    Origin routing must send ZERO requests when the evidence is ambiguous:
+    recording calls (not HTTP) proves nothing left the brain."""
+
+    def __init__(self, origin):
+        self.origin = origin
+        self.calls = []
+
+    def list_pending(self, session_id):
+        self.calls.append(("list_pending", session_id))
+        return []
+
+    def reply(self, request_id, reply, session_id):
+        self.calls.append(("reply", request_id, reply, session_id))
+        return True
+
+
+def make_db(path, table, ids):
+    import sqlite3
+
+    conn = sqlite3.connect(path)
+    conn.execute(f"create table {table} (id text)")
+    for sid in ids:
+        conn.execute(f"insert into {table} (id) values (?)", (sid,))
+    conn.commit()
+    conn.close()
+
+
+class TestReplyKey:
+    def test_v1_body_keeps_the_reply_key(self):
+        seen = {}
+
+        def handler(request):
+            seen["body"] = request.content.decode()
+            return httpx.Response(204)
+
+        client = OpenCodePermissions(V1_BASE, client=_mock_client(handler))
+        assert client.reply("per_1", REPLY_ONCE, SESSION) is True
+        assert seen["body"] == '{"reply":"once"}'
+        assert REPLY_KEY_V1 == "reply"
+
+    def test_v2_client_sends_the_decision_key(self):
+        """Pins the real v2 probe: the v2 server validates `decision` and
+        refuses `reply` with 400 InvalidRequestError."""
+        seen = {}
+
+        def handler(request):
+            seen["body"] = request.content.decode()
+            return httpx.Response(204)
+
+        client = OpenCodePermissions(
+            V2_BASE, reply_key=REPLY_KEY_V2, client=_mock_client(handler)
+        )
+        assert client.reply("per_1", REPLY_ONCE, SESSION) is True
+        assert seen["body"] == '{"decision":"once"}'
+
+    def test_v2_key_constant_names_the_probed_field(self):
+        assert REPLY_KEY_V2 == "decision"
+
+
+class TestSessionOriginResolver:
+    """The SAME evidence the fleet uses: which DB holds the session id.
+
+    v1 table `session`, v2 table `session_v2`; a missing DB file means
+    "not there"; a present-but-unreadable DB means the evidence is missing.
+    Never a title, port or Herdr label."""
+
+    def resolver_for(self, tmp_path, v1_ids=(), v2_ids=(), v1_table="session", v2_table="session_v2", garbage_v1=False):
+        v1 = tmp_path / "v1.db"
+        v2 = tmp_path / "v2.db"
+        if garbage_v1:
+            v1.write_text("this is not a database")
+        elif v1_ids or v1_table:
+            make_db(v1, v1_table, v1_ids)
+        if v2_ids or v2_table == "session_v2":
+            make_db(v2, v2_table, v2_ids)
+        return SessionOriginResolver(v1_db=str(v1), v2_db=str(v2))
+
+    def test_session_in_v1_resolves_v1(self, tmp_path):
+        resolver = self.resolver_for(tmp_path, v1_ids=[SESSION])
+        assert resolver.resolve(SESSION) == ORIGIN_OPENCODE
+
+    def test_session_in_v2_resolves_v2(self, tmp_path):
+        resolver = self.resolver_for(tmp_path, v2_ids=[SESSION])
+        assert resolver.resolve(SESSION) == ORIGIN_OPENCODE2
+
+    def test_session_in_both_is_ambiguous(self, tmp_path):
+        resolver = self.resolver_for(tmp_path, v1_ids=[SESSION], v2_ids=[SESSION])
+        with pytest.raises(OpenCodeOriginError) as exc:
+            resolver.resolve(SESSION)
+        assert "both" in str(exc.value)
+
+    def test_session_in_neither_is_ambiguous(self, tmp_path):
+        resolver = self.resolver_for(tmp_path, v1_ids=["ses_other"], v2_ids=["ses_other2"])
+        with pytest.raises(OpenCodeOriginError) as exc:
+            resolver.resolve(SESSION)
+        assert "neither" in str(exc.value)
+
+    def test_missing_v2_db_counts_as_not_there(self, tmp_path):
+        """No v2 store at all is a v1-only world, not an error: the file
+        never existing is evidence, the same reading the fleet uses."""
+        v1 = tmp_path / "v1.db"
+        make_db(v1, "session", [SESSION])
+        resolver = SessionOriginResolver(v1_db=str(v1), v2_db=str(tmp_path / "absent.db"))
+        assert resolver.resolve(SESSION) == ORIGIN_OPENCODE
+
+    def test_missing_v1_db_with_v2_hit_resolves_v2(self, tmp_path):
+        v2 = tmp_path / "v2.db"
+        make_db(v2, "session_v2", [SESSION])
+        resolver = SessionOriginResolver(v1_db=str(tmp_path / "absent.db"), v2_db=str(v2))
+        assert resolver.resolve(SESSION) == ORIGIN_OPENCODE2
+
+    def test_unreadable_v1_db_refuses_without_sending(self, tmp_path):
+        resolver = self.resolver_for(tmp_path, garbage_v1=True, v2_ids=[SESSION])
+        with pytest.raises(OpenCodeOriginError) as exc:
+            resolver.resolve(SESSION)
+        assert "unreadable" in str(exc.value)
+
+    def test_broken_schema_refuses(self, tmp_path):
+        """A present DB without the expected table is evidence we cannot
+        read — never silently "not there"."""
+        v1 = tmp_path / "v1.db"
+        make_db(v1, "unrelated_table", [])
+        v2 = tmp_path / "v2.db"
+        make_db(v2, "session_v2", [SESSION])
+        resolver = SessionOriginResolver(v1_db=str(v1), v2_db=str(v2))
+        with pytest.raises(OpenCodeOriginError):
+            resolver.resolve(SESSION)
+
+    def test_never_creates_a_database(self, tmp_path):
+        """C2: read-only lookups; an absent store stays absent."""
+        v1 = tmp_path / "v1.db"
+        v2 = tmp_path / "v2.db"
+        resolver = SessionOriginResolver(v1_db=str(v1), v2_db=str(v2))
+        with pytest.raises(OpenCodeOriginError):
+            resolver.resolve(SESSION)
+        assert not v1.exists()
+        assert not v2.exists()
+
+    def test_empty_session_id_refuses(self, tmp_path):
+        resolver = self.resolver_for(tmp_path, v1_ids=[SESSION])
+        with pytest.raises(OpenCodeOriginError):
+            resolver.resolve("")
+
+
+class TestOriginPermissionRouter:
+    def router_for(self, tmp_path, v1_ids=(), v2_ids=(), clients=None):
+        v1 = tmp_path / "v1.db"
+        v2 = tmp_path / "v2.db"
+        make_db(v1, "session", list(v1_ids))
+        make_db(v2, "session_v2", list(v2_ids))
+        resolver = SessionOriginResolver(v1_db=str(v1), v2_db=str(v2))
+        return OriginPermissionRouter(resolver, clients or {
+            ORIGIN_OPENCODE: RecordingClient(ORIGIN_OPENCODE),
+            ORIGIN_OPENCODE2: RecordingClient(ORIGIN_OPENCODE2),
+        })
+
+    def test_v1_origin_uses_the_v1_client_only(self, tmp_path):
+        v1_client = RecordingClient(ORIGIN_OPENCODE)
+        v2_client = RecordingClient(ORIGIN_OPENCODE2)
+        router = self.router_for(tmp_path, v1_ids=[SESSION], clients={
+            ORIGIN_OPENCODE: v1_client, ORIGIN_OPENCODE2: v2_client,
+        })
+        assert router.list_pending(session_id=SESSION) == []
+        assert v1_client.calls == [("list_pending", SESSION)]
+        assert v2_client.calls == []
+
+    def test_v2_origin_uses_the_v2_client_only(self, tmp_path):
+        v1_client = RecordingClient(ORIGIN_OPENCODE)
+        v2_client = RecordingClient(ORIGIN_OPENCODE2)
+        router = self.router_for(tmp_path, v2_ids=[SESSION], clients={
+            ORIGIN_OPENCODE: v1_client, ORIGIN_OPENCODE2: v2_client,
+        })
+        assert router.reply("per_1", REPLY_ONCE, SESSION) is True
+        assert v2_client.calls == [("reply", "per_1", REPLY_ONCE, SESSION)]
+        assert v1_client.calls == []
+
+    def test_ambiguous_session_sends_nothing(self, tmp_path):
+        v1_client = RecordingClient(ORIGIN_OPENCODE)
+        v2_client = RecordingClient(ORIGIN_OPENCODE2)
+        router = self.router_for(tmp_path, v1_ids=[SESSION], v2_ids=[SESSION], clients={
+            ORIGIN_OPENCODE: v1_client, ORIGIN_OPENCODE2: v2_client,
+        })
+        with pytest.raises(OpenCodeOriginError):
+            router.list_pending(session_id=SESSION)
+        with pytest.raises(OpenCodeOriginError):
+            router.reply("per_1", REPLY_ONCE, SESSION)
+        assert v1_client.calls == []
+        assert v2_client.calls == []
+
+    def test_origin_without_a_configured_client_refuses(self, tmp_path):
+        router = self.router_for(tmp_path, v2_ids=[SESSION], clients={ORIGIN_OPENCODE: RecordingClient(ORIGIN_OPENCODE)})
+        with pytest.raises(OpenCodeOriginError) as exc:
+            router.list_pending(session_id=SESSION)
+        assert "opencode2" in str(exc.value)
+
+
+def test_default_v2_db_matches_the_fleet_convention():
+    """Same default the fleet and herdr-sync-opencode read
+    (${OPENCODE2_DB:-~/.local/share/opencode2/opencode.db})."""
+    assert DEFAULT_OPENCODE2_DB == "~/.local/share/opencode2/opencode.db"

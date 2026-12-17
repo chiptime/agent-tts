@@ -59,3 +59,24 @@ class TestCachewarnSettings:
             "HERDR_BRAIN_CACHEWARN_TTL_S": "1800",
         })
         assert s.cachewarn_ttl_s == 1800.0
+
+
+class TestOpencode2Url:
+    """oc2p M4a S1: the SECOND (v2) opencode server URL is env-configurable
+    and DISABLED by default — a v1-only boot builds exactly the settings it
+    always did."""
+
+    def test_default_is_disabled(self):
+        s = load_settings(dict(_BASE_ENV))
+        assert s.opencode2_url is None
+
+    def test_env_override_enables_v2(self):
+        s = load_settings({
+            **_BASE_ENV,
+            "HERDR_BRAIN_OPENCODE2_URL": "http://127.0.0.1:4097",
+        })
+        assert s.opencode2_url == "http://127.0.0.1:4097"
+
+    def test_blank_env_stays_disabled(self):
+        s = load_settings({**_BASE_ENV, "HERDR_BRAIN_OPENCODE2_URL": ""})
+        assert s.opencode2_url is None
