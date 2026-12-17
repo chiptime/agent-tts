@@ -8,6 +8,8 @@ answers 204 with NO body.
 
 from __future__ import annotations
 
+import base64
+
 import httpx
 import pytest
 
@@ -262,19 +264,23 @@ class TestReplyKey:
 class TestSessionOriginResolver:
     """The SAME evidence the fleet uses: which DB holds the session id.
 
-    v1 table `session`, v2 table `session_v2`; a missing DB file means
-    "not there"; a present-but-unreadable DB means the evidence is missing.
-    Never a title, port or Herdr label."""
+    v1 table `session`, v2 table `session_v2`. STRICT evidence (m4a-fix,
+    C1): the resolver is only built when a v2 server is CONFIGURED, so BOTH
+    stores must exist and be readable — an absent, unreadable, locked or
+    wrong-schema store does NOT demonstrate the id is absent from it and
+    refuses instead (zero sends). Never a title, port or Herdr label."""
 
-    def resolver_for(self, tmp_path, v1_ids=(), v2_ids=(), v1_table="session", v2_table="session_v2", garbage_v1=False):
+    def resolver_for(self, tmp_path, v1_ids=(), v2_ids=(), garbage_v1=False, garbage_v2=False):
         v1 = tmp_path / "v1.db"
         v2 = tmp_path / "v2.db"
         if garbage_v1:
             v1.write_text("this is not a database")
-        elif v1_ids or v1_table:
-            make_db(v1, v1_table, v1_ids)
-        if v2_ids or v2_table == "session_v2":
-            make_db(v2, v2_table, v2_ids)
+        else:
+            make_db(v1, "session", v1_ids)
+        if garbage_v2:
+            v2.write_text("this is not a database")
+        else:
+            make_db(v2, "session_v2", v2_ids)
         return SessionOriginResolver(v1_db=str(v1), v2_db=str(v2))
 
     def test_session_in_v1_resolves_v1(self, tmp_path):
@@ -297,22 +303,39 @@ class TestSessionOriginResolver:
             resolver.resolve(SESSION)
         assert "neither" in str(exc.value)
 
-    def test_missing_v2_db_counts_as_not_there(self, tmp_path):
-        """No v2 store at all is a v1-only world, not an error: the file
-        never existing is evidence, the same reading the fleet uses."""
+    def test_missing_v2_db_refuses_when_v2_in_use(self, tmp_path):
+        """m4a-fix: an ABSENT v2 store does not prove the id is absent from
+        v2 (the store may live elsewhere) — evidence incomplete, refuse."""
         v1 = tmp_path / "v1.db"
         make_db(v1, "session", [SESSION])
         resolver = SessionOriginResolver(v1_db=str(v1), v2_db=str(tmp_path / "absent.db"))
-        assert resolver.resolve(SESSION) == ORIGIN_OPENCODE
+        with pytest.raises(OpenCodeOriginError) as exc:
+            resolver.resolve(SESSION)
+        assert "missing" in str(exc.value)
+        assert "opencode2" in str(exc.value)
 
-    def test_missing_v1_db_with_v2_hit_resolves_v2(self, tmp_path):
+    def test_missing_v1_db_refuses_symmetrically(self, tmp_path):
+        """m4a-fix: with a v2 server configured, a missing v1 store is just
+        as incomplete — the id may live in v1, so nothing may be sent."""
         v2 = tmp_path / "v2.db"
         make_db(v2, "session_v2", [SESSION])
-        resolver = SessionOriginResolver(v1_db=str(tmp_path / "absent.db"), v2_db=str(v2))
-        assert resolver.resolve(SESSION) == ORIGIN_OPENCODE2
+        absent = tmp_path / "absent.db"
+        resolver = SessionOriginResolver(v1_db=str(absent), v2_db=str(v2))
+        with pytest.raises(OpenCodeOriginError) as exc:
+            resolver.resolve(SESSION)
+        message = str(exc.value)
+        assert "missing" in message
+        assert str(absent) in message  # names the store it could not read
+        assert "opencode2" not in message  # the v1 store is the named one
 
     def test_unreadable_v1_db_refuses_without_sending(self, tmp_path):
         resolver = self.resolver_for(tmp_path, garbage_v1=True, v2_ids=[SESSION])
+        with pytest.raises(OpenCodeOriginError) as exc:
+            resolver.resolve(SESSION)
+        assert "unreadable" in str(exc.value)
+
+    def test_unreadable_v2_db_refuses(self, tmp_path):
+        resolver = self.resolver_for(tmp_path, v1_ids=[SESSION], garbage_v2=True)
         with pytest.raises(OpenCodeOriginError) as exc:
             resolver.resolve(SESSION)
         assert "unreadable" in str(exc.value)
@@ -328,6 +351,45 @@ class TestSessionOriginResolver:
         with pytest.raises(OpenCodeOriginError):
             resolver.resolve(SESSION)
 
+    def test_v2_schema_without_session_v2_refuses(self, tmp_path):
+        v1 = tmp_path / "v1.db"
+        make_db(v1, "session", [SESSION])
+        v2 = tmp_path / "v2.db"
+        make_db(v2, "unrelated_table", [])
+        resolver = SessionOriginResolver(v1_db=str(v1), v2_db=str(v2))
+        with pytest.raises(OpenCodeOriginError) as exc:
+            resolver.resolve(SESSION)
+        assert "unreadable" in str(exc.value)
+
+    def test_locked_v2_db_refuses_bounded(self, tmp_path):
+        """m4a-fix: a store locked by ANOTHER process of mine is evidence we
+        cannot read — bounded refusal, never a hang."""
+        import subprocess
+        import sys
+        import time
+
+        v1 = tmp_path / "v1.db"
+        v2 = tmp_path / "v2.db"
+        make_db(v1, "session", [SESSION])
+        make_db(v2, "session_v2", [])
+        holder = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sqlite3, sys, time\n"
+             "c = sqlite3.connect(sys.argv[1], timeout=10)\n"
+             "c.execute('begin exclusive')\n"
+             "time.sleep(30)\n",
+             str(v2)],
+        )
+        try:
+            time.sleep(0.5)  # let the child take the exclusive lock
+            resolver = SessionOriginResolver(v1_db=str(v1), v2_db=str(v2))
+            with pytest.raises(OpenCodeOriginError) as exc:
+                resolver.resolve(SESSION)
+            assert "locked" in str(exc.value)
+        finally:
+            holder.terminate()
+            holder.wait(timeout=10)
+
     def test_never_creates_a_database(self, tmp_path):
         """C2: read-only lookups; an absent store stays absent."""
         v1 = tmp_path / "v1.db"
@@ -342,6 +404,47 @@ class TestSessionOriginResolver:
         resolver = self.resolver_for(tmp_path, v1_ids=[SESSION])
         with pytest.raises(OpenCodeOriginError):
             resolver.resolve("")
+
+
+class TestConfiguredStoreGapsSendNothing:
+    """m4a-fix (verifier's test): with a v2 URL configured, a store that
+    cannot be read must refuse BEFORE anything reaches either client."""
+
+    def resolver_v2_missing(self, tmp_path, v1_ids=("only1",)):
+        v1 = tmp_path / "v1.db"
+        make_db(v1, "session", list(v1_ids))
+        return SessionOriginResolver(v1_db=str(v1), v2_db=str(tmp_path / "absent.db"))
+
+    def resolver_v1_missing(self, tmp_path, v2_ids=(SESSION,)):
+        v2 = tmp_path / "v2.db"
+        make_db(v2, "session_v2", list(v2_ids))
+        return SessionOriginResolver(v1_db=str(tmp_path / "absent.db"), v2_db=str(v2))
+
+    def test_configured_missing_v2_db_refuses_without_sending(self, tmp_path):
+        v1_client = RecordingClient(ORIGIN_OPENCODE)
+        v2_client = RecordingClient(ORIGIN_OPENCODE2)
+        router = OriginPermissionRouter(self.resolver_v2_missing(tmp_path), {
+            ORIGIN_OPENCODE: v1_client, ORIGIN_OPENCODE2: v2_client,
+        })
+        with pytest.raises(OpenCodeOriginError):
+            router.reply("req", REPLY_ONCE, "only1")
+        with pytest.raises(OpenCodeOriginError):
+            router.list_pending(session_id="only1")
+        assert v1_client.calls == []
+        assert v2_client.calls == []
+
+    def test_configured_missing_v1_db_refuses_without_sending(self, tmp_path):
+        v1_client = RecordingClient(ORIGIN_OPENCODE)
+        v2_client = RecordingClient(ORIGIN_OPENCODE2)
+        router = OriginPermissionRouter(self.resolver_v1_missing(tmp_path), {
+            ORIGIN_OPENCODE: v1_client, ORIGIN_OPENCODE2: v2_client,
+        })
+        with pytest.raises(OpenCodeOriginError):
+            router.reply("req", REPLY_ONCE, SESSION)
+        with pytest.raises(OpenCodeOriginError):
+            router.list_pending(session_id=SESSION)
+        assert v1_client.calls == []
+        assert v2_client.calls == []
 
 
 class TestOriginPermissionRouter:
@@ -400,3 +503,45 @@ def test_default_v2_db_matches_the_fleet_convention():
     """Same default the fleet and herdr-sync-opencode read
     (${OPENCODE2_DB:-~/.local/share/opencode2/opencode.db})."""
     assert DEFAULT_OPENCODE2_DB == "~/.local/share/opencode2/opencode.db"
+
+
+class TestUrlCredentialHygiene:
+    """m4a-fix: a v2 URL may embed Basic auth userinfo
+    (http://opencode:<pw>@host). NO error message, HTTP detail or log line
+    may ever quote the password (raw or base64)."""
+
+    SECRET_URL = "http://opencode:SECRETPW@127.0.0.1:1"
+    SECRET_B64 = base64.b64encode(b"opencode:SECRETPW").decode()
+
+    def assert_no_secret(self, *texts):
+        for text in texts:
+            assert "SECRETPW" not in text
+            assert self.SECRET_B64 not in text
+
+    def test_transport_error_never_quotes_the_userinfo(self, caplog):
+        with caplog.at_level("DEBUG"):
+            with pytest.raises(OpenCodeError) as exc:
+                OpenCodePermissions(self.SECRET_URL).reply("per_1", REPLY_ONCE, SESSION)
+        self.assert_no_secret(str(exc.value))
+        self.assert_no_secret(caplog.text)
+
+    def test_router_wraps_errors_without_the_userinfo(self, tmp_path, caplog):
+        """The routed error adds the origin prefix to a client error that
+        was built from a credential-bearing URL: still no secret."""
+        v1 = tmp_path / "v1.db"
+        make_db(v1, "session", ["ses_other"])
+        v2 = tmp_path / "v2.db"
+        make_db(v2, "session_v2", [SESSION])
+        resolver = SessionOriginResolver(v1_db=str(v1), v2_db=str(v2))
+        router = OriginPermissionRouter(resolver, {
+            ORIGIN_OPENCODE: OpenCodePermissions("http://127.0.0.1:1"),
+            ORIGIN_OPENCODE2: OpenCodePermissions(
+                "http://opencode:SECRETPW@127.0.0.1:2"
+            ),
+        })
+        with caplog.at_level("DEBUG"):
+            with pytest.raises(OpenCodeError) as exc:
+                router.reply("per_1", REPLY_ONCE, SESSION)
+        assert str(exc.value).startswith("origin[opencode2]:")
+        self.assert_no_secret(str(exc.value))
+        self.assert_no_secret(caplog.text)

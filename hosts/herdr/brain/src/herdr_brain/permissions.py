@@ -237,11 +237,15 @@ class SessionOriginResolver:
     The SAME evidence the oc2p fleet reads (herdr-fleet resolves the lead
     runtime by looking the session id up in BOTH stores read-only): v1 rows
     live in ``session`` (opencode.db), v2 rows in ``session_v2``
-    (opencode2/opencode.db, ``OPENCODE2_DB`` overrides). A store file that
-    does not exist means "not there" — evidence, not an error; a store that
-    exists but cannot be read means the evidence is MISSING, which refuses
-    instead of guessing. Lookups are read-only (``mode=ro``): nothing is
-    ever created, written or migrated.
+    (opencode2/opencode.db, ``OPENCODE2_DB`` overrides).
+
+    STRICT evidence (m4a-fix, C1 "sin pruebas, no mutar"): the resolver is
+    only built when a v2 server is CONFIGURED, so a store that cannot be
+    READ proves nothing about the id — an absent, unreadable, locked or
+    wrong-schema store raises :class:`OpenCodeOriginError` and nothing is
+    sent to either server. Only when both stores answer does exactly one
+    hit decide; zero or two hits are ambiguous. Lookups are read-only
+    (``mode=ro``): nothing is ever created, written or migrated.
     """
 
     def __init__(self, v1_db: str, v2_db: str):
@@ -259,9 +263,9 @@ class SessionOriginResolver:
                 "cannot resolve an opencode origin: the session id is empty"
             )
         found = []
-        if self._holds(self._v1_db, "session", session_id):
+        if self._holds(self._v1_db, "session", session_id, ORIGIN_OPENCODE):
             found.append(ORIGIN_OPENCODE)
-        if self._holds(self._v2_db, "session_v2", session_id):
+        if self._holds(self._v2_db, "session_v2", session_id, ORIGIN_OPENCODE2):
             found.append(ORIGIN_OPENCODE2)
         if len(found) == 1:
             return found[0]
@@ -275,10 +279,15 @@ class SessionOriginResolver:
             " is in both opencode databases"
         )
 
-    def _holds(self, db_path: str, table: str, session_id: str) -> bool:
+    def _holds(self, db_path: str, table: str, session_id: str, origin: str) -> bool:
         path = os.path.expanduser(db_path or "")
         if not path or not os.path.isfile(path):
-            return False
+            # m4a-fix: an absent store does NOT demonstrate the id is
+            # absent from this origin — the evidence is simply incomplete.
+            raise OpenCodeOriginError(
+                f"opencode origin evidence incomplete: {origin} store"
+                f" missing at {path or '(unset)'}"
+            )
         try:
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             try:

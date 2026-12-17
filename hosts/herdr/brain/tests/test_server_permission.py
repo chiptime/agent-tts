@@ -265,14 +265,15 @@ class TestV2DisabledBoot:
 
 class TestV2EnabledBoot:
     def _with_dbs(self, monkeypatch, tmp_path, v1_ids=(), v2_ids=(), garbage_v1=False):
+        # With v2 configured BOTH stores must exist and be readable (m4a-fix):
+        # an absent one is now a refusal, so every routing test creates both.
         v1 = tmp_path / "v1.db"
         if garbage_v1:
             v1.write_text("not a database")
-        elif v1_ids:
+        else:
             make_origin_db(v1, "session", v1_ids)
         v2 = tmp_path / "v2.db"
-        if v2_ids:
-            make_origin_db(v2, "session_v2", v2_ids)
+        make_origin_db(v2, "session_v2", v2_ids)
         monkeypatch.setenv("OPENCODE2_DB", str(v2))
         return str(v1)
 
@@ -328,10 +329,50 @@ class TestV2EnabledBoot:
         assert resp.status_code == 422
         assert "unreadable" in resp.json()["detail"]
 
-    def test_missing_v2_store_resolves_v1(self, boot_client, tmp_path, monkeypatch):
-        """A v2 store that never existed is a v1-only world, not an error."""
+    def test_missing_v2_store_refuses_when_v2_configured(self, boot_client, tmp_path, monkeypatch):
+        """m4a-fix: with a v2 URL configured, an ABSENT v2 store does not
+        prove the id is absent from v2 — evidence incomplete, 422, nothing
+        is sent to either server."""
         v1_db = self._with_dbs(monkeypatch, tmp_path, v1_ids=[PANE["session_id"]])
         monkeypatch.setenv("OPENCODE2_DB", str(tmp_path / "absent-v2.db"))
-        resp = self._boot(boot_client, v1_db).get("/pane/permission", params={"pane_id": "w1:p2"})
+        client = self._boot(boot_client, v1_db)
+        resp = client.get("/pane/permission", params={"pane_id": "w1:p2"})
+        assert resp.status_code == 422
+        assert "missing" in resp.json()["detail"]
+
+    def test_missing_v1_store_refuses_symmetrically(self, boot_client, tmp_path, monkeypatch):
+        """m4a-fix: with v2 configured, a missing v1 store is equally
+        incomplete even when the id clearly lives in v2 — zero sends."""
+        v2 = tmp_path / "v2.db"
+        make_origin_db(v2, "session_v2", [PANE["session_id"]])
+        monkeypatch.setenv("OPENCODE2_DB", str(v2))
+        client = self._boot(boot_client, str(tmp_path / "absent-v1.db"))
+        resp = client.get("/pane/permission", params={"pane_id": "w1:p2"})
+        assert resp.status_code == 422
+        assert "missing" in resp.json()["detail"]
+
+    def test_url_userinfo_never_reaches_detail_or_logs(self, settings, tmp_path, monkeypatch, caplog):
+        """m4a-fix: a credential-bearing v2 URL (http://opencode:<pw>@host)
+        must never leak the password into an HTTP detail, a log line or any
+        captured exception — raw or base64."""
+        import base64 as b64
+
+        v1_db = self._with_dbs(monkeypatch, tmp_path, v1_ids=["ses_other"], v2_ids=[PANE["session_id"]])
+        monkeypatch.setattr(server_module, "BrainTools", FakeTools)
+        cfg = Settings(**{
+            **settings.__dict__,
+            "audio_dir": str(tmp_path / "audio"),
+            "opencode_url": "http://127.0.0.1:1",
+            "opencode2_url": "http://opencode:SECRETPW@127.0.0.1:2",
+            "opencode_db": v1_db,
+        })
+        app_client = TestClient(server_module.create_app(settings=cfg))
+        with caplog.at_level("DEBUG"):
+            resp = app_client.get("/pane/permission", params={"pane_id": "w1:p2"})
         assert resp.status_code == 502
-        assert resp.json()["detail"].startswith("origin[opencode]:")
+        assert resp.json()["detail"].startswith("origin[opencode2]:")
+        detail = resp.json()["detail"]
+        assert "SECRETPW" not in detail
+        assert b64.b64encode(b"opencode:SECRETPW").decode() not in detail
+        assert "SECRETPW" not in caplog.text
+        assert b64.b64encode(b"opencode:SECRETPW").decode() not in caplog.text
