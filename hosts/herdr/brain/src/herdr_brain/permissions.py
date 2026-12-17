@@ -27,6 +27,8 @@ permission request, which is exactly what the dialog exists to prevent.
 
 from __future__ import annotations
 
+import os
+import sqlite3
 from dataclasses import dataclass
 from typing import Optional
 
@@ -36,6 +38,29 @@ REPLY_ONCE = "once"
 REPLY_ALWAYS = "always"
 REPLY_REJECT = "reject"
 REPLIES = (REPLY_ONCE, REPLY_ALWAYS, REPLY_REJECT)
+
+#: The reply body key the server validates. v1 (opencode 1.18.32) takes
+#: ``{"reply": ...}``; the REAL v2 probe (opencode 2.5.1 binary through
+#: oc2p-sandbox-run, sandbox oc2p-realbin.m4abrain.p1) showed its reply
+#: route requires ``{"decision": ...}`` and refuses ``reply`` with
+#: ``400 InvalidRequestError "Missing key at [\"decision\"]"`` — same enum
+#: values, different key. Values were never guessed: the body shape comes
+#: from that server's own ``/openapi.json`` plus live 400/404 probes.
+REPLY_KEY_V1 = "reply"
+REPLY_KEY_V2 = "decision"
+
+#: Runtime origins. Evidence, never labels: which opencode DATABASE holds
+#: the session id decides (the same rule the oc2p fleet uses), never a
+#: pane title, port or Herdr label.
+ORIGIN_OPENCODE = "opencode"
+ORIGIN_OPENCODE2 = "opencode2"
+
+#: The v2 store's default location, matching the fleet convention
+#: (``${OPENCODE2_DB:-~/.local/share/opencode2/opencode.db}``).
+DEFAULT_OPENCODE2_DB = "~/.local/share/opencode2/opencode.db"
+
+#: Session ids quoted in bounded error messages.
+_ID_EXCERPT_CHARS = 120
 
 DEFAULT_TIMEOUT_S = 10.0
 #: How much of an error body ever reaches a log line or an HTTP detail.
@@ -56,6 +81,16 @@ class OpenCodeNotFound(OpenCodeError):
 
     Kept distinct from a transport failure so the phone learns that its tap
     came too late instead of "opencode is unreachable".
+    """
+
+
+class OpenCodeOriginError(OpenCodeError):
+    """The session's origin could not be resolved to exactly one runtime.
+
+    Raised BEFORE any request leaves the brain: ambiguous evidence (the id
+    lives in both stores, in neither, or a store is unreadable) must send
+    nothing — an answer landing on the wrong runtime's server would approve
+    the wrong agent's dialog.
     """
 
 
@@ -85,10 +120,12 @@ class OpenCodePermissions:
         base_url: str,
         timeout_s: float = DEFAULT_TIMEOUT_S,
         client: Optional[httpx.Client] = None,
+        reply_key: str = REPLY_KEY_V1,
     ):
         self._base = base_url.rstrip("/")
         self._owns_client = client is None
         self._client = client or httpx.Client(timeout=timeout_s)
+        self._reply_key = reply_key
 
     def close(self) -> None:
         if self._owns_client:
@@ -129,7 +166,7 @@ class OpenCodePermissions:
         self._request(
             "POST",
             f"/api/session/{session_id}/permission/{request_id}/reply",
-            json={"reply": reply},
+            json={self._reply_key: reply},
         )
         return True
 
@@ -187,3 +224,134 @@ def _to_request(item: object) -> PermissionRequest:
         )
     except (KeyError, TypeError) as exc:
         raise OpenCodeError(f"opencode permission entry is malformed: {exc}") from exc
+
+
+def _bounded_id(session_id: str) -> str:
+    """A session id quoted in an error: metadata, bounded, never raw-dumped."""
+    return session_id[:_ID_EXCERPT_CHARS]
+
+
+class SessionOriginResolver:
+    """Which runtime origin owns a session id: the DB that holds it.
+
+    The SAME evidence the oc2p fleet reads (herdr-fleet resolves the lead
+    runtime by looking the session id up in BOTH stores read-only): v1 rows
+    live in ``session`` (opencode.db), v2 rows in ``session_v2``
+    (opencode2/opencode.db, ``OPENCODE2_DB`` overrides).
+
+    STRICT evidence (m4a-fix, C1 "sin pruebas, no mutar"): the resolver is
+    only built when a v2 server is CONFIGURED, so a store that cannot be
+    READ proves nothing about the id — an absent, unreadable, locked or
+    wrong-schema store raises :class:`OpenCodeOriginError` and nothing is
+    sent to either server. Only when both stores answer does exactly one
+    hit decide; zero or two hits are ambiguous. Lookups are read-only
+    (``mode=ro``): nothing is ever created, written or migrated.
+    """
+
+    def __init__(self, v1_db: str, v2_db: str):
+        self._v1_db = v1_db
+        self._v2_db = v2_db
+
+    def resolve(self, session_id: str) -> str:
+        """The one origin whose store holds ``session_id``.
+
+        Exactly one hit decides. Zero or two hits, or a store that cannot
+        be read, raise :class:`OpenCodeOriginError` before anything is sent.
+        """
+        if not session_id:
+            raise OpenCodeOriginError(
+                "cannot resolve an opencode origin: the session id is empty"
+            )
+        found = []
+        if self._holds(self._v1_db, "session", session_id, ORIGIN_OPENCODE):
+            found.append(ORIGIN_OPENCODE)
+        if self._holds(self._v2_db, "session_v2", session_id, ORIGIN_OPENCODE2):
+            found.append(ORIGIN_OPENCODE2)
+        if len(found) == 1:
+            return found[0]
+        if not found:
+            raise OpenCodeOriginError(
+                f"opencode origin unknown: session {_bounded_id(session_id)}"
+                " is in neither opencode database"
+            )
+        raise OpenCodeOriginError(
+            f"opencode origin ambiguous: session {_bounded_id(session_id)}"
+            " is in both opencode databases"
+        )
+
+    def _holds(self, db_path: str, table: str, session_id: str, origin: str) -> bool:
+        path = os.path.expanduser(db_path or "")
+        if not path or not os.path.isfile(path):
+            # m4a-fix: an absent store does NOT demonstrate the id is
+            # absent from this origin — the evidence is simply incomplete.
+            raise OpenCodeOriginError(
+                f"opencode origin evidence incomplete: {origin} store"
+                f" missing at {path or '(unset)'}"
+            )
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                row = conn.execute(
+                    f"select 1 from {table} where id = ?", (session_id,)
+                ).fetchone()
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            raise OpenCodeOriginError(
+                f"opencode origin db {path} unreadable: {exc}"
+            ) from exc
+        return row is not None
+
+
+class OriginPermissionRouter:
+    """Chooses the per-origin client from origin evidence, per call.
+
+    Built only when a second (v2) server is configured. The resolver names
+    the origin from the DB that holds the session id — never a title, port
+    or Herdr label — and exactly that origin's client sees the call; any
+    other client never learns the session existed. Ambiguous evidence
+    raises :class:`OpenCodeOriginError` before anything is sent.
+
+    Duck-types :class:`OpenCodePermissions` so the permission routes stay
+    untouched: they call ``list_pending``/``reply`` on whatever the boot
+    wiring built. Errors re-surface with an ``origin[<name>]:`` prefix so a
+    routed failure names the server it tried; 404s keep their exact type
+    and message (the tap-came-too-late signal must not drift).
+    """
+
+    def __init__(self, resolver: SessionOriginResolver, clients) -> None:
+        self._resolver = resolver
+        self._clients = dict(clients)
+
+    def client_for(self, session_id: str):
+        origin = self._resolver.resolve(session_id)
+        client = self._clients.get(origin)
+        if client is None:
+            raise OpenCodeOriginError(
+                f"opencode origin {origin} has no permission server configured"
+            )
+        return client
+
+    def list_pending(self, session_id: str) -> list[PermissionRequest]:
+        return self._call(session_id, lambda c: c.list_pending(session_id=session_id))
+
+    def reply(self, request_id: str, reply: str, session_id: str) -> bool:
+        return self._call(session_id, lambda c: c.reply(request_id, reply, session_id))
+
+    def close(self) -> None:
+        for client in self._clients.values():
+            client.close()
+
+    def _call(self, session_id: str, call):
+        origin = self._resolver.resolve(session_id)
+        client = self._clients.get(origin)
+        if client is None:
+            raise OpenCodeOriginError(
+                f"opencode origin {origin} has no permission server configured"
+            )
+        try:
+            return call(client)
+        except (OpenCodeOriginError, OpenCodeNotFound):
+            raise
+        except OpenCodeError as exc:
+            raise OpenCodeError(f"origin[{origin}]: {exc}") from exc
