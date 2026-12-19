@@ -27,11 +27,29 @@ write rules), additive tests in `tests/test_walky*.py` / `test_msg*.py` / `test_
 
 ## Tasks
 
-- T1 (S1,S2,S6) inline — service: refactor `cancel` → `_cancel_as`, add `operator_cancel`; RED tests in `tests/test_walky_inbox.py`. Route: inline.
-- T2 (S3,S4,S6) inline — service: add `drop`; RED tests in `tests/test_walky_inbox.py`. Route: inline.
-- T3 (S1..S4,S6) inline — server: `MsgCancelRequest`/`MsgDropRequest` models + `POST /msg/cancel` + `POST /msg/drop` routes (MessageNotFound→404, WalkyRefusal→422, MsgStoreError→500); route tests in `tests/test_msg_routes.py`.
-- T4 (S5) inline — access: register both routes in `_WRITE_RULES`; classify assertions in `tests/test_access.py`; unpaired-denial route tests.
-- T5 — full unit/API suite (PN-23 sandbox), work-unit commits, close-out.
+- T1 (S1,S2,S6) inline — service: refactor `cancel` → `_cancel_as`, add `operator_cancel`; RED tests in `tests/test_walky_inbox.py`. Route: inline. ✅ commit 000dda51 (RED observed: 10 AttributeError; GREEN: 68 passed incl. delivery/store_cli/b2/federated).
+- T2 (S3,S4,S6) inline — service: add `drop`; RED tests in `tests/test_walky_inbox.py`. Route: inline. ✅ commit 000dda51 (same RED/GREEN cycle).
+- T3 (S1..S4,S6) inline — server: `MsgCancelRequest`/`MsgDropRequest` models + `POST /msg/cancel` + `POST /msg/drop` routes (MessageNotFound→404, WalkyRefusal→422, MsgStoreError→500); route tests in `tests/test_msg_routes.py`. ✅ commit c76d8dda (RED: 10 route failures; GREEN: 59 passed).
+- T4 (S5) inline — access: register both routes in `_WRITE_RULES`; classify assertions in `tests/test_access.py`; unpaired-denial route tests. ✅ commit c76d8dda (RED: classify assertion; GREEN included above).
+- T5 — full unit/API suite (PN-23 sandbox), work-unit commits, close-out. ✅ 6543 passed / 2 skipped / 0 failed in 197.56s; ruff n/a for brain (engine-only gate); no static/JS changes → JS/browser suites not applicable.
+
+## Verification evidence
+
+- Author (foreground, PN-23 SANDBOX wrapper, observed): focused 59 passed
+  (`test_walky_inbox.py` + `test_msg_routes.py` + `test_access.py`); compat set 68 passed
+  (`test_walky_delivery.py` `test_walky_store_cli.py` `test_b2_recheck.py`
+  `test_federated_msg_entrypoints.py` `test_walky_federation.py`); full unit/API suite
+  `python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e
+  --ignore=tests/test_mux_tmux_live.py --ignore=tests/test_mux_zellij_live.py`
+  → 6543 passed, 2 skipped, 0 failed in 197.56s.
+- Independent verifier (gentle-ai-verify, 2 attempts): attempt 1 = structural-only —
+  scope confined to allowed surface (`git diff --name-only 8016d5e9..HEAD`: exactly the 6
+  brain files + task doc), code paths inspected clean, probes declined (wrapper policy
+  conflict). Attempt 2 (corrected wrapper, fresh scratch copy) = both suites green, exit 0
+  (59 + 33 passed), worktree clean before/after; its taxonomy keeps per-S# "independent
+  spec closure" open (probes were the writer's tests; no baseline differential authored).
+  Recorded verdict: **functional evidence observed by an independent process; independent
+  probe authorship pending** → lead may dispatch its own verifier for full S# closure.
 
 ## Log
 
@@ -46,3 +64,14 @@ write rules), additive tests in `tests/test_walky*.py` / `test_msg*.py` / `test_
   ledger only, correct for v1 (crew receipts are `uncertain`, never `held`). Audit shape
   follows `msg.send` (always carries `device`, None for agents). Route refusals: 422
   verbatim; `MessageNotFound` (subclass of `WalkyRefusal`) caught first → 404.
+- L3 2026-12-19: completed. S1 ✅ (route+service: cancel own held → canceled, reason
+  recorded, audit msg.cancel with device, body never in audit — asserted). S2 ✅ (other
+  device + agent message → 422 verbatim "you can only cancel your own messages", ledger
+  digest byte-identical). S3 ✅ (drop held → waiting_in_inbox, reason "dropped by the
+  operator", audit msg.drop device/pane/id/outcome, service.inbox (agent CLI surface) still
+  lists it, tick never types it). S4 ✅ (typed/mismatched pane/other states → 422, unknown
+  id → 404, digests invariant). S5 ✅ (both in _WRITE_RULES; classify write + check_access
+  ORIGIN_REQUIRED + device_exempt False; unpaired route 403 identical to /msg/send). S6 ✅
+  (typed refused by both verbatim; all pre-existing msg tests green in full suite).
+  Commits: 000dda51 (service, 195+), c76d8dda (routes+gate, 384+), 2b94d9e4 + this commit
+  (docs). Deliver-now intentionally omitted (Q20).
