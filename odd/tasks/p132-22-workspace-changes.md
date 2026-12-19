@@ -15,10 +15,11 @@ Branch: `feat/p132-22-workspace-changes` (base `main` @ post-Lote-1). Test runne
 
 ## Tasks
 
-- T1 — S2 mask-before-truncate in `workspace.py` (read_file content, git_changes diff, search snippets) + route-level tests · route: inline · commit: TBD
-- T2 — S1 `workspace.list_repos` (bounded nested discovery, depth clamp 1..4, MAX_REPOS=20, MAX_WALK_ENTRIES=5000, IGNORED_DIRS skip, rev-parse verify, realpath containment) · route: inline · commit: TBD
-- T3 — S3 additive `/workspace/changes` params (`repo`, `path`, `view`, `ref`, `depth`, `nested`) + byte-compat characterization · route: inline · commit: TBD
-- T4 — S4+S5 `POST /workspace/exist` route + Pydantic model + device-gate/crew-refusal tests · route: inline · commit: TBD
+- T1 — S2 mask-before-truncate in `workspace.py` (read_file content, git_changes diff, search snippets) + route-level tests · route: inline · commit: 9a9189ef ✅
+- T2 — S1 `workspace.list_repos` (bounded nested discovery, depth clamp 1..4, MAX_REPOS=20, MAX_WALK_ENTRIES=5000, IGNORED_DIRS skip, rev-parse verify, realpath containment) · route: inline · commit: 0a7b4201 ✅
+- T3 — S3 additive `/workspace/changes` params (`repo`, `path`, `view`, `ref`, `depth`, `nested`) + byte-compat characterization · route: inline · commit: b2b043d4 ✅
+- T4 — S4+S5 `POST /workspace/exist` route + Pydantic model + device-gate/crew-refusal tests · route: inline · commit: 0c92b216 ✅
+- T0 — ReDoS fix (lead-approved surface widening): bound `_KEY_SEP_RE` key length `{0,64}` in `secrets_mask.py` + runtime-bound regression tests · route: inline · commit: 39d2bf37 ✅
 
 ## Log
 
@@ -27,3 +28,8 @@ Branch: `feat/p132-22-workspace-changes` (base `main` @ post-Lote-1). Test runne
 - L1b: Design decision — `list_repos` walks BFS from the pane cwd (root included as `"."` when it verifies as a repo), candidates = real dirs (nofollow) containing a `.git` entry, verified with `git rev-parse --is-inside-work-tree` (GIT_TIMEOUT_S); symlinked dirs are never candidates nor descended (parity with list_tree); the `?repo=` escape refusal rides the shared `_realpath_outside_error` so a symlinked repo named directly answers `available: False` with the containment error.
 - L1c: Design decision — byte-compat: a `/workspace/changes` call with NONE of the new params (repo/path/view/depth/nested; `ref` alone is legacy) returns EXACTLY today's key set; `repos` is included only when a new param is used and `nested` is not explicitly false.
 - L2 (2026-12-19, lead): surface widened (Option A approved) to `secrets_mask.py` + `tests/test_secrets_mask.py` for the ReDoS one-line bound; fix committed standalone @ 39d2bf37 (RED 42.7s/44.3s observed on 64KB single-line runs → GREEN 99 passed, <2s bound). T1 masking follows in its own work-unit commit.
+- L3 (2026-12-19): mask conservativeness note — the provider-key look-behind `(?<![A-Za-z0-9])` deliberately leaves mid-word matches, so a secret GLUED to alnum padding (minified line ending in `ghp_…`) is not masked by design; tests use newline-separated secrets (realistic shape). Cap-boundary test for the diff needed the token INSIDE the served 256 KB window (a giant pad pushes it past the cut — no leak either way, but the placeholder becomes unobservable).
+- L4 (2026-12-19): depth semantics adopted from Collie `discoverRepos`: absolute LEVELS below the pane cwd (default 2 = levels 1–2); the brief's 3-repo monorepo case runs at depth=3. `truncated` fires only when a candidate PAST MAX_REPOS verifies (exactly-at-cap walks report every repo, truncated False) — honest "information was cut" semantics.
+- L5 (2026-12-19): test-double gotchas — `crew_remote_peer` consults `tools.pane_info` for host-shaped local ids when a gateway exists (StubTools needs pane_info answering the real agent, else the id reads as an unroutable crew host → 422); OpenAPI method keys are lowercase while `access.classify` is case-sensitive.
+- L6 (2026-12-19): verification evidence — family suite (test_workspace*.py + test_secrets_mask.py): 270 passed / 0 failed in 4.84s (SANDBOX-isolated). Full unit/API suite: see L7.
+- L7: verifier pending — no dedicated verifier inside this session; lead dispatches independent verification.
