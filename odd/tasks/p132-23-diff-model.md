@@ -15,9 +15,9 @@ Allowed edit surface: `hosts/herdr/brain/src/herdr_brain/static/diff-model.js` (
 
 ## Tasks
 
-- T1 (S1-S5, inline): RED — `tests/js/diff-model.test.js` pins parser numbering across multi-hunk/rename/new+deleted file/`\ No newline`, key determinism + position distinction, label formats, exact quote block (incl. repo prefix, repo `.`, HTML passthrough as text), split pairing with null padding, two-sides predicate. Route: inline.
-- T2 (S1-S5, inline): GREEN — implement `static/diff-model.js` (`parseUnifiedDiff`, `diffRowKey`, `lineLabel`, `formatComment`, `captureDiffLines`, `displayPath`, `splitLines`, `diffHasTwoSides`; palette.js dual export). Route: inline.
-- T3 (S5, inline): full `node --test tests/js/` green; commit work unit. Route: inline.
+- T1 (S1-S5, inline): RED — `tests/js/diff-model.test.js` pins parser numbering across multi-hunk/rename/new+deleted file/`\ No newline`, key determinism + position distinction, label formats, exact quote block (incl. repo prefix, repo `.`, HTML passthrough as text), split pairing with null padding, two-sides predicate. Route: inline. **DONE** — RED observed (28 failing: module absent).
+- T2 (S1-S5, inline): GREEN — implement `static/diff-model.js` (`parseUnifiedDiff`, `diffRowKey`, `lineLabel`, `formatComment`, `captureDiffLines`, `displayPath`, `splitLines`, `diffHasTwoSides`; palette.js dual export). Route: inline. **DONE** — 28/28 focused green. No refactor needed (ES5, palette.js style, kept green).
+- T3 (S5, inline): full `node --test tests/js/` green; commit work unit. Route: inline. **DONE** — 1197 pass / 0 fail / 0 skipped (baseline 1169 + 28 new). Commit `3e8a279e` (3 files, +705, only the allowed surface).
 
 ## Log
 
@@ -27,3 +27,4 @@ Allowed edit surface: `hosts/herdr/brain/src/herdr_brain/static/diff-model.js` (
 - D2 (2026-12-19, in-scope decision): S2 "stable" = the key derives only from the row's own coordinates+text (`kind:oldNo:newNo:text`, oracle formula `diff-comments.ts:28-30`): deterministic across re-polls of an unchanged diff, independent of the row's index in the array and of unrelated rows, and it distinguishes identical text at different positions. (A literal "key unchanged when 5 identical lines are inserted earlier" is impossible while also distinguishing positions — coordinate keys renumber by design; the oracle docstring confirms the intent is anchoring, not index drift.)
 - D3 (2026-12-19, in-scope decision): `formatComment` takes `{repo?, path, rows, note}` per the brief (not the oracle's pre-computed `lineLabel`/`linesText`); it computes the label and the prefixed quote lines from `rows` internally (`captureDiffLines`/`displayPath` exposed too for P132-25 reuse). Output is plain markdown text; caller renders via `textContent`.
 - Verifier: pending (report to lead; fleet may dispatch an independent verifier).
+- Evidence (2026-12-19): `node --test tests/js/diff-model.test.js`: 28 pass / 0 fail. `node --test tests/js/` (PN-23 sandbox wrapper, isolated `HOME`/`TMPDIR`/state dirs created and removed in the same invocation): 1197 pass / 0 fail / 0 skipped, 100% green including `diff-model.test.js`. Python suites N/A (no Python or served-static wiring change; `index.html`, `sw.js`, `server.py`, `EXPECTED_DIGESTS` untouched). Worktree clean; branch `feat/p132-23-diff-model` @ `3e8a279e` (single commit, Conventional Commit, zero AI attribution). Risk: none — new pure module, not referenced by any served file or existing code path.
