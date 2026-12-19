@@ -745,6 +745,123 @@ def search_workspace(
 MAX_EXIST_PATHS = 64
 
 
+#: Nested repo discovery bounds (P132-22 S1, Collie ``bridge/changes.ts``
+#: parity): the walk descends at most :data:`MAX_LIST_DEPTH` levels below
+#: the pane cwd (clamped, default :data:`DEFAULT_LIST_DEPTH`), examines at
+#: most :data:`MAX_WALK_ENTRIES` entries, and reports at most
+#: :data:`MAX_REPOS` repos — a huge workspace can never balloon the
+#: discovery payload.
+MAX_REPOS = 20
+MAX_WALK_ENTRIES = 5000
+MAX_LIST_DEPTH = 4
+DEFAULT_LIST_DEPTH = 2
+
+
+def list_repos(
+    cwd: str,
+    depth: Optional[int] = DEFAULT_LIST_DEPTH,
+    runner: Optional[Callable] = None,
+) -> dict:
+    """Bounded discovery of nested git repos under the pane cwd (S1).
+
+    Returns ``{cwd, available, repos, truncated, error?}`` where ``repos``
+    lists ``{path}`` entries with workspace-relative posix paths, the pane
+    root itself reported as ``"."`` when it verifies as a repo. The walk
+    is a bounded BFS over REAL directories only: symlinked directories are
+    never candidates and never descended into (the ``list_tree``
+    discipline — outside content can never surface through a link,
+    PN-33), :data:`IGNORED_DIRS` are skipped so a decoy ``.git`` under
+    ``node_modules`` is never seen, and ``depth`` is clamped to
+    ``1..MAX_LIST_DEPTH``. A directory becomes a repo when it carries a
+    ``.git`` entry that is not itself a symlink (a worktree pointer file
+    is a repo too) AND ``git rev-parse --is-inside-work-tree`` — run with
+    the shared :data:`GIT_TIMEOUT_S` budget — verifies it, so a fake
+    ``.git`` is refused. ``truncated`` says which bound fired.
+
+    Every failure is an ordinary payload; a missing cwd answers
+    ``available: False`` exactly like every other workspace read.
+    """
+    root = resolve_pane_root(cwd)
+    if root is None:
+        return {
+            "cwd": cwd or "",
+            "available": False,
+            "repos": [],
+            "truncated": False,
+            "error": "the pane has no readable working directory",
+        }
+    walk_depth = min(
+        max(1, depth if depth is not None else DEFAULT_LIST_DEPTH),
+        MAX_LIST_DEPTH,
+    )
+    run = runner or _runner()
+
+    def _verified(candidate: Path) -> bool:
+        try:
+            proc = run(
+                ["git", "-c", "core.quotepath=false",
+                 "rev-parse", "--is-inside-work-tree"],
+                capture_output=True,
+                text=True,
+                timeout=GIT_TIMEOUT_S,
+                cwd=str(candidate),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return proc.returncode == 0 and proc.stdout.strip() == "true"
+
+    repos: List[Dict] = []
+    truncated = False
+    entries_seen = 0
+    from collections import deque
+    queue = deque([("", 0)])  # (rel_dir, cur_depth)
+    while queue:
+        rel_dir, cur_depth = queue.popleft()
+        dirpath = os.path.join(root, rel_dir) if rel_dir else str(root)
+        git_entry = os.path.join(dirpath, ".git")
+        try:
+            git_is_link = os.path.islink(git_entry)
+        except OSError:
+            git_is_link = True
+        if os.path.lexists(git_entry) and not git_is_link and _verified(Path(dirpath)):
+            if len(repos) >= MAX_REPOS:
+                # A candidate past the cap verified: information was
+                # cut, and the flag says so. Exactly-at-cap walks end
+                # with every repo listed and truncated False.
+                truncated = True
+                break
+            repos.append({"path": rel_dir if rel_dir else "."})
+        try:
+            items = list(os.scandir(dirpath))
+        except OSError:
+            continue
+        prefix = "" if not rel_dir else rel_dir + "/"
+        for item in sorted(items, key=lambda it: it.name):
+            if item.name in IGNORED_DIRS:
+                continue
+            entries_seen += 1
+            if entries_seen > MAX_WALK_ENTRIES:
+                truncated = True
+                break
+            try:
+                if item.is_symlink() or not item.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            if cur_depth < walk_depth:
+                queue.append((prefix + item.name, cur_depth + 1))
+        if truncated:
+            break
+
+    return {
+        "cwd": str(root),
+        "available": True,
+        "repos": repos,
+        "truncated": truncated,
+        "error": None,
+    }
+
+
 def _path_exists_under(root: Path, rel_path: str) -> bool:
     """True when ``rel_path`` names a real file/dir inside ``root``.
 
@@ -818,14 +935,20 @@ def existing_paths(
 
 
 __all__ = [
+    "DEFAULT_LIST_DEPTH",
     "DIFF_MAX_BYTES",
     "GIT_TIMEOUT_S",
+    "MASK_WINDOW_BYTES",
     "MAX_EXIST_PATHS",
     "MAX_FILE_BYTES",
+    "MAX_LIST_DEPTH",
+    "MAX_REPOS",
     "MAX_TREE_DEPTH",
     "MAX_TREE_ENTRIES",
+    "MAX_WALK_ENTRIES",
     "existing_paths",
     "git_changes",
+    "list_repos",
     "list_tree",
     "read_file",
     "resolve_pane_root",
