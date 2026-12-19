@@ -49,8 +49,10 @@ Deliberate Collie divergences (documented in
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
+from collections import OrderedDict
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -219,7 +221,8 @@ def _walk(dir_real: Path, root_real: Path, prefix: str, scope: str, depth: int, 
         return
     try:
         with os.scandir(dir_real) as it:
-            entries = sorted(it, key=lambda entry: entry.name)[:MAX_DIR_ENTRIES]
+            # Bound the iteration itself (never exhaust a directory bomb), then sort.
+            entries = sorted(itertools.islice(it, MAX_DIR_ENTRIES), key=lambda entry: entry.name)
     except OSError:
         return
     for entry in entries:
@@ -230,7 +233,7 @@ def _walk(dir_real: Path, root_real: Path, prefix: str, scope: str, depth: int, 
             continue
         try:
             real = Path(entry.path).resolve()
-        except OSError:
+        except (OSError, RuntimeError):  # RuntimeError: symlink loop
             continue
         if not _contained(real, root_real):
             continue  # symlink (or traversal) escaping the scan root: never read
@@ -336,7 +339,7 @@ class ClaudeCommandCache:
         self._ttl_s = float(ttl_s)
         self._clock = clock or time.monotonic
         self._max_entries = max(1, int(max_entries))
-        self._store: "Dict[Tuple[str, str, str], Tuple[float, List[Dict[str, str]]]]" = {}
+        self._store: "OrderedDict[Tuple[str, str, str], Tuple[float, List[Dict[str, str]]]]" = OrderedDict()
 
     def get_or_load(
         self,
@@ -347,10 +350,11 @@ class ClaudeCommandCache:
         now = self._clock()
         hit = self._store.get(key)
         if hit is not None and now - hit[0] < self._ttl_s:
+            self._store.move_to_end(key)  # LRU: a hit refreshes recency
             return hit[1]
         value = loader()
         self._store[key] = (now, value)
+        self._store.move_to_end(key)
         while len(self._store) > self._max_entries:
-            oldest = min(self._store, key=lambda k: self._store[k][0])
-            del self._store[oldest]
+            self._store.popitem(last=False)  # least recently used
         return value

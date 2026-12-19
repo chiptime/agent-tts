@@ -310,7 +310,47 @@ def test_frontmatter_never_closing_within_bounded_read_is_skipped(tmp_path):
     assert names(out) == ["ok"]
 
 
-def test_dir_entry_cap_stops_at_256(tmp_path):
+class _CountingScandir:
+    """`os.scandir` stand-in: deterministic (name-sorted) order, counts consumed entries."""
+
+    def __init__(self, path):
+        self._entries = sorted(os.scandir(path), key=lambda e: e.name)
+        self.consumed = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.consumed >= len(self._entries):
+            raise StopIteration
+        entry = self._entries[self.consumed]
+        self.consumed += 1
+        return entry
+
+
+@pytest.fixture
+def counting_scandir(monkeypatch):
+    """Patch the module's `os.scandir`; returns the list of every opened scan."""
+    import types
+
+    opened: list = []
+
+    def scandir(path):
+        scan = _CountingScandir(path)
+        opened.append(scan)
+        return scan
+
+    monkeypatch.setattr(cc, "os", types.SimpleNamespace(scandir=scandir))
+    return opened
+
+
+def test_dir_entry_cap_stops_at_256(tmp_path, counting_scandir):
     repo = make_repo(tmp_path)
     base = repo / ".claude" / "commands"
     for i in range(20):
@@ -323,6 +363,27 @@ def test_dir_entry_cap_stops_at_256(tmp_path):
     got = names(out)
     assert len(got) == 20
     assert not any(n.startswith("zcmd") for n in got)
+
+
+def test_directory_bomb_never_consumes_more_than_the_entry_cap(tmp_path, counting_scandir):
+    repo = make_repo(tmp_path)
+    base = repo / ".claude" / "commands"
+    for i in range(MAX_DIR_ENTRIES + 44):  # 300 entries in one directory
+        (base / f"f{i:03d}.txt").write_text("x", encoding="utf-8")
+    discover_commands(cwd=repo, home_dir=tmp_path / "home")
+    bomb = max(counting_scandir, key=lambda scan: len(scan._entries))
+    assert len(bomb._entries) == MAX_DIR_ENTRIES + 44
+    assert bomb.consumed <= MAX_DIR_ENTRIES
+
+
+def test_self_referential_symlink_loop_skipped_without_crash(tmp_path):
+    repo = make_repo(tmp_path)
+    home = make_home(tmp_path)
+    base = repo / ".claude" / "commands"
+    (base / "loop.md").symlink_to(base / "loop.md")  # loop.md -> loop.md
+    write_cmd(base, "real.md", description="Real")
+    out = discover_commands(cwd=repo, home_dir=home)
+    assert names(out) == ["real"]
 
 
 def test_unreadable_file_skipped_without_crash(tmp_path):
@@ -448,29 +509,44 @@ def test_cache_key_normalizes_harness():
     assert cc.cache_key(Path("/w"), None, Path("/h")) == ("/w", "", "/h")
 
 
+def _loader_for(loads: list, tag: str):
+    def loader():
+        loads.append(tag)
+        return [{"name": tag}]
+
+    return loader
+
+
 def test_cache_evicts_oldest_key_beyond_cap():
     clock = FrozenClock()
     cache = cc.ClaudeCommandCache(clock=clock, max_entries=2)
     loads: list = []
-
-    def loader_for(tag):
-        def loader():
-            loads.append(tag)
-            return [{"name": tag}]
-        return loader
-
-    cache.get_or_load(("k1", "", ""), loader_for("k1"))
+    cache.get_or_load(("k1", "", ""), _loader_for(loads, "k1"))
     clock.advance(1.0)
-    cache.get_or_load(("k2", "", ""), loader_for("k2"))
+    cache.get_or_load(("k2", "", ""), _loader_for(loads, "k2"))
     clock.advance(1.0)
-    cache.get_or_load(("k3", "", ""), loader_for("k3"))  # k1 is the oldest: evicted
+    cache.get_or_load(("k3", "", ""), _loader_for(loads, "k3"))  # k1 is the oldest: evicted
     assert loads == ["k1", "k2", "k3"]
-    cache.get_or_load(("k2", "", ""), loader_for("k2-hit"))  # within TTL: cached hit
-    assert loads == ["k1", "k2", "k3"]
-    cache.get_or_load(("k1", "", ""), loader_for("k1-again"))  # store full: evicts k2
+    cache.get_or_load(("k1", "", ""), _loader_for(loads, "k1-again"))  # evicted: reloads
     assert loads == ["k1", "k2", "k3", "k1-again"]
-    cache.get_or_load(("k2", "", ""), loader_for("k2-reload"))  # k2 was evicted: reloads
-    assert loads == ["k1", "k2", "k3", "k1-again", "k2-reload"]
+
+
+def test_cache_hit_refreshes_recency_lru():
+    """cap=2: insert a, insert b, hit a, insert c -> b evicted, a remains."""
+    clock = FrozenClock()
+    cache = cc.ClaudeCommandCache(clock=clock, max_entries=2)
+    loads: list = []
+    a, b, c = ("a", "", ""), ("b", "", ""), ("c", "", "")
+    cache.get_or_load(a, _loader_for(loads, "a"))
+    cache.get_or_load(b, _loader_for(loads, "b"))
+    cache.get_or_load(a, _loader_for(loads, "a-hit"))  # hit: a becomes most recent
+    assert loads == ["a", "b"]
+    cache.get_or_load(c, _loader_for(loads, "c"))  # evicts b (LRU), not a
+    assert loads == ["a", "b", "c"]
+    cache.get_or_load(a, _loader_for(loads, "a-still-cached"))
+    assert loads == ["a", "b", "c"]  # a remained
+    cache.get_or_load(b, _loader_for(loads, "b-reload"))
+    assert loads == ["a", "b", "c", "b-reload"]  # b was evicted
 
 
 def test_discovery_results_are_fresh_dicts_per_call(tmp_path):
