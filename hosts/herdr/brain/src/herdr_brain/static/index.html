@@ -4318,12 +4318,211 @@
       display: flex; align-items: center;
       color: var(--muted); font-size: var(--fs-sm);
     }
+
+    /* ── WALKY SHEET (P132-03) ──────────────────────────
+     * Header ✉ + count badge, and the message sheet on the same band as
+     * the other sheets (backdrop 19 / sheet 20, toast above). Full height
+     * on a phone; a centered 560px column from 481px up. The list is the
+     * one scroll surface so the composer never leaves the screen. Every
+     * control is a ≥44px touch target. */
+    #walky-btn { position: relative; padding: 8px 12px; }
+    #walky-badge {
+      position: absolute;
+      top: 3px; right: 3px;
+      min-width: 18px; height: 18px;
+      padding: 0 5px;
+      border-radius: 9px;
+      background: var(--danger);
+      color: var(--panel);
+      font-size: 11px; font-weight: 800; line-height: 18px;
+      text-align: center;
+      pointer-events: none;
+    }
+    #walky-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 19;
+      background: rgba(9, 12, 18, 0.5);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.28s ease, visibility 0s 0.28s;
+    }
+    #walky-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 0.28s ease;
+    }
+    #walky-sheet {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      margin-inline: auto;
+      width: 100%;
+      max-width: 560px;
+      height: 85dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 18px 18px 0 0;
+      box-shadow: 0 -12px 40px #0006;
+      z-index: 20;
+      overflow: hidden;
+      transform: translateY(calc(100% + 32px));
+      visibility: hidden;
+      transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.28s;
+    }
+    #walky-sheet.open {
+      transform: translateY(0);
+      visibility: visible;
+      transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    @media (max-width: 480px) {
+      #walky-sheet { height: 100dvh; border: 0; border-radius: 0; }
+    }
+    #walky-close {
+      flex: 0 0 auto;
+      width: 48px; height: 48px;
+      font-size: 16px; font-weight: 700;
+      background: var(--chip-bg);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    #walky-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 14px;
+    }
+    .walky-note {
+      padding: var(--sp-3);
+      font-size: var(--fs-sm);
+      color: var(--muted);
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+    .walky-note.walky-error { color: var(--danger); }
+    .walky-row {
+      flex: 0 0 auto;
+      min-width: 0;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-left-width: 4px;
+      border-radius: 12px;
+      background: var(--chip-bg);
+    }
+    .walky-row[data-dir="operator"] { border-left-color: var(--accent); }
+    .walky-row[data-dir="in"] { border-left-color: var(--blue); }
+    .walky-row[data-dir="out"] { border-left-color: var(--muted); }
+    .walky-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 2px 8px;
+      min-width: 0;
+      font-size: var(--fs-xs);
+      color: var(--muted);
+    }
+    .walky-dir { font-weight: 700; color: var(--text); }
+    .walky-from, .walky-to { min-width: 0; overflow-wrap: anywhere; }
+    /* The state is a WORD first; the border only reinforces it. */
+    .walky-state {
+      margin-left: auto;
+      padding: 1px 8px;
+      border: 1px solid currentColor;
+      border-radius: 999px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .walky-row[data-state="held"] .walky-state { color: var(--warn); }
+    .walky-row[data-state="queued"] .walky-state { color: var(--blue); }
+    .walky-row[data-state="refused"] .walky-state,
+    .walky-row[data-state="uncertain"] .walky-state { color: var(--danger); }
+    .walky-body {
+      margin-top: 6px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: var(--fs-md);
+    }
+    .walky-reason {
+      display: block;
+      margin-top: 6px;
+      font-size: var(--fs-xs);
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    .walky-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .walky-actions button {
+      min-width: 44px; min-height: 44px;
+      padding: 8px 14px;
+      font-weight: 700;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .walky-actions button:disabled { opacity: 0.55; cursor: default; }
+    #walky-strip {
+      flex: 0 0 auto;
+      padding: 8px 14px;
+      font-size: var(--fs-sm);
+      border-top: 1px solid var(--line);
+      color: var(--text);
+      background: var(--chip-bg);
+      overflow-wrap: anywhere;
+    }
+    #walky-strip.walky-strip-err { color: var(--danger); }
+    #walky-form {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+      border-top: 1px solid var(--line);
+    }
+    #walky-input {
+      flex: 1;
+      min-width: 0;
+      min-height: 48px;
+      max-height: 30dvh;
+      padding: 10px 12px;
+      font: inherit;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      resize: none;
+    }
+    #walky-send {
+      flex: 0 0 auto;
+      min-width: 72px; min-height: 48px;
+      padding: 8px 14px;
+      font-weight: 800;
+      color: var(--panel);
+      background: var(--accent);
+      border-radius: 10px;
+    }
+    #walky-send:disabled { opacity: 0.55; cursor: default; }
+    @media (prefers-reduced-motion: reduce) {
+      #walky-sheet, #walky-sheet.open,
+      #walky-backdrop, #walky-backdrop.open { transition: none; }
+    }
   </style>
 </head>
 <body>
   <header>
     <span id="status-chip" class="chip">…</span>
     <button id="pane-picker" type="button" aria-haspopup="dialog" aria-expanded="false" title="Cambiar de conversación" data-i18n-title="header.pane_picker_title"><span class="pp-caret" aria-hidden="true">▾</span><span id="pane-picker-label" data-i18n="header.connecting">conectando…</span><span id="pane-picker-sub" class="hidden"></span></button>
+    <!-- Walky (P132-03): messages with the viewed agent. Shown only while
+         the viewed pane has a live agent session; the badge counts the
+         held + queued messages once the sheet has read the log (never
+         polled, never fetched at boot). -->
+    <button id="walky-btn" class="head-btn hidden" type="button" aria-haspopup="dialog" title="Mensajes con el agente" aria-label="Mensajes con el agente" data-i18n-title="walky.btn_title" data-i18n-aria-label="walky.btn_aria"><span aria-hidden="true">✉</span><span id="walky-badge" class="hidden"></span></button>
     <button id="settings-btn" class="head-btn" title="Ajustes" data-i18n-title="header.settings_title">⚙</button>
   </header>
   <button id="zen-exit-btn" type="button" title="Salir del Modo Zen" data-i18n="settings.zen_exit" data-i18n-title="settings.zen_exit_title">✕ Salir Zen</button>
@@ -4816,6 +5015,25 @@
     </div>
   </section>
 
+  <!-- Walky sheet (P132-03): the viewed pane's message log, the live
+       composer and the hold exits. window.WalkyUI (walky.js) paints every
+       message byte with textContent only; the log is read from the
+       non-mutating GET /msg/pane. ✕ / backdrop / Escape / Android back
+       all close it. -->
+  <div id="walky-backdrop" aria-hidden="true"></div>
+  <section id="walky-sheet" role="dialog" aria-modal="true" aria-label="Mensajes con el agente" data-i18n-aria-label="walky.aria" inert>
+    <div class="cs-head">
+      <span class="cs-title" data-i18n="walky.title">Mensajes</span>
+      <button id="walky-close" type="button" title="Cerrar" data-i18n-title="walky.close">✕</button>
+    </div>
+    <div id="walky-list" role="list"></div>
+    <div id="walky-strip" class="hidden" role="status" aria-live="polite"></div>
+    <form id="walky-form">
+      <textarea id="walky-input" rows="2" maxlength="4000" autocomplete="off" placeholder="Mensaje para el agente…" aria-label="Mensaje de operador al agente" data-i18n-placeholder="msg.placeholder" data-i18n-aria-label="msg.aria"></textarea>
+      <button id="walky-send" type="submit" data-i18n="common.send">Enviar</button>
+    </form>
+  </section>
+
   <div id="version-footer">v<span id="app-version">dev</span></div>
 
   <section id="diag-panel" class="hidden">
@@ -4904,6 +5122,7 @@
     <script src="/cockpit.js"></script>
     <script src="/herd-sheet.js"></script>
     <script src="/stream-uplink.js"></script>
+    <script src="/walky.js"></script>
     <script src="/app.js"></script>
 </body>
 </html>

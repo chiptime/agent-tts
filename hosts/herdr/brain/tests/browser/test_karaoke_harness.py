@@ -200,7 +200,7 @@ EXPECTED_DIGESTS = {
     # P132-44 re-pin ("/", /cockpit.js, both i18n): the terminal FindBar
     # (⌕ toggle, #terminal-find-bar markup + CSS, cockpit.js find wiring,
     # terminal.find* labels).
-    "/": "875e01eb51a48f6b74330667b8f533be19b501d4fb111b2d2e3e4ce7e01157e3",
+    "/": "0c5742e3a7722771c935ed0590954edcce5074f8a3c163d70459f6f3fb171352",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -288,7 +288,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "07c15014e6f7712ea7f284956b444e9e8ec119ad8ecad9f3009626d453619bbc",
+    "/app.js": "bf0f33ca014f2df8ea12f6fd14d5dad934cf766494e15a2f974de8db7af0280c",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "d84d8d3c316f6962d6d8cd5785bad7acc718afebd0eef19f1213b444a6ebae18",
@@ -371,8 +371,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "3dec256202a295a964525c40108a1abc182442aaa98c0c330f5fccd5642ac115",
-    "/i18n/es.js": "5aa8ffe0c670aaa7bab8d2bfb1dbf48dd55d3b32a18264b333af7ddd07d155ff",
+    "/i18n/en.js": "1761f6ad99c2fd2a364e3f93661a5df4fe2c6db36436d975399d6fb87c1dbe5d",
+    "/i18n/es.js": "a8c68dcd253ab06cd01ae920efb6ff4c8f0432c32557f17b15c7247476b71f60",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
@@ -404,6 +404,10 @@ EXPECTED_DIGESTS = {
     "/stream-uplink.js": "b6219ada4a8f5753cdd3608b6e5733eba477f0027c79811b00914c85230f2324",
     "/stream-worklet.js": "af0ce65c1775eac8babad1c6727c345b30c59906581edd4f07d70ac8d2b61eec",
     "/tts-engine.js": "9af61a2bf9d708c552206d57bcba0bf0b730c4722c014f3c9ab807d890bd0aba",
+    # P132-03: WalkyUI (message sheet, composer, badge, hold exits); "/", "/app.js" and
+    # both i18n above re-pinned for the header ✉ button, #walky-sheet, the dead
+    # #pane-msg* removal and the walky.* keys; /sw.js precaches it (unpinned by design).
+    "/walky.js": "e1e49cb30068cba0128f159a1411a958d1f64a00b05cd27ca9f00d74049414d8",
 }
 
 

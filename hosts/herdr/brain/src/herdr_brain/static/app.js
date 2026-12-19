@@ -117,12 +117,6 @@
   var supportTextEl = $("support-report-text");
   var supportCopyBtn = $("support-report-copy");
   var supportCloseBtn = $("support-report-close");
-  /* Brain message (S13): the small operator composer for the viewed pane. */
-  var paneMsgBtn = $("pane-msg");
-  var paneMsgForm = $("pane-msg-form");
-  var paneMsgInput = $("pane-msg-input");
-  var paneMsgSend = $("pane-msg-send");
-  var paneMsgCancel = $("pane-msg-cancel");
   var permissionBox = $("pane-permission");
   var permissionWhat = $("pane-permission-what");
   var permissionOnce = $("pp-once");
@@ -568,6 +562,7 @@
       setCallsSheet(false);
       try { callsOpenBtn.focus({ preventScroll: true }); } catch (err) { /* no focus API */ }
     }
+    if (walkyUI && walkyUI.isOpen() && !st.herdrWalkySheet) walkyUI.closeFromHistory();
     if (CallEngineUI.drawerOpenGet() && !st.herdrDrawer && !st.herdrConvSheet && !st.herdrSettings && !st.herdrCallsSheet) {
       CallEngineUI.drawerOpenSet(false);
       drawer.classList.remove("open");
@@ -656,6 +651,7 @@
      * closes first. If no sheet is open and zen mode is active, escape
      * exits zen. */
     if (event.key !== "Escape") return;
+    if (walkyUI && walkyUI.isOpen()) { walkyUI.close(); return; }
     if (newSheetOpen) { closeNewSheet(); return; }
     if (callsSheetOpen) { closeCallsSheet(); return; }
     if (pendingSheetOpen) { closePendingSheet(); return; }
@@ -1713,7 +1709,7 @@
      * message until the pane is idle again, which is the whole point
      * of a message versus a typed reply. */
     var msgSession = (view && view.status && view.status.session_id) || null;
-    updateMsgTarget(viewed && msgSession ? { pane: viewed, session: msgSession } : null);
+    if (walkyUI) walkyUI.setTarget(viewed && msgSession ? { pane: viewed, session: msgSession } : null);
 
     var keysTarget = viewed && (viewedBlocked || modalHeld) ? viewed : null;
     /* A NEW dialog (different pane, or the pad reappearing) starts from the
@@ -2241,94 +2237,26 @@
     });
   }
 
-  /* Brain message, operator half (S13): ✉ Mensaje opens a small
-   * composer that sends through POST /msg/send, addressed to
-   * pane#session — the session token pins WHICH conversation the
+  /* Brain message, operator half (P132-03): the header ✉ opens
+   * #walky-sheet (walky.js) — the viewed pane's message log, a live
+   * composer that sends through POST /msg/send addressed to
+   * pane#session (the session token pins WHICH conversation the
    * operator meant, so a replaced agent refuses the message instead of
-   * a stranger receiving it. The walky delivery gate holds it while the
-   * receiver is busy and types it when idle; the outcome toast speaks
-   * that honestly. Text nodes only. */
-  var msgTarget = null;
-
-  function updateMsgTarget(target) {
-    var changed = (target && target.pane) !== (msgTarget && msgTarget.pane);
-    msgTarget = target;
-    if (paneMsgBtn) paneMsgBtn.classList.toggle("hidden", !target);
-    if (changed) closeMsgComposer();
-  }
-
-  function closeMsgComposer() {
-    if (!paneMsgForm) return;
-    paneMsgForm.classList.add("hidden");
-    if (paneMsgInput) paneMsgInput.value = "";
-    if (paneMsgSend) paneMsgSend.disabled = false;
-  }
-
-  function msgOutcomeToast(message) {
-    var lines = {
-      typed: t("msg.delivered"),
-      queued: t("msg.queued"),
-      held: t("msg.held"),
-      waiting_in_inbox: t("msg.inbox")
-    };
-    var line = lines[message.state] || t("msg.generic", { state: message.state || t("msg.state_fallback") });
-    if (message.state === "refused" && message.reason) line = t("msg.refused", { reason: message.reason });
-    showToast(line, 5000);
-  }
-
-  if (paneMsgBtn) {
-    paneMsgBtn.addEventListener("click", function () {
-      if (!msgTarget) return;
-      if (paneMsgForm.classList.contains("hidden")) {
-        paneMsgForm.classList.remove("hidden");
-        if (paneMsgInput) paneMsgInput.focus();
-      } else {
-        closeMsgComposer();
-      }
-    });
-  }
-  if (paneMsgCancel) {
-    paneMsgCancel.addEventListener("click", closeMsgComposer);
-  }
-  if (paneMsgForm) {
-    paneMsgForm.addEventListener("submit", function (event) {
-      event.preventDefault();
-      if (!msgTarget || paneMsgSend.disabled) return;
-      var text = paneMsgInput.value.trim();
-      if (!text) return;
-      paneMsgSend.disabled = true;
-      fetch("/msg/send", withDeviceAuth({
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          address: msgTarget.pane + "#" + msgTarget.session,
-          body: text
-        })
-      }))
-        .then(function (resp) {
-          if (resp.ok) {
-            return resp.json().then(function (body) {
-              msgOutcomeToast(body || {});
-              closeMsgComposer();
-              return null;
-            }, function () { return null; });
-          }
-          return resp.json().then(
-            function (body) { return body && body.detail; },
-            function () { return null; }
-          ).then(function (detail) {
-            showToast(
-              t("msg.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
-              6000
-            );
-          });
-        })
-        .catch(function () {
-          showToast(t("msg.fail_offline"), 6000);
-        })
-        .then(function () { paneMsgSend.disabled = false; });
-    });
-  }
+   * a stranger receiving it) and the Cancelar / Descartar hold exits.
+   * Reads ride readFetch (GET /msg/pane, never the consuming inbox),
+   * writes ride writeFetch; nothing is fetched until the sheet opens.
+   * walky.js owns every message byte as text nodes; this file only
+   * feeds it the viewed pane (render) and the shared Escape / Android
+   * back handlers. */
+  var walkyUI = window.WalkyUI
+    ? window.WalkyUI.create({
+      doc: document,
+      readFetch: readFetch,
+      writeFetch: writeFetch,
+      t: t,
+      toast: function (text, durationMs) { showToast(text, durationMs); }
+    })
+    : null;
 
   /* Approval dialog (opencode): a blocked agent cannot be reached with a
    * prompt — herdr refuses it before writing any input — so the answer goes
@@ -6376,6 +6304,8 @@
       paintHistoryFindCount();
       /* POST-13B: the offer's dynamic count line follows the locale. */
       paintSupportCard();
+      /* P132-03: the walky sheet re-paints its state words and times. */
+      if (walkyUI) walkyUI.repaint();
       refreshState();
       /* Boot registration runs before statusCards exists; the guard
        * covers the initial subscribe call, later switches repaint. */
