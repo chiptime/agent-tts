@@ -247,6 +247,10 @@
     "files.commits_aria": "Historial de commits",
     "files.diff_title": "Cambios sin confirmar",
     "files.close": "Cerrar",
+    "files.all_files": "Todos los ficheros",
+    "files.diff_truncated": "Diff cortado por tamaño — falta el resto",
+    "files.no_diff_path": "Sin diff para este fichero (sin cambios pendientes o inexistente)",
+    "files.diff_error": "No se pudo cargar el diff",
 
     /* ---- glance ---- */
     "glance.empty": "Sin conversación del agente todavía",

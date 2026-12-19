@@ -47,6 +47,61 @@
     return { perNode: perNode, total: total };
   }
 
+  /* ---------------- P132-24: structured diff render (pure plan) ------
+   * DiffModel rows → paint descriptors with exact old/new line numbers,
+   * sign cells and the gutter width in ch — exported as
+   * Cockpit.DiffRender.plan for tests/js. The painter lives inside
+   * createCockpit and renders ALL diff text through textContent —
+   * untrusted diff text is never HTML. */
+
+  function diffRenderPlan(parsed) {
+    var rows = [];
+    var maxLineNo = (parsed && parsed.maxLineNo) || 0;
+    var gutterCh = maxLineNo > 99 ? String(maxLineNo).length : 2;
+    var src = (parsed && parsed.rows) || [];
+    for (var i = 0; i < src.length; i++) {
+      var r = src[i];
+      if (r.kind === "add") {
+        rows.push({ kind: "add", old: null, new: r.newNo, sign: "+", text: r.text });
+      } else if (r.kind === "del") {
+        rows.push({ kind: "del", old: r.oldNo, new: null, sign: "-", text: r.text });
+      } else if (r.kind === "ctx") {
+        rows.push({ kind: "ctx", old: r.oldNo, new: r.newNo, sign: " ", text: r.text });
+      } else if (r.kind === "hunk") {
+        rows.push({ kind: "hunk", old: null, new: null, sign: "", text: r.text });
+      } else {
+        /* DiffModel "meta" rows paint with the existing header token. */
+        rows.push({ kind: "header", old: null, new: null, sign: "", text: r.text });
+      }
+    }
+    return { rows: rows, gutterCh: gutterCh };
+  }
+
+  /* The /workspace/changes query extras for one request under the active
+   * diff scope (the commit ref and subrepo the aggregate was loaded
+   * with). A per-file tap adds ?path=; the way back sends the scope
+   * alone, so it returns to the SAME commit/repo aggregate rather than
+   * silently dropping to the working tree. Empty values are omitted
+   * (workspaceFilesQuery skips them too). */
+  function diffScopeQuery(scope, path) {
+    var extra = {};
+    if (path) extra.path = path;
+    if (scope && scope.ref) extra.ref = scope.ref;
+    if (scope && scope.repo) extra.repo = scope.repo;
+    return extra;
+  }
+
+  /* A readable server-side reason out of a failed /workspace/changes
+   * answer: the ordinary payload's `error`, or FastAPI's string
+   * `detail`. Anything else (null body, HTML from a proxy, a structured
+   * detail) yields "" — never echoed raw. */
+  function diffErrorDetail(body) {
+    if (!body || typeof body !== "object") return "";
+    if (typeof body.error === "string" && body.error) return body.error;
+    if (typeof body.detail === "string" && body.detail) return body.detail;
+    return "";
+  }
+
   function createCockpit(deps) {
     var t = deps.t;
     var readFetch = deps.readFetch;
@@ -224,6 +279,7 @@
   var filesCommitBar = $("files-commit-bar");
   var filesDiffFiles = $("files-diff-files");
   var filesDiffContent = $("files-diff-content");
+  var filesDiffNotice = $("files-diff-notice");
   var filesSearchBox = document.querySelector(".files-search-box");
   var filesViewerFs = $("files-viewer-fullscreen");
   var filesDiffFs = $("files-diff-fullscreen");
@@ -236,6 +292,9 @@
   var filesSearchResults = $("files-search-results");
   var filesSearchMode = "filename";
   var filesSearchTimer = null;
+  /* P132-24: the query context the aggregate diff was loaded with, so a
+   * per-file tap («?path=») re-requests it under the same ref/repo. */
+  var filesDiffScope = { ref: null, repo: null };
 
   var filesFetchSeq = 0;  // stale-response guard: only the newest load paints
 
@@ -263,14 +322,19 @@
 
   function fetchWorkspaceJson(url, paint) {
     var seq = ++filesFetchSeq;
+    /* paint(body, ok): `ok` is the HTTP verdict. Painters that read it
+     * (the diff views) refuse to paint a non-OK answer even when its body
+     * parses as JSON; the others ignore the second argument. */
     readFetch(url).then(function (resp) {
       if (!resp.ok) maybeOfferPairing(resp);
-      return resp.json().catch(function () { return null; });
-    }).then(function (body) {
+      return resp.json().catch(function () { return null; }).then(function (body) {
+        return { body: body, ok: !!resp.ok };
+      });
+    }).then(function (res) {
       if (seq !== filesFetchSeq) return;  // a newer load superseded this one
-      paint(body);
+      paint(res.body, res.ok);
     }).catch(function () {
-      if (seq === filesFetchSeq) paint(null);
+      if (seq === filesFetchSeq) paint(null, false);
     });
   }
 
@@ -650,12 +714,24 @@
     filesViewer.classList.remove("hidden");
   }
 
-  function openWorkspaceChanges() {
+  /* The aggregate «Cambios» view under `scope` ({ref, repo}); no scope is
+   * the working tree. The «Todos los ficheros» way back passes the scope
+   * the per-file tap ran under so it returns to the same aggregate. */
+  function loadWorkspaceChanges(scope) {
     setFilesStatus(t("files.loading"));
     if (filesSearchBox) filesSearchBox.classList.add("hidden");
     if (filesSearchResults) filesSearchResults.classList.add("hidden");
     filesViewer.classList.add("hidden");
-    fetchWorkspaceJson("/workspace/changes" + workspaceFilesQuery(), paintWorkspaceDiff);
+    fetchWorkspaceJson(
+      "/workspace/changes" + workspaceFilesQuery(diffScopeQuery(scope)),
+      paintWorkspaceDiff
+    );
+  }
+
+  /* The toolbar «⎇ Cambios» button and the working-tree chip: the event
+   * argument of a click handler is never a scope. */
+  function openWorkspaceChanges() {
+    loadWorkspaceChanges(null);
   }
 
   function parseFallbackDiffLines(rawBody) {
@@ -692,8 +768,64 @@
     return res;
   }
 
+  /* ---------------- P132-24: structured diff painter -----------------
+   * The pure plan lives at module scope (Cockpit.DiffRender.plan); this
+   * half builds the real row elements inside #files-diff-content. */
+
+  function renderStructuredDiff(rawText) {
+    var parsed = window.DiffModel.parseUnifiedDiff(rawText);
+    var plan = diffRenderPlan(parsed);
+    filesDiffContent.style.setProperty("--diff-gutter-ch", plan.gutterCh + "ch");
+    var frag = document.createDocumentFragment();
+    for (var i = 0; i < plan.rows.length; i++) {
+      var row = plan.rows[i];
+      if (row.kind === "hunk" || row.kind === "header") {
+        var line = document.createElement("span");
+        line.className = "diff-line diff-line-" + row.kind;
+        line.textContent = row.text;
+        frag.appendChild(line);
+        continue;
+      }
+      var div = document.createElement("div");
+      div.className = "diff-row diff-line-" + row.kind;
+      if (row.old !== null && row.old !== undefined) {
+        div.setAttribute("data-old", String(row.old));
+      }
+      if (row.new !== null && row.new !== undefined) {
+        div.setAttribute("data-new", String(row.new));
+      }
+      var gOld = document.createElement("span");
+      gOld.className = "diff-gutter diff-gutter-old";
+      if (row.old !== null && row.old !== undefined) gOld.textContent = String(row.old);
+      var gNew = document.createElement("span");
+      gNew.className = "diff-gutter diff-gutter-new";
+      if (row.new !== null && row.new !== undefined) gNew.textContent = String(row.new);
+      var signCell = document.createElement("span");
+      signCell.className = "diff-sign";
+      if (row.sign) signCell.textContent = row.sign;
+      var code = document.createElement("span");
+      code.className = "diff-code";
+      code.textContent = row.text;
+      div.appendChild(gOld);
+      div.appendChild(gNew);
+      div.appendChild(signCell);
+      div.appendChild(code);
+      frag.appendChild(div);
+    }
+    filesDiffContent.appendChild(frag);
+  }
+
   function renderColoredDiff(lines, rawBody) {
     filesDiffContent.textContent = "";
+    filesDiffContent.style.removeProperty("--diff-gutter-ch");
+    if (window.DiffModel && typeof window.DiffModel.parseUnifiedDiff === "function") {
+      var raw = (rawBody !== null && rawBody !== undefined) ? rawBody
+        : (lines && lines.length ? lines.map(function (l) { return l.text; }).join("\n") : "");
+      if (raw && raw.trim()) {
+        renderStructuredDiff(raw);
+      }
+      return;  // an empty diff paints nothing here; the caller owns the message
+    }
     var effLines = (lines && lines.length) ? lines : parseFallbackDiffLines(rawBody);
     if (!effLines.length) {
       filesDiffContent.textContent = rawBody || "";
@@ -710,22 +842,112 @@
     filesDiffContent.appendChild(frag);
   }
 
-  function paintWorkspaceDiff(body) {
+  function setDiffNotice(message) {
+    if (!filesDiffNotice) return;
+    if (message) {
+      filesDiffNotice.textContent = message;
+      filesDiffNotice.classList.remove("hidden");
+    } else {
+      filesDiffNotice.textContent = "";
+      filesDiffNotice.classList.add("hidden");
+    }
+  }
+
+  /* The «Todos los ficheros» chip sits first in #files-diff-files while a
+   * per-file diff is showing; tapping it re-fetches the aggregate view. */
+  function ensureDiffBackChip() {
+    var back = filesDiffFiles.querySelector(".files-diff-back");
+    if (!back) {
+      back = document.createElement("button");
+      back.type = "button";
+      back.className = "files-diff-chip files-diff-back";
+      back.setAttribute("role", "option");
+      back.textContent = t("files.all_files");
+      back.addEventListener("click", function () {
+        loadWorkspaceChanges(filesDiffScope);
+      });
+      filesDiffFiles.insertBefore(back, filesDiffFiles.firstChild);
+    }
+    return back;
+  }
+
+  function openWorkspaceFileDiff(path) {
+    setFilesStatus(t("files.loading"));
+    fetchWorkspaceJson(
+      "/workspace/changes" + workspaceFilesQuery(diffScopeQuery(filesDiffScope, path)),
+      function (body, ok) { paintFileDiff(path, body, ok); }
+    );
+  }
+
+  /* Per-file paints never rebuild #files-diff-files: the chips stay, so a
+   * refused, missing, failed or empty ?path= leaves the operator able to
+   * tap another file immediately (S5). A non-OK HTTP answer is an error
+   * even when its body parses as a JSON payload. */
+  function paintFileDiff(path, body, ok) {
+    var requested = (body && body.path) || path;
+    if (ok === false || !body || !body.available) {
+      var detail = diffErrorDetail(body);
+      paintDiffError(requested,
+        detail ? t("files.diff_error") + ": " + detail : t("files.diff_error"));
+      return;
+    }
+    if (!body.is_git_repo) {
+      paintDiffError(requested, t("files.not_git"));
+      return;
+    }
+    setFilesStatus("");
+    filesTree.classList.add("hidden");
+    filesViewer.classList.add("hidden");
+    filesDiff.classList.remove("hidden");
+    if (filesDiffTitle) filesDiffTitle.textContent = requested;
+    if (filesDiffSummary) {
+      var parsed = (window.DiffModel && body.diff)
+        ? window.DiffModel.parseUnifiedDiff(body.diff) : null;
+      filesDiffSummary.textContent = parsed
+        ? "+" + parsed.added + " −" + parsed.removed : "";
+    }
+    setDiffNotice(body.truncated ? t("files.diff_truncated") : "");
+    ensureDiffBackChip();
+    if (!body.diff || !body.diff.trim()) {
+      filesDiffContent.textContent = t("files.no_diff_path");
+      return;
+    }
+    renderColoredDiff(null, body.diff);
+  }
+
+  function paintDiffError(path, message) {
+    setFilesStatus("");
+    filesTree.classList.add("hidden");
+    filesViewer.classList.add("hidden");
+    filesDiff.classList.remove("hidden");
+    if (filesDiffTitle) filesDiffTitle.textContent = path;
+    setDiffNotice("");
+    filesDiffContent.textContent = message;
+    ensureDiffBackChip();
+  }
+
+  function paintWorkspaceDiff(body, ok) {
     filesDiffFiles.textContent = "";
     filesDiffContent.textContent = "";
+    setDiffNotice("");
+    filesDiffScope = { ref: (body && body.ref) || null, repo: null };
     if (filesCommitBar) {
       filesCommitBar.textContent = "";
       filesCommitBar.classList.add("hidden");
     }
-    if (!body || !body.available) {
-      setFilesStatus((body && body.error) || t("files.error"));
+    if (ok === false || !body || !body.available) {
+      setFilesStatus(diffErrorDetail(body) || t("files.error"));
       return;
     }
     if (!body.is_git_repo) {
       setFilesStatus(t("files.not_git"));
       return;
     }
-    setFilesStatus(body.truncated ? t("files.truncated") : "");
+    /* The diff cap is not the 64 KB file-read cap, so the generic
+     * files.truncated status no longer speaks for it: the notice next to
+     * the diff does. */
+    setFilesStatus("");
+    setDiffNotice(body.truncated ? t("files.diff_truncated") : "");
 
     filesTree.classList.add("hidden");
     filesViewer.classList.add("hidden");
@@ -850,7 +1072,7 @@
       var chips = filesDiffFiles.children;
       for (var i = 0; i < chips.length; i++) chips[i].classList.remove("active");
       chip.classList.add("active");
-      renderColoredDiff(chunk.parsedLines, chunk.body);
+      openWorkspaceFileDiff(chunk.file);
     });
     filesDiffFiles.appendChild(chip);
     if (selected) renderColoredDiff(chunk.parsedLines, chunk.body);
@@ -1915,7 +2137,7 @@
     };
   }
 
-  var api = { createCockpit: createCockpit, TermFind: { ranges: termFindRanges, plan: termFindPlan } };
+  var api = { createCockpit: createCockpit, TermFind: { ranges: termFindRanges, plan: termFindPlan }, DiffRender: { plan: diffRenderPlan, scopeQuery: diffScopeQuery, errorDetail: diffErrorDetail } };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

@@ -247,6 +247,10 @@
     "files.commits_aria": "Commit history",
     "files.diff_title": "Uncommitted changes",
     "files.close": "Close",
+    "files.all_files": "All files",
+    "files.diff_truncated": "Diff truncated by size — the rest is missing",
+    "files.no_diff_path": "No diff for this file (no pending changes or missing)",
+    "files.diff_error": "Could not load the diff",
 
     /* ---- glance ---- */
     "glance.empty": "No agent conversation yet",
