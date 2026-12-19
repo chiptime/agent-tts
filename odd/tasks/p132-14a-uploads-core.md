@@ -27,7 +27,7 @@ Allowed edit surface: `src/herdr_brain/uploads.py` (NEW), `tests/test_uploads.py
 | T3 | S3+S4 (0700/0600 atomic save, `SavedUpload`, hostile ids, empty/garbage) | inline | done | be8b2522 |
 | T4 | S5 (`sweep_expired_uploads`, injectable clock, symlink/missing-dir safety) | inline | done | be8b2522 |
 | T5 | S6 (RED observed → GREEN, full unit/API suite in SANDBOX) | inline | done | be8b2522 |
-| T6 | S1+S2 verifier blockers B1-B4 (BOM-svg bypass, check-before-append, strict content-length, sync iterable async) | inline | done | (this fix commit) |
+| T6 | S1+S2 verifier blockers B1-B4 (BOM-svg bypass, check-before-append, strict content-length, sync iterable async) | inline | done | 0eab2b6d |
 
 ## Log
 
