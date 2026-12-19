@@ -22,6 +22,7 @@ from .errors import MessageNotFound, StoreError, WalkyRefusal
 from .identity import AgentSender, WhoRow
 from .service import (
     HOLD_MAX_S,
+    LIST_DEFAULT_LIMIT,
     MAX_BODY_CHARS,
     MAX_HOPS,
     PAIR_MAX,
@@ -33,6 +34,7 @@ from .store import Message
 
 __all__ = [
     "AgentSender",
+    "LIST_DEFAULT_LIMIT",
     "HOLD_MAX_S",
     "MAX_BODY_CHARS",
     "MAX_HOPS",
