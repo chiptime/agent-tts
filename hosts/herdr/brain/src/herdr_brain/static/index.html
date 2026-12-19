@@ -2569,6 +2569,48 @@
     .diff-line-ctx, #files-diff-content .diff-line-ctx {
       color: #c9d1d9 !important;
     }
+    /* P132-24: structured diff rows — two line-number gutters sized in
+     * ch from the largest line number (--diff-gutter-ch, set per paint),
+     * a 2ch sign cell, and code text that wraps INSIDE the panel. The
+     * row's colour semantics ride the existing diff-line-* tokens. */
+    #files-diff-notice {
+      flex: 0 0 auto;
+      margin: 4px 6px;
+      padding: 6px 10px;
+      font-size: 11px;
+      line-height: 1.45;
+      border: 1px solid rgba(210, 153, 34, 0.5);
+      border-radius: 6px;
+      background: rgba(210, 153, 34, 0.15);
+      color: #e3b341;
+    }
+    .diff-row {
+      display: flex;
+      align-items: flex-start;
+      padding: 1px 6px;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    .diff-gutter {
+      flex: 0 0 auto;
+      width: var(--diff-gutter-ch, 3ch);
+      padding-right: 6px;
+      text-align: right;
+      color: var(--muted);
+      opacity: 0.75;
+    }
+    .diff-sign {
+      flex: 0 0 auto;
+      width: 2ch;
+      user-select: none;
+    }
+    .diff-code {
+      flex: 1 1 auto;
+      min-width: 0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-variant-ligatures: none;
+    }
     .diff-badge {
       display: inline-block;
       font-size: 10px;
@@ -4514,6 +4556,7 @@
         </div>
         <div id="files-commit-bar" class="files-commit-bar hidden" role="tablist" aria-label="Historial de commits" data-i18n-aria-label="files.commits_aria"></div>
         <div id="files-diff-files" role="listbox" aria-label="Ficheros cambiados" data-i18n-aria-label="files.diff_files_aria"></div>
+        <div id="files-diff-notice" class="hidden" role="status"></div>
         <pre id="files-diff-content" class="view-screen files-pre"></pre>
       </div>
     </div>
@@ -4857,6 +4900,7 @@
     <script src="/dock.js"></script>
     <script src="/palette.js"></script>
     <script src="/call-engine.js"></script>
+    <script src="/diff-model.js"></script>
     <script src="/cockpit.js"></script>
     <script src="/herd-sheet.js"></script>
     <script src="/stream-uplink.js"></script>
