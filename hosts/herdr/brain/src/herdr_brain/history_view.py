@@ -18,7 +18,12 @@ import hashlib
 import json
 from typing import List, Optional, Tuple
 
-from .secrets_mask import mask_text
+from .secrets_mask import mask_runs, mask_text
+from .transcript_readers.base import (
+    MAX_PARTS_PER_TURN,
+    PART_MAX_CHARS,
+    TOOL_DIFF_MAX_LINES,
+)
 from .transcripts import Turn
 
 #: Page size the PWA history view asks for first (matches its initial
@@ -103,13 +108,120 @@ def decode_cursor(token: Optional[str]) -> int:
 
 
 def _turn_dict(turn: Turn) -> dict:
-    return {
+    payload = {
         "role": turn.role,
         # Output concern only (S14): the page masks, the store never
         # rewrites a byte.
         "text": mask_text(turn.text),
         "created_at": turn.created_at.isoformat() if turn.created_at else None,
     }
+    # P132-42: ``parts`` rides ONLY when the turn carries structured
+    # content — plain-prose turns serialize byte-identically to before.
+    parts = _parts_payload(getattr(turn, "parts", None))
+    if parts is not None:
+        payload["parts"] = parts
+    return payload
+
+
+# ── structured parts at the serving edge (P132-42) ──────────────────────
+
+#: The only part keys a served payload may carry; anything else a store
+#: put on a part is dropped, never echoed out.
+_PART_STRING_KEYS = ("name", "summary", "path")
+
+#: The only ``kind`` values the schema defines; anything else is not a
+#: part this contract describes.
+_PART_KINDS = ("text", "thinking", "tool")
+
+#: The only tool statuses the schema defines.
+_PART_STATUSES = ("running", "done", "failed", "denied")
+
+
+def _mask_lines(texts: List[str]) -> List[str]:
+    """Per-line masking that also catches secrets crossing line breaks.
+
+    Detection runs on the JOINED text (mask_runs), so a PEM block split
+    across diff rows — or a long key straddling a truncation boundary —
+    is caught; when no span crosses a boundary each line is masked on
+    its own and untouched lines stay byte-stable."""
+    if not texts:
+        return []
+    masked = mask_runs([[{"t": text}] for text in texts])
+    return ["".join(run.get("t", "") for run in line) for line in masked]
+
+
+def _masked_cap(value: str) -> str:
+    """Mask first, cap after (Q10): a secret straddling the cap boundary
+    can only be caught while the whole string is still on the table."""
+    return mask_text(value)[:PART_MAX_CHARS]
+
+
+def _parts_lines_payload(raw_lines) -> Tuple[Tuple[dict, ...], int]:
+    """Served diff rows: mask EVERY row (before any capping), then cap at
+    ``TOOL_DIFF_MAX_LINES`` and bound each row's text. Returns the rows
+    and the raw total so clipping can be flagged."""
+    rows = [line for line in (raw_lines or ()) if isinstance(line, dict)]
+    total = len(rows)
+    texts = _mask_lines([str(row.get("text") or "") for row in rows])
+    served = tuple(
+        {
+            "sign": sign if sign in ("+", "-") else "ctx",
+            "text": text[:PART_MAX_CHARS],
+        }
+        for sign, text in (
+            (str(row.get("sign") or ""), masked)
+            for row, masked in zip(rows, texts)
+        )
+    )[:TOOL_DIFF_MAX_LINES]
+    return served, total
+
+
+def _parts_payload(parts) -> Optional[Tuple[dict, ...]]:
+    """The served shape of a turn's raw parts: strict key allowlist, every
+    string masked BEFORE its char cap (Q10), diff rows capped at 32 with
+    an honest ``truncated``/``total_lines`` flag, and the whole list
+    bounded at ``MAX_PARTS_PER_TURN``. Empty or absent → ``None`` so the
+    ``"parts"`` key never appears on turns without structured content."""
+    if not parts:
+        return None
+    served: List[dict] = []
+    for raw in list(parts)[:MAX_PARTS_PER_TURN]:
+        if not isinstance(raw, dict):
+            continue
+        part: dict = {}
+        kind = raw.get("kind")
+        part["kind"] = kind if kind in _PART_KINDS else "text"
+        for key in _PART_STRING_KEYS:
+            value = raw.get(key)
+            if isinstance(value, str) and value:
+                part[key] = _masked_cap(value)
+        name = raw.get("name")
+        if isinstance(name, str) and name:
+            part["name"] = _masked_cap(name)
+        text = raw.get("text")
+        if isinstance(text, str) and text:
+            part["text"] = _masked_cap(text)
+        status = raw.get("status")
+        if status in _PART_STATUSES:
+            part["status"] = str(status)
+        for key in ("added", "removed"):
+            value = raw.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                part[key] = value
+        lines, total = _parts_lines_payload(raw.get("lines"))
+        if lines:
+            part["lines"] = list(lines)
+            if total > len(lines):
+                part["truncated"] = True
+                part["total_lines"] = total
+            elif raw.get("truncated") is True:
+                # the builder clipped an oversized diff before serving
+                part["truncated"] = True
+                raw_total = raw.get("total_lines")
+                if isinstance(raw_total, int) and not isinstance(raw_total, bool):
+                    part["total_lines"] = raw_total
+        served.append(part)
+    return tuple(served) or None
 
 
 def _read_boundary_page(
