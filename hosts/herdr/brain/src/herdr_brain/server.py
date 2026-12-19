@@ -28,10 +28,10 @@ import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Literal, Optional
+from typing import Callable, List, Literal, Optional
 from urllib.parse import parse_qs, unquote_plus
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Path as PathParam, Query, Request, UploadFile, WebSocket
+from fastapi import BackgroundTasks, Body, FastAPI, File, HTTPException, Path as PathParam, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -722,6 +722,14 @@ class ResolveRequest(BaseModel):
 
 class ApprovalPatchRequest(BaseModel):
     text: str = Field(min_length=1, max_length=8_000)
+
+
+class WorkspaceExistRequest(BaseModel):
+    """POST /workspace/exist body (P132-22 S4): the ≤64 relative paths
+    to verify under one pane's workspace root. More than
+    ``MAX_EXIST_PATHS`` is refused with HTTP 400 by the route."""
+
+    paths: List[str]
 
 
 class PaneReplyRequest(BaseModel):
@@ -3165,12 +3173,31 @@ def create_app(
 
     @app.get("/workspace/changes")
     def workspace_changes(
-        pane_id: Optional[str] = None, ref: Optional[str] = None
+        pane_id: Optional[str] = None,
+        ref: Optional[str] = None,
+        repo: Optional[str] = None,
+        path: Optional[str] = None,
+        view: Optional[str] = None,
+        depth: Optional[int] = None,
+        nested: Optional[bool] = None,
     ) -> dict:
-        """``git status`` + ``git diff`` inside one pane's workspace."""
+        """``git status`` + ``git diff`` inside one pane's workspace.
+
+        Additive params (P132-22 S3): ``repo`` scopes git to a contained
+        subrepo (``"."`` is the pane root), ``path`` serves ONLY that
+        file's diff, ``view=commit`` (with ``ref``) serves a commit's
+        diff, and ``nested``/``depth`` control the bounded multi-repo
+        discovery listed under ``repos``. With none of the new params
+        the payload is byte-compatible with the legacy callers (``ref``
+        alone is legacy too).
+        """
         base = _workspace_target(pane_id)
+        new_params = any(
+            value not in (None, "") for value in (repo, path, view)
+        ) or depth is not None or nested is not None
+        include_repos = new_params and nested is not False
         if not base.get("available"):
-            return {
+            payload = {
                 **base,
                 "is_git_repo": False,
                 "entries": [],
@@ -3179,7 +3206,45 @@ def create_app(
                 "truncated": False,
                 "ref": None,
             }
-        payload = workspace.git_changes(base["cwd"], ref=ref)
+            if include_repos:
+                payload["repos"] = []
+            return payload
+        result = workspace.git_changes(
+            base["cwd"], ref=ref, repo=repo, path=path, view=view
+        )
+        if include_repos:
+            result["repos"] = workspace.list_repos(
+                base["cwd"],
+                depth=depth if depth is not None else workspace.DEFAULT_LIST_DEPTH,
+            ).get("repos", [])
+        return {**base, **result}
+
+    @app.post("/workspace/exist")
+    def workspace_exist(
+        pane_id: Optional[str] = None,
+        body: WorkspaceExistRequest = Body(...),
+    ) -> dict:
+        """Fail-closed batch existence under one pane's workspace root.
+
+        P132-22 S4: which of the ≤64 requested relative paths name a
+        real file/dir (the P132-40 helper — shape checks, realpath
+        containment, one nofollow ``lstat`` each, nothing opened).
+        More than :data:`MAX_EXIST_PATHS` paths is HTTP 400; an
+        unavailable pane answers ``{"exists": []}`` with HTTP 200,
+        never a 500. The route is a READ behind the ordinary device
+        gate — no device-exempt entry — and a remote crew pane refuses
+        like every other /workspace/* surface (S5, fail-closed until
+        P132-29).
+        """
+        if len(body.paths) > workspace.MAX_EXIST_PATHS:
+            raise HTTPException(status_code=400, detail="too many paths")
+        base = _workspace_target(pane_id)
+        if not base.get("available"):
+            return {**base, "exists": []}
+        try:
+            payload = workspace.existing_paths(base["cwd"], body.paths)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="too many paths")
         return {**base, **payload}
 
     @app.get("/pane/{pane_id}/mirror")

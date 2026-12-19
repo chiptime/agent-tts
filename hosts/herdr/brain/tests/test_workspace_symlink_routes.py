@@ -233,7 +233,14 @@ class TestFocusRouteTakesNoPath:
             for method in item
             if method in {"get", "post", "put", "patch", "delete"}
         }
-        writes = {op for op in ops if op[1] != "get"}
+        # Writes by ACCESS CLASS, not raw method: P132-22 S4 adds
+        # POST /workspace/exist — a read-class POST (batch existence,
+        # device-gated, no device-exempt entry) — alongside focus, the
+        # only true write under /workspace/*. OpenAPI keys are
+        # lowercase; classify is case-sensitive.
+        from herdr_brain.access import classify
+
+        writes = {op for op in ops if classify(op[1].upper(), op[0]) == "write"}
         assert writes == {("/workspace/focus", "post")}
         assert _body_properties(openapi, "/workspace/focus", "post") == {
             "workspace_id"
@@ -241,9 +248,13 @@ class TestFocusRouteTakesNoPath:
         path_takers = {
             op for op in ops if "path" in _query_params(openapi, *op)
         }
+        # P132-22 S3: /workspace/changes now also takes `path` (the
+        # per-file diff) — a read scoped to one workspace-relative file,
+        # same containment as tree/file.
         assert path_takers == {
             ("/workspace/tree", "get"),
             ("/workspace/file", "get"),
+            ("/workspace/changes", "get"),
         }
 
 

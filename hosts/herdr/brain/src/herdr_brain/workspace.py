@@ -29,8 +29,17 @@ import subprocess
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
+from .secrets_mask import mask_text
+
 #: Hard cap for a single file read (S1): 64 KB, with a truncation flag.
 MAX_FILE_BYTES = 64 * 1024
+
+#: Upper bound on the text a mask pass runs over (P132-22 S2): the
+#: mask-before-truncate rule needs the pre-truncation text, but a
+#: multi-megabyte file or diff must not balloon regex cost. The window
+#: always covers everything the served caps keep (64 KB / 256 KB), so
+#: every byte that leaves is masked.
+MASK_WINDOW_BYTES = 1024 * 1024
 
 #: Hard caps for the tree walk: a pane workspace can be huge (node_modules
 #: in a monorepo), so the walk stops at these bounds and says so.
@@ -297,6 +306,11 @@ def read_file(cwd: str, rel_path: str, cap: int = MAX_FILE_BYTES) -> dict:
 
     Returns ``{path, size, mtime, truncated, binary, content, error?}``;
     ``content`` is capped at ``cap`` bytes with ``truncated`` saying so.
+    Outbound rule (AGENTS.md): ``content`` passes ``mask_text`` BEFORE
+    the byte cut, so a secret in the kept portion never leaves unmasked —
+    including one straddling the cap, which a truncate-first order would
+    leak cut in half. The mask runs over a bounded window
+    (:data:`MASK_WINDOW_BYTES`) that always covers what the cap keeps.
     """
     root = resolve_pane_root(cwd)
     if root is None:
@@ -347,7 +361,7 @@ def read_file(cwd: str, rel_path: str, cap: int = MAX_FILE_BYTES) -> dict:
                     "error": "binary file: content not served",
                 }
             handle.seek(0)
-            raw = handle.read(cap + 1)
+            raw = handle.read(MASK_WINDOW_BYTES)
     except OSError as exc:
         return {
             "path": rel_path,
@@ -356,8 +370,14 @@ def read_file(cwd: str, rel_path: str, cap: int = MAX_FILE_BYTES) -> dict:
             "error": f"read failed: {exc}",
         }
     truncated = len(raw) > cap
-    if truncated:
-        raw = raw[:cap]
+    text = raw.decode("utf-8", errors="replace")
+    masked = mask_text(text)
+    # Byte-truncate the masked text (the cap is a byte bound, as before):
+    # a multi-byte character cut mid-sequence degrades to the same
+    # replacement character the old byte slice produced.
+    content = masked.encode("utf-8", errors="replace")[:cap].decode(
+        "utf-8", errors="replace"
+    )
     return {
         "path": rel_path,
         "available": True,
@@ -365,7 +385,7 @@ def read_file(cwd: str, rel_path: str, cap: int = MAX_FILE_BYTES) -> dict:
         "mtime": stat.st_mtime,
         "binary": False,
         "truncated": truncated,
-        "content": raw.decode("utf-8", errors="replace"),
+        "content": content,
         "error": None,
     }
 
@@ -401,12 +421,31 @@ def _is_safe_ref(ref: str) -> bool:
     return bool(re.match(r"^[a-zA-Z0-9_.~^/@{}-]+$", ref))
 
 
+def _changes_refusal(cwd_str: str, error: str) -> dict:
+    """The ordinary ``available: False`` payload for a refused changes
+    request: same shape as every git-failure answer, never a raise."""
+    return {
+        "cwd": cwd_str,
+        "available": False,
+        "is_git_repo": False,
+        "entries": [],
+        "commits": [],
+        "diff": None,
+        "truncated": False,
+        "ref": None,
+        "error": error,
+    }
+
+
 def git_changes(
     cwd: str,
     runner: Optional[Callable] = None,
     ref: Optional[str] = None,
+    repo: Optional[str] = None,
+    path: Optional[str] = None,
+    view: Optional[str] = None,
 ) -> dict:
-    """``git status`` + ``git diff`` inside the pane cwd (S1/S2).
+    """``git status`` + ``git diff`` inside the pane cwd (S1/S2/S3).
 
     Runs the git CLI read-only in the pane's workspace: ``--porcelain``
     status entries, then the diff of tracked changes (against HEAD, or
@@ -415,6 +454,23 @@ def git_changes(
     :data:`DIFF_MAX_BYTES` with a ``truncated`` flag; every git failure,
     a non-repo workspace and a timeout are ordinary payloads:
     ``{cwd, available, is_git_repo, entries, commits, diff, truncated, ref, error?}``.
+
+    Additive scoping (S3), all optional:
+
+    - ``repo``: a contained subrepo under the pane cwd (``"."`` is the
+      pane root itself). Shape checks and the shared
+      :func:`_realpath_outside_error` containment run before any git
+      call, so a symlinked repo that escapes the root — or a traversal —
+      answers the ordinary refusal (PN-30/33).
+    - ``path``: serve the diff for ONLY that file (relative to the
+      effective repo cwd, ``--``-separated so a dash-leading name is
+      never option injection); the response carries the echoed
+      ``path``. Status and commits stay whole.
+    - ``view``: only ``"commit"`` is accepted, and it requires ``ref``
+      (the commit's diff); anything else is refused honestly.
+
+    A call with none of the new params keeps the exact legacy payload —
+    existing callers are the contract.
     """
     root = resolve_pane_root(cwd)
     if root is None:
@@ -429,6 +485,38 @@ def git_changes(
             "ref": None,
             "error": "the pane has no readable working directory",
         }
+
+    view_clean = (view or "").strip()
+    if view_clean and view_clean != "commit":
+        return _changes_refusal(str(root), "unsupported view (only commit is served)")
+    if view_clean == "commit" and not (ref and ref.strip()):
+        return _changes_refusal(str(root), "view=commit requires ref")
+
+    repo_clean = (repo or "").strip()
+    if repo_clean in ("", "."):
+        work_root = root
+    else:
+        shape = _containment_error(root, repo_clean)
+        if shape is not None:
+            return _changes_refusal(str(root), shape)
+        escape = _realpath_outside_error(root, repo_clean)
+        if escape is not None:
+            return _changes_refusal(str(root), escape)
+        candidate = (root / repo_clean).resolve()
+        if not candidate.is_dir():
+            return _changes_refusal(
+                str(root), "repository not found or outside workspace"
+            )
+        work_root = candidate
+
+    path_clean = (path or "").strip()
+    pathspec: Optional[str] = None
+    if path_clean:
+        shape = _containment_error(work_root, path_clean)
+        if shape is not None:
+            return _changes_refusal(str(work_root), shape)
+        pathspec = path_clean
+
     run = runner or _runner()
 
     def _git(*args: str) -> subprocess.CompletedProcess:
@@ -437,16 +525,16 @@ def git_changes(
             capture_output=True,
             text=True,
             timeout=GIT_TIMEOUT_S,
-            cwd=str(root),
+            cwd=str(work_root),
         )
 
     try:
         probe = _git("rev-parse", "--is-inside-work-tree")
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return _git_failure(root, exc)
+        return _git_failure(work_root, exc)
     if probe.returncode != 0 or probe.stdout.strip() != "true":
         return {
-            "cwd": str(root),
+            "cwd": str(work_root),
             "available": True,
             "is_git_repo": False,
             "entries": [],
@@ -459,7 +547,7 @@ def git_changes(
     try:
         status = _git("status", "--porcelain")
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return _git_failure(root, exc)
+        return _git_failure(work_root, exc)
     entries: List[Dict[str, str]] = []
     for line in status.stdout.splitlines():
         parsed = _parse_status_line(line)
@@ -487,20 +575,29 @@ def git_changes(
     target_ref = ref if (ref and _is_safe_ref(ref)) else None
     try:
         if target_ref is not None:
-            diff = _git("show", "-m", "--first-parent", target_ref)
+            diff_args = ["show", "-m", "--first-parent", target_ref]
         else:
             head = _git("rev-parse", "--verify", "--quiet", "HEAD")
-            diff = _git("diff", "HEAD") if head.returncode == 0 else _git("diff")
+            diff_args = ["diff", "HEAD"] if head.returncode == 0 else ["diff"]
+        if pathspec is not None:
+            diff_args += ["--", pathspec]
+        diff = _git(*diff_args)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return _git_failure(root, exc, entries=entries, commits=commits)
+        return _git_failure(work_root, exc, entries=entries, commits=commits)
     if diff.returncode == 0:
         if len(diff.stdout) > DIFF_MAX_BYTES:
-            diff_text = diff.stdout[:DIFF_MAX_BYTES]
             truncated = True
-        else:
-            diff_text = diff.stdout
-    return {
-        "cwd": str(root),
+        # Outbound rule (AGENTS.md): mask BEFORE truncating, so a secret
+        # in the kept portion — including a multiline PEM over the joined
+        # diff — never leaves unmasked. The mask window is bounded
+        # (:data:`MASK_WINDOW_BYTES`) and always covers what the cap
+        # keeps; the truncated flag still reflects the full git output.
+        window = diff.stdout[:MASK_WINDOW_BYTES]
+        diff_text = mask_text(window).encode("utf-8", errors="replace")[
+            :DIFF_MAX_BYTES
+        ].decode("utf-8", errors="replace")
+    result = {
+        "cwd": str(work_root),
         "available": True,
         "is_git_repo": True,
         "entries": entries,
@@ -510,6 +607,9 @@ def git_changes(
         "ref": target_ref,
         "error": None,
     }
+    if pathspec is not None:
+        result["path"] = pathspec
+    return result
 
 
 def _git_failure(
@@ -620,7 +720,8 @@ def search_workspace(
                                 "path": rel_path,
                                 "name": os.path.basename(rel_path),
                                 "line": lineno,
-                                "snippet": snippet.strip()[:140],
+                                # Outbound rule: mask BEFORE the cut.
+                                "snippet": mask_text(snippet.strip())[:140],
                             })
             else:
                 tree = list_tree(str(root))
@@ -645,7 +746,8 @@ def search_workspace(
                                         "path": entry["path"],
                                         "name": os.path.basename(entry["path"]),
                                         "line": idx,
-                                        "snippet": f_line.strip()[:140],
+                                        # Outbound rule: mask BEFORE the cut.
+                                        "snippet": mask_text(f_line.strip())[:140],
                                     })
                                     if len(results) >= cap:
                                         truncated = True
@@ -715,6 +817,123 @@ def search_workspace(
 #: parity): the most paths a single ``existing_paths`` call may name.
 #: More is a refused request (``ValueError`` → future HTTP 400), not a cut.
 MAX_EXIST_PATHS = 64
+
+
+#: Nested repo discovery bounds (P132-22 S1, Collie ``bridge/changes.ts``
+#: parity): the walk descends at most :data:`MAX_LIST_DEPTH` levels below
+#: the pane cwd (clamped, default :data:`DEFAULT_LIST_DEPTH`), examines at
+#: most :data:`MAX_WALK_ENTRIES` entries, and reports at most
+#: :data:`MAX_REPOS` repos — a huge workspace can never balloon the
+#: discovery payload.
+MAX_REPOS = 20
+MAX_WALK_ENTRIES = 5000
+MAX_LIST_DEPTH = 4
+DEFAULT_LIST_DEPTH = 2
+
+
+def list_repos(
+    cwd: str,
+    depth: Optional[int] = DEFAULT_LIST_DEPTH,
+    runner: Optional[Callable] = None,
+) -> dict:
+    """Bounded discovery of nested git repos under the pane cwd (S1).
+
+    Returns ``{cwd, available, repos, truncated, error?}`` where ``repos``
+    lists ``{path}`` entries with workspace-relative posix paths, the pane
+    root itself reported as ``"."`` when it verifies as a repo. The walk
+    is a bounded BFS over REAL directories only: symlinked directories are
+    never candidates and never descended into (the ``list_tree``
+    discipline — outside content can never surface through a link,
+    PN-33), :data:`IGNORED_DIRS` are skipped so a decoy ``.git`` under
+    ``node_modules`` is never seen, and ``depth`` is clamped to
+    ``1..MAX_LIST_DEPTH``. A directory becomes a repo when it carries a
+    ``.git`` entry that is not itself a symlink (a worktree pointer file
+    is a repo too) AND ``git rev-parse --is-inside-work-tree`` — run with
+    the shared :data:`GIT_TIMEOUT_S` budget — verifies it, so a fake
+    ``.git`` is refused. ``truncated`` says which bound fired.
+
+    Every failure is an ordinary payload; a missing cwd answers
+    ``available: False`` exactly like every other workspace read.
+    """
+    root = resolve_pane_root(cwd)
+    if root is None:
+        return {
+            "cwd": cwd or "",
+            "available": False,
+            "repos": [],
+            "truncated": False,
+            "error": "the pane has no readable working directory",
+        }
+    walk_depth = min(
+        max(1, depth if depth is not None else DEFAULT_LIST_DEPTH),
+        MAX_LIST_DEPTH,
+    )
+    run = runner or _runner()
+
+    def _verified(candidate: Path) -> bool:
+        try:
+            proc = run(
+                ["git", "-c", "core.quotepath=false",
+                 "rev-parse", "--is-inside-work-tree"],
+                capture_output=True,
+                text=True,
+                timeout=GIT_TIMEOUT_S,
+                cwd=str(candidate),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return proc.returncode == 0 and proc.stdout.strip() == "true"
+
+    repos: List[Dict] = []
+    truncated = False
+    entries_seen = 0
+    from collections import deque
+    queue = deque([("", 0)])  # (rel_dir, cur_depth)
+    while queue:
+        rel_dir, cur_depth = queue.popleft()
+        dirpath = os.path.join(root, rel_dir) if rel_dir else str(root)
+        git_entry = os.path.join(dirpath, ".git")
+        try:
+            git_is_link = os.path.islink(git_entry)
+        except OSError:
+            git_is_link = True
+        if os.path.lexists(git_entry) and not git_is_link and _verified(Path(dirpath)):
+            if len(repos) >= MAX_REPOS:
+                # A candidate past the cap verified: information was
+                # cut, and the flag says so. Exactly-at-cap walks end
+                # with every repo listed and truncated False.
+                truncated = True
+                break
+            repos.append({"path": rel_dir if rel_dir else "."})
+        try:
+            items = list(os.scandir(dirpath))
+        except OSError:
+            continue
+        prefix = "" if not rel_dir else rel_dir + "/"
+        for item in sorted(items, key=lambda it: it.name):
+            if item.name in IGNORED_DIRS:
+                continue
+            entries_seen += 1
+            if entries_seen > MAX_WALK_ENTRIES:
+                truncated = True
+                break
+            try:
+                if item.is_symlink() or not item.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            if cur_depth < walk_depth:
+                queue.append((prefix + item.name, cur_depth + 1))
+        if truncated:
+            break
+
+    return {
+        "cwd": str(root),
+        "available": True,
+        "repos": repos,
+        "truncated": truncated,
+        "error": None,
+    }
 
 
 def _path_exists_under(root: Path, rel_path: str) -> bool:
@@ -790,14 +1009,20 @@ def existing_paths(
 
 
 __all__ = [
+    "DEFAULT_LIST_DEPTH",
     "DIFF_MAX_BYTES",
     "GIT_TIMEOUT_S",
+    "MASK_WINDOW_BYTES",
     "MAX_EXIST_PATHS",
     "MAX_FILE_BYTES",
+    "MAX_LIST_DEPTH",
+    "MAX_REPOS",
     "MAX_TREE_DEPTH",
     "MAX_TREE_ENTRIES",
+    "MAX_WALK_ENTRIES",
     "existing_paths",
     "git_changes",
+    "list_repos",
     "list_tree",
     "read_file",
     "resolve_pane_root",
