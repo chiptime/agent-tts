@@ -193,8 +193,11 @@ EXPECTED_DIGESTS = {
     # unreachable chip and the mux-child rows) and both i18n (mux.*,
     # status.unreachable, herd.mux_child_unreachable, herd.host_prefix,
     # push.host_*) re-pinned. sw.js (the &h= click plan) rides the same
-    # change but is not served in this harness.
-    "/": "e8569af9a72471e211b62987da9e0ae001a5b3266aadc4854470864b87376ec1",
+    # change but is not served in this harness. P132-54 (parity-132):
+    # "/" re-pinned AGAIN for the Ajustes sheet IA bytes (the filter
+    # bar, the section collapse buttons, the .s-section-body wrappers
+    # and the ≥1280px 2-column sheet CSS).
+    "/": "0d6c21b8e6d19572ba7397d2fec1f92b400878b87a77d4b22ed75b5e7f325c78",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -360,9 +363,14 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "f1d0087bf4b07de6e5001abcf2ac1d7881162ae38303fcc7c092efe3f638ba9d",
-    "/i18n/es.js": "7fcbe306cf7cb64dfa5b2ec66431dd77aa806c132930df7704035a80c21e98d0",
-    "/settings.js": "d5f9b2ef2ed3690f1d50466f8878b863a7949e2e0510276e04faeca9c61f4455",
+    "/i18n/en.js": "40e0171e3497bea260e82f34a0497052d7bc75ff722813dc0b95dbcee494efa9",
+    "/i18n/es.js": "5098636afabb241f26fa09cedd705a0ef9ec7dbad25cce26a9841adf42cb9f9e",
+    # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
+    # for the Ajustes sheet IA — collapsible sections (aria-expanded
+    # buttons), the client-side quick filter (settings.filter_* keys)
+    # and the ≥1280px 2-column layout; sw.js untouched (no new shell
+    # asset), zero new boot fetches (the filter is DOM/localStorage).
+    "/settings.js": "3cadd1ba11c3f1e38d453eb7b33767d06bf6a81e65490b4c2ffc84ab1fd08e92",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",
     # On-demand static assets (not fetched at boot, pinned so any byte edit

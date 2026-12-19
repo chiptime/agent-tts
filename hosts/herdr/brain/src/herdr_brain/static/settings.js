@@ -1168,10 +1168,245 @@
     };
   }
 
+  /* ---- Sheet IA (P132-54): collapsible sections + quick filter ----
+   *
+   * Pure DOM + localStorage, ZERO fetches: the cards keep loading only
+   * in the app.js sheet-open seam, and this layer never touches the
+   * wire. Section titles stay DIRECT children of .s-body (the PN-01
+   * browser tests pin `.s-body > .s-section-title` with "Identidad"
+   * first); only the content moves into a .s-section-body wrapper the
+   * collapse toggle hides. The filter matches normalized text (NFD
+   * diacritic fold + token AND — palette.js's standard) across each
+   * block's text plus its data-settings-keywords attribute, and never
+   * un-hides rows OTHER modules hid (the haptics row hides itself on
+   * unsupported devices) except when they match. */
+
+  var SECTIONS_KEY = "herdr-brain-settings-sections-v1";
+
+  function foldText(text) {
+    return String(text === null || text === undefined ? "" : text)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+  }
+
+  function filterMatches(query, haystack) {
+    var tokens = foldText(query).trim().split(/\s+/);
+    var live = [];
+    for (var i = 0; i < tokens.length; i++) {
+      if (tokens[i]) live.push(tokens[i]);
+    }
+    if (live.length === 0) return true;
+    var hay = foldText(haystack);
+    for (var j = 0; j < live.length; j++) {
+      if (hay.indexOf(live[j]) === -1) return false;
+    }
+    return true;
+  }
+
+  function loadSectionState(storage) {
+    var out = {};
+    if (!storage) return out;
+    try {
+      var raw = storage.getItem(SECTIONS_KEY);
+      var parsed = raw ? JSON.parse(raw) : null;
+      var collapsed = parsed && typeof parsed === "object" ? parsed.collapsed : null;
+      if (collapsed && typeof collapsed === "object" && !Array.isArray(collapsed)) {
+        for (var key in collapsed) {
+          if (Object.prototype.hasOwnProperty.call(collapsed, key) && collapsed[key] === true) {
+            out[key] = true;
+          }
+        }
+      }
+    } catch (err) { /* corrupt payload: every section starts expanded */ }
+    return out;
+  }
+
+  function saveSectionState(storage, collapsed) {
+    if (!storage) return;
+    var onlyTrue = {};
+    for (var key in collapsed) {
+      if (Object.prototype.hasOwnProperty.call(collapsed, key) && collapsed[key] === true) {
+        onlyTrue[key] = true;
+      }
+    }
+    try {
+      storage.setItem(SECTIONS_KEY, JSON.stringify({ schema: 1, collapsed: onlyTrue }));
+    } catch (err) { /* private mode */ }
+  }
+
+  function nodeText(node) {
+    var keywords = node.getAttribute ? node.getAttribute("data-settings-keywords") : null;
+    var text = node.textContent || "";
+    return keywords ? text + " " + keywords : text;
+  }
+
+  function createSettingsSections(deps) {
+    deps = deps || {};
+    var storage = deps.storage || null;
+    var sections = Array.isArray(deps.sections) ? deps.sections : [];
+    var input = deps.input || null;
+    var clearBtn = deps.clearButton || null;
+    var emptyNode = deps.emptyNode || null;
+    var collapsed = loadSectionState(storage);
+    /* Nodes THIS filter hid — clearing unhides only these, so a row
+     * another module hid (haptics on unsupported devices) stays hidden. */
+    var filterHidden = [];
+
+    function applyCollapse(section, isCollapsed) {
+      section.title.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
+      section.body.hidden = !!isCollapsed;
+    }
+
+    function restoreCollapse() {
+      for (var i = 0; i < sections.length; i++) {
+        applyCollapse(sections[i], collapsed[sections[i].key] === true);
+      }
+    }
+
+    function persist() {
+      saveSectionState(storage, collapsed);
+    }
+
+    function toggle(section) {
+      if (collapsed[section.key] === true) delete collapsed[section.key];
+      else collapsed[section.key] = true;
+      persist();
+      applyCollapse(section, collapsed[section.key] === true);
+    }
+
+    function unhideRecorded(node) {
+      var at = filterHidden.indexOf(node);
+      if (at !== -1) {
+        filterHidden.splice(at, 1);
+        node.hidden = false;
+      }
+    }
+
+    function showAllBlocks(section) {
+      for (var i = 0; i < section.content.length; i++) {
+        unhideRecorded(section.content[i]);
+      }
+    }
+
+    /* Matching sections auto-expand VISUALLY only: the collapsed map is
+     * untouched during a filter, so clearing restores the operator's
+     * prior per-section state without persisting the search's expansion. */
+    function applyFilter(query) {
+      if (!query || !String(query).trim()) {
+        clearFilter();
+        return;
+      }
+      var anyMatch = false;
+      for (var i = 0; i < sections.length; i++) {
+        var section = sections[i];
+        var sectionMatch = false;
+        for (var j = 0; j < section.content.length; j++) {
+          var node = section.content[j];
+          if (filterMatches(query, nodeText(node))) {
+            sectionMatch = true;
+            unhideRecorded(node);
+            node.hidden = false;
+          } else {
+            if (!node.hidden) {
+              node.hidden = true;
+              if (filterHidden.indexOf(node) === -1) filterHidden.push(node);
+            }
+          }
+        }
+        section.title.hidden = !sectionMatch;
+        if (sectionMatch) {
+          if (filterHidden.indexOf(section.title) !== -1) {
+            filterHidden.splice(filterHidden.indexOf(section.title), 1);
+          }
+          if (filterHidden.indexOf(section.body) !== -1) {
+            filterHidden.splice(filterHidden.indexOf(section.body), 1);
+          }
+          section.title.setAttribute("aria-expanded", "true");
+          section.body.hidden = false;
+          anyMatch = true;
+        } else {
+          if (!section.title.hidden) filterHidden.push(section.title);
+          section.body.hidden = true;
+          if (filterHidden.indexOf(section.body) === -1) filterHidden.push(section.body);
+        }
+      }
+      if (emptyNode) emptyNode.hidden = anyMatch;
+      if (clearBtn) clearBtn.hidden = false;
+    }
+
+    function clearFilter() {
+      if (input) input.value = "";
+      /* The record drains as showAllBlocks unhides exactly the nodes
+       * THIS filter hid — emptied after, never before. */
+      restoreCollapse();
+      for (var i = 0; i < sections.length; i++) {
+        var section = sections[i];
+        section.title.hidden = false;
+        showAllBlocks(section);
+      }
+      filterHidden.length = 0;
+      if (emptyNode) emptyNode.hidden = true;
+      if (clearBtn) clearBtn.hidden = true;
+    }
+
+    for (var s = 0; s < sections.length; s++) {
+      (function (section) {
+        if (section.title && section.title.addEventListener) {
+          section.title.addEventListener("click", function () { toggle(section); });
+        }
+      })(sections[s]);
+    }
+    if (input && input.addEventListener) {
+      input.addEventListener("input", function () { applyFilter(input.value); });
+    }
+    if (clearBtn && clearBtn.addEventListener) {
+      clearBtn.addEventListener("click", function () { clearFilter(); });
+    }
+    restoreCollapse();
+
+    return {
+      applyFilter: applyFilter,
+      clearFilter: clearFilter,
+      collapsed: function () { return Object.assign({}, collapsed); },
+    };
+  }
+
+  /* DOM scan for the self-boot below (browser only): pairs each
+   * .s-section-title button with its .s-section-body wrapper. */
+  function collectSections(doc) {
+    if (!doc || !doc.getElementById || !doc.getElementById("settings-sheet")) return null;
+    var root = doc.getElementById("settings-sheet");
+    var titles = root.querySelectorAll(".s-section-title[data-settings-section]");
+    var sections = [];
+    for (var i = 0; i < titles.length; i++) {
+      var title = titles[i];
+      var key = title.getAttribute("data-settings-section");
+      var body = root.querySelector('.s-section-body[data-settings-section="' + key + '"]');
+      if (!body) continue;
+      var content = [];
+      for (var c = 0; c < body.children.length; c++) content.push(body.children[c]);
+      sections.push({ key: key, title: title, body: body, content: content });
+    }
+    return {
+      input: doc.getElementById("settings-filter"),
+      clearButton: doc.getElementById("settings-filter-clear"),
+      emptyNode: doc.getElementById("settings-empty"),
+      sections: sections,
+    };
+  }
+
   var api = {
     createSettings: createSettings,
     createStatusCards: createStatusCards,
     createThemesUI: createThemesUI,
+    foldText: foldText,
+    filterMatches: filterMatches,
+    loadSectionState: loadSectionState,
+    saveSectionState: saveSectionState,
+    SECTIONS_KEY: SECTIONS_KEY,
+    createSettingsSections: createSettingsSections,
+    collectSections: collectSections,
     sanitizeThemeDoc: sanitizeThemeDoc,
     restoreStoredTheme: restoreStoredTheme,
     applyThemeTokens: applyThemeTokens,
@@ -1194,6 +1429,21 @@
     SETTINGS_KEY: SETTINGS_KEY,
     THEME_KEY: THEME_KEY,
   };
+
+  /* Self-boot (P132-54): loaded as a plain <script> at the end of body,
+   * the sheet DOM already exists — wire the real section IA here. app.js
+   * owns createSettings (the appearance rows); this layer is
+   * self-contained (DOM + localStorage, zero fetches), so no app.js
+   * wiring is needed and none may be added (fixed edit surface). Node
+   * requires the module for tests: document is undefined there, no boot. */
+  if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+    var sectionWiring = collectSections(document);
+    if (sectionWiring) {
+      api.sectionsUI = createSettingsSections(Object.assign({}, sectionWiring, {
+        storage: typeof localStorage !== "undefined" ? localStorage : null,
+      }));
+    }
+  }
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

@@ -29,6 +29,11 @@
     "settings.section_identity": "Identidad",
     "settings.section_prefs": "Preferencias",
     "settings.section_system": "Estado del sistema",
+    /* P132-54: the quick filter over #settings-sheet (client-side only). */
+    "settings.filter_aria": "Filtrar ajustes",
+    "settings.filter_placeholder": "Filtrar ajustes…",
+    "settings.filter_clear": "Limpiar filtro",
+    "settings.filter_empty": "Sin resultados",
     "settings.voice_diag": "Diagnóstico de voz",
     "settings.voice_diag_open": "Abrir",
 
