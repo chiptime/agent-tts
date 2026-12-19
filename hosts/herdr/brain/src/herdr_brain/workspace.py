@@ -24,9 +24,10 @@ everywhere:
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence
 
 #: Hard cap for a single file read (S1): 64 KB, with a truncation flag.
 MAX_FILE_BYTES = 64 * 1024
@@ -710,12 +711,92 @@ def search_workspace(
         }
 
 
+#: Hard cap for one batch existence check (P132-40, Collie ADR 0088
+#: parity): the most paths a single ``existing_paths`` call may name.
+#: More is a refused request (``ValueError`` → future HTTP 400), not a cut.
+MAX_EXIST_PATHS = 64
+
+
+def _path_exists_under(root: Path, rel_path: str) -> bool:
+    """True when ``rel_path`` names a real file/dir inside ``root``.
+
+    The fail-closed core of :func:`existing_paths` (P132-40): shape
+    refusals first (:func:`_containment_error` — ``..``, absolute,
+    empty, NUL — before any filesystem access), then the shared realpath
+    containment (:func:`_realpath_outside_error` — a symlink anywhere in
+    the path that resolves outside the real root is absent, PN-33), then
+    ONE nofollow ``lstat`` on the joined path: only ``S_ISREG`` or
+    ``S_ISDIR`` count. A final symlink (even one pointing inside the
+    root), FIFO, socket or device is absent. Nothing is opened — 0 bytes
+    read — so an unreadable ``000``-permission file that passes ``lstat``
+    still reports existing.
+    """
+    if not isinstance(rel_path, str):
+        return False
+    if _containment_error(root, rel_path) is not None:
+        return False
+    if _realpath_outside_error(root, rel_path) is not None:
+        return False
+    try:
+        entry = os.lstat(root / rel_path)
+    except OSError:
+        return False
+    return stat.S_ISREG(entry.st_mode) or stat.S_ISDIR(entry.st_mode)
+
+
+def existing_paths(
+    root: str | Path | None,
+    paths: Sequence[str],
+) -> dict:
+    """Fail-closed batch existence under a workspace root (P132-40).
+
+    Answers ``{"exists": [...]}`` with the requested relative strings
+    that name a regular file or a directory under ``root``, deduplicated
+    in input order and echoed exactly as asked. The guard is the same
+    two-layered containment every workspace read rides (see
+    :func:`_path_exists_under`), and the final check is one nofollow
+    ``lstat`` — nothing is ever opened and no byte is read.
+
+    More than :data:`MAX_EXIST_PATHS` paths raises ``ValueError`` (the
+    future REST route maps it to HTTP 400). Every other bad input is an
+    ordinary answer, never an error: a missing, invalid or unavailable
+    root (``None``, empty, nonexistent, not a directory) and an empty
+    list all return ``{"exists": []}`` — an absent path and a refused
+    one cannot be told apart, exactly like a read that refuses.
+    """
+    if len(paths) > MAX_EXIST_PATHS:
+        raise ValueError(
+            f"too many paths: {len(paths)} > {MAX_EXIST_PATHS}"
+        )
+    if root is None:
+        return {"exists": []}
+    resolved_root = resolve_pane_root(str(root))
+    if resolved_root is None:
+        return {"exists": []}
+
+    asked: List[str] = []
+    for raw in paths:
+        if not isinstance(raw, str) or raw in asked:
+            continue
+        asked.append(raw)
+
+    return {
+        "exists": [
+            rel_path
+            for rel_path in asked
+            if _path_exists_under(resolved_root, rel_path)
+        ]
+    }
+
+
 __all__ = [
     "DIFF_MAX_BYTES",
     "GIT_TIMEOUT_S",
+    "MAX_EXIST_PATHS",
     "MAX_FILE_BYTES",
     "MAX_TREE_DEPTH",
     "MAX_TREE_ENTRIES",
+    "existing_paths",
     "git_changes",
     "list_tree",
     "read_file",
