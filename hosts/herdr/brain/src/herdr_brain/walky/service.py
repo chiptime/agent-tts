@@ -29,6 +29,7 @@ raises for a routine mux hiccup (the message simply stays in flight).
 from __future__ import annotations
 
 import secrets
+import threading
 import time
 from pathlib import Path
 from string import ascii_lowercase, digits
@@ -98,6 +99,20 @@ class WalkyService:
         self._ids = id_factory or default_id_factory()
         self._audit = audit or AuditLog(Path(state_dir) / "audit.log")
         self._store = MessageStore(Path(state_dir), clock=self._clock)
+        self._op_lock = threading.RLock()
+
+    def _locked(self):
+        """The operation lock every state-changing transition takes.
+
+        ``tick`` decides to type a message and types it under this lock;
+        sender cancel, operator cancel and drop read-check-write the same
+        state under it too, so a hold exit that returns success can never
+        be followed by a delivery of the same message. The base lock is
+        in-process only (a solo service writes no extra files);
+        ``FederatedWalkyService`` overrides it with its cross-process
+        file lock.
+        """
+        return self._op_lock
 
     # -- identity -------------------------------------------------------------
 
@@ -333,6 +348,10 @@ class WalkyService:
         return self._cancel_as(f"operator:{device}", device, message_id)
 
     def _cancel_as(self, from_key: str, device: Optional[str], message_id: str) -> str:
+        with self._locked():
+            return self._cancel_locked(from_key, device, message_id)
+
+    def _cancel_locked(self, from_key: str, device: Optional[str], message_id: str) -> str:
         message = self._get(message_id)
         if message.from_key != from_key:
             raise WalkyRefusal("you can only cancel your own messages")
@@ -370,6 +389,10 @@ class WalkyService:
         ``held`` message drops: a typed one is past recall, and anything
         else was never held at all.
         """
+        with self._locked():
+            return self._drop_locked(pane_id, message_id, device)
+
+    def _drop_locked(self, pane_id: str, message_id: str, device: str) -> str:
         message = self._get(message_id)
         if message.to_pane != pane_id:
             raise WalkyRefusal("that message is not addressed to this pane")
@@ -396,6 +419,10 @@ class WalkyService:
 
     def tick(self) -> List[Message]:
         """One delivery pass; returns the messages whose state changed."""
+        with self._locked():
+            return self._tick_locked()
+
+    def _tick_locked(self) -> List[Message]:
         in_flight = [m for m in self._store.all() if m.state in IN_FLIGHT]
         if not in_flight:
             return []
