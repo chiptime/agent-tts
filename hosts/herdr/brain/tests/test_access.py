@@ -134,3 +134,44 @@ def test_theme_routes_follow_the_write_matrix():
         assert access.is_device_exempt(method, path) is False
     # the import route is POST-only: a GET must not inherit the write
     assert access.classify("GET", "/themes/import") == "read"
+
+
+def test_msg_hold_exits_follow_the_write_matrix():
+    """P132-02 S5: the operator's hold exits mutate the persisted
+    ledger — writes behind the same Origin + device gate as the send
+    that created the message. The reads stay reads and none of the
+    msg routes ever becomes device-exempt."""
+    assert access.classify("POST", "/msg/cancel") == "write"
+    assert access.classify("POST", "/msg/drop") == "write"
+    assert access.classify("POST", "/msg/send") == "write"
+    # method confusion must not inherit the write
+    assert access.classify("GET", "/msg/cancel") == "read"
+    assert access.classify("GET", "/msg/drop") == "read"
+    assert access.classify("DELETE", "/msg/drop") == "read"
+    # path confusion must not inherit it either
+    assert access.classify("POST", "/msg/canceled") == "read"
+    assert access.classify("POST", "/msg/drop/all") == "read"
+    for method, path in (
+        ("POST", "/msg/send"),
+        ("POST", "/msg/cancel"),
+        ("POST", "/msg/drop"),
+        ("GET", "/msg/inbox"),
+        ("GET", "/msg/who"),
+        ("GET", "/msg/pane"),
+    ):
+        assert access.is_device_exempt(method, path) is False
+    # the Origin rule the routes inherit is the write rule's own
+    cfg = gate_settings()
+    level = access.classify("POST", "/msg/cancel")
+    assert access.check_access({"host": "node.tail1234.ts.net"}, level, cfg) == (
+        access.ORIGIN_REQUIRED
+    )
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net", "origin": "https://node.tail1234.ts.net"},
+        level,
+        cfg,
+    ) is None
+    level = access.classify("POST", "/msg/drop")
+    assert access.check_access({"host": "node.tail1234.ts.net"}, level, cfg) == (
+        access.ORIGIN_REQUIRED
+    )

@@ -953,6 +953,29 @@ class MsgSendRequest(BaseModel):
         return value
 
 
+class MsgCancelRequest(BaseModel):
+    """POST /msg/cancel body: the operator's own in-flight message.
+
+    ``id`` names the message record; ownership is decided by the
+    service against the calling device's ``operator:<device>`` sender
+    identity — never by what the body claims.
+    """
+
+    id: str = Field(min_length=1, max_length=64)
+
+
+class MsgDropRequest(BaseModel):
+    """POST /msg/drop body: release a held message into the pane inbox.
+
+    ``pane_id`` must match the message's target — a mismatched pair is
+    a refusal, not a redirect, so a stale sheet can never drop a
+    message it was not looking at.
+    """
+
+    pane_id: str = Field(min_length=1, max_length=MAX_SESSION_ID_CHARS)
+    id: str = Field(min_length=1, max_length=64)
+
+
 class OperatorLaunchRequest(BaseModel):
     """Launcher execution request (S3): the client NAMES a row.
 
@@ -5288,6 +5311,86 @@ def create_app(
         return {
             "pane_id": pane_id,
             "messages": [m.as_dict() for m in messages],
+        }
+
+    @app.post("/msg/cancel")
+    def msg_cancel(request: Request, body: MsgCancelRequest) -> dict:
+        """Take back the operator's own in-flight message (P132-02).
+
+        The sender identity is the paired device, exactly like
+        ``POST /msg/send``: only the message ``operator_send`` recorded
+        for THIS device may be withdrawn. A held (or queued) message
+        becomes ``canceled`` and never reaches the pane; a typed one is
+        past recall — the walky refusal answers 422 verbatim, and a
+        message nobody knows is an honest 404.
+        """
+        if msg_service_ is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Los mensajes del brain no están disponibles: el registro "
+                    "de mensajes está dañado (revisa el arranque)."
+                ),
+            )
+        device = audit_device(request) or "pwa"
+        try:
+            outcome = msg_service_.operator_cancel(device, body.id)
+        except MsgNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except WalkyRefusal as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except MsgStoreError as exc:
+            logger.error("msg cancel refused: %s", exc)
+            raise HTTPException(
+                status_code=500,
+                detail="El registro de mensajes del brain está dañado.",
+            ) from exc
+        message = msg_service_.status(body.id)
+        return {
+            "id": message.id,
+            "state": message.state,
+            "reason": message.reason,
+            "outcome": outcome,
+        }
+
+    @app.post("/msg/drop")
+    def msg_drop(request: Request, body: MsgDropRequest) -> dict:
+        """Release a held message into the pane's inbox (P132-02).
+
+        The operator's honest close of a hold that would never deliver:
+        ``held → waiting_in_inbox`` with the drop reason recorded, so
+        the agent still finds the message in its CLI inbox while
+        ``tick`` never types it. Any held message for the named pane
+        may be dropped — the device gate on this route is the
+        authority — and every refusal keeps the ledger untouched.
+        """
+        if msg_service_ is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Los mensajes del brain no están disponibles: el registro "
+                    "de mensajes está dañado (revisa el arranque)."
+                ),
+            )
+        device = audit_device(request) or "pwa"
+        try:
+            outcome = msg_service_.drop(body.pane_id, body.id, device=device)
+        except MsgNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except WalkyRefusal as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except MsgStoreError as exc:
+            logger.error("msg drop refused: %s", exc)
+            raise HTTPException(
+                status_code=500,
+                detail="El registro de mensajes del brain está dañado.",
+            ) from exc
+        message = msg_service_.status(body.id)
+        return {
+            "id": message.id,
+            "state": message.state,
+            "reason": message.reason,
+            "outcome": outcome,
         }
 
     # ── Operator surfaces (S3, doc 06) — read dock + two writes ──────

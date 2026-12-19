@@ -6,7 +6,10 @@ the service), refuses with the walky text as a 422, and
 ``GET /msg/inbox?pane_id=`` reads (and marks read) one pane's inbox.
 The operator's read-only surfaces (P132-01) live here too:
 ``GET /msg/who`` and the non-mutating ``GET /msg/pane`` pane log, both
-behind the ordinary device read gate.
+behind the ordinary device read gate. The hold exits (P132-02) ride
+the write gate as well: ``POST /msg/cancel`` takes back the operator's
+own in-flight message and ``POST /msg/drop`` releases any held message
+for a pane into the agent's inbox, never typed.
 """
 
 from __future__ import annotations
@@ -409,3 +412,232 @@ class TestReadGate:
         )
         assert pane.status_code == 200
         assert len(pane.json()["messages"]) == 1
+
+
+def busy_agent():
+    from herdr_brain.herdr import AgentInfo
+    from tests.conftest import ACTIVE_AGENT as base
+
+    return AgentInfo(
+        pane_id=base.pane_id,
+        agent=base.agent,
+        status="working",
+        session_kind=base.session_kind,
+        session_value=base.session_value,
+        cwd=base.cwd,
+        title=base.title,
+        focused=True,
+    )
+
+
+def seed_held(state_dir, device="phone"):
+    """A paired client holding one operator message (receiver busy)."""
+    mux = StubMux([busy_agent()])
+    service = make_service(state_dir, mux)
+    client = make_client(state_dir, service)
+    token = pair_device(client, state_dir, label=device)
+    resp = client.post(
+        "/msg/send",
+        json={"address": ADDRESS, "body": "nota retenida"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["state"] == "held"
+    return client, service, token, resp.json()["id"]
+
+
+class TestMsgCancel:
+    """POST /msg/cancel: the operator's sender take-back (P132-02)."""
+
+    def test_operator_cancels_own_held_via_the_route(self, state_dir):
+        client, service, token, msg_id = seed_held(state_dir)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        resp = client.post("/msg/cancel", json={"id": msg_id}, headers=headers)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["id"] == msg_id
+        assert body["state"] == "canceled"
+        assert body["reason"]  # recorded cleanly (S1)
+
+        lines = read_audit(state_dir)
+        assert any(
+            line["action"] == "msg.cancel"
+            and line["device"] == "phone"
+            and line["pane_id"] == ACTIVE_AGENT.pane_id
+            and "nota retenida" not in json.dumps(line)  # never the body
+            for line in lines
+        )
+
+    def test_cancel_of_another_device_is_422_and_ledger_untouched(self, state_dir):
+        client, service, _, msg_id = seed_held(state_dir, device="phone")
+        other = pair_device(client, state_dir, label="tablet")
+
+        digest_before = ledger_digest(state_dir)
+        resp = client.post(
+            "/msg/cancel", json={"id": msg_id}, headers={"Authorization": f"Bearer {other}"}
+        )
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == "you can only cancel your own messages"
+        assert ledger_digest(state_dir) == digest_before  # S2: byte-identical
+
+    def test_cancel_of_an_agent_message_is_422(self, state_dir):
+        client, service, token, _ = seed_held(state_dir)
+        headers = {"Authorization": f"Bearer {token}"}
+        from herdr_brain.herdr import AgentInfo
+
+        service._mux._agents.append(
+            AgentInfo(
+                pane_id="w9:other",
+                agent="claude",
+                status="idle",
+                session_kind="id",
+                session_value="other0000session",
+                cwd="/repo",
+                title="Other",
+                focused=False,
+            )
+        )
+        alice = service.resolve_sender(
+            {"HERDR_ENV": "1", "HERDR_PANE_ID": "w9:other"}
+        )
+        agent_msg = service.send(alice, ADDRESS, "from the agent")
+
+        resp = client.post("/msg/cancel", json={"id": agent_msg.id}, headers=headers)
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == "you can only cancel your own messages"
+
+    def test_cancel_typed_is_422_verbatim(self, state_dir):
+        mux = StubMux([idle_agent()])
+        service = make_service(state_dir, mux)
+        client = make_client(state_dir, service)
+        token = pair_device(client, state_dir)
+        headers = {"Authorization": f"Bearer {token}"}
+        sent = client.post(
+            "/msg/send", json={"address": ADDRESS, "body": " delivered"}, headers=headers
+        )
+        assert sent.json()["state"] == "typed"
+
+        resp = client.post(
+            "/msg/cancel", json={"id": sent.json()["id"]}, headers=headers
+        )
+        assert resp.status_code == 422
+        assert (
+            resp.json()["detail"] == "already typed, nothing to take back"
+        )
+
+    def test_cancel_unknown_id_is_404(self, state_dir):
+        client, _, token, _ = seed_held(state_dir)
+        resp = client.post(
+            "/msg/cancel",
+            json={"id": "bm_deadbeef00"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 404
+
+
+class TestMsgDrop:
+    """POST /msg/drop: release a hold into the pane inbox (P132-02)."""
+
+    def test_drop_moves_held_into_the_inbox(self, state_dir):
+        client, service, token, msg_id = seed_held(state_dir)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        resp = client.post(
+            "/msg/drop",
+            json={"pane_id": ACTIVE_AGENT.pane_id, "id": msg_id},
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["state"] == "waiting_in_inbox"
+        assert body["reason"] == "dropped by the operator"
+
+        # S3: the agent's own inbox read still shows the message...
+        listed = service.inbox(ACTIVE_AGENT.pane_id)
+        assert [m.id for m in listed] == [msg_id]
+        assert listed[0].state == "waiting_in_inbox"
+
+        lines = read_audit(state_dir)
+        assert any(
+            line["action"] == "msg.drop"
+            and line["device"] == "phone"
+            and line["pane_id"] == ACTIVE_AGENT.pane_id
+            and line["detail"]["id"] == msg_id
+            and "nota retenida" not in json.dumps(line)  # never the body
+            for line in lines
+        )
+
+    def test_drop_never_types_even_when_the_receiver_goes_idle(self, state_dir):
+        client, service, token, msg_id = seed_held(state_dir)
+        headers = {"Authorization": f"Bearer {token}"}
+        assert (
+            client.post(
+                "/msg/drop",
+                json={"pane_id": ACTIVE_AGENT.pane_id, "id": msg_id},
+                headers=headers,
+            ).status_code
+            == 200
+        )
+        service._mux._agents[0] = idle_agent()
+        service.tick()
+        assert service.status(msg_id).state == "waiting_in_inbox"
+        assert service._mux.run_lines == []
+
+    def test_drop_typed_is_422_verbatim(self, state_dir):
+        mux = StubMux([idle_agent()])
+        service = make_service(state_dir, mux)
+        client = make_client(state_dir, service)
+        token = pair_device(client, state_dir)
+        headers = {"Authorization": f"Bearer {token}"}
+        sent = client.post(
+            "/msg/send", json={"address": ADDRESS, "body": " delivered"}, headers=headers
+        )
+        msg_id = sent.json()["id"]
+        assert sent.json()["state"] == "typed"
+
+        digest_before = ledger_digest(state_dir)
+        resp = client.post(
+            "/msg/drop",
+            json={"pane_id": ACTIVE_AGENT.pane_id, "id": msg_id},
+            headers=headers,
+        )
+        assert resp.status_code == 422
+        assert resp.json()["detail"] == "already typed, nothing to take back"
+        assert ledger_digest(state_dir) == digest_before  # S6: untouched
+
+    def test_drop_mismatched_pane_is_422_and_ledger_untouched(self, state_dir):
+        client, _, token, msg_id = seed_held(state_dir)
+        digest_before = ledger_digest(state_dir)
+        resp = client.post(
+            "/msg/drop",
+            json={"pane_id": "w9:elsewhere", "id": msg_id},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 422
+        assert ledger_digest(state_dir) == digest_before  # S4: untouched
+
+    def test_drop_unknown_id_is_404(self, state_dir):
+        client, _, token, _ = seed_held(state_dir)
+        resp = client.post(
+            "/msg/drop",
+            json={"pane_id": ACTIVE_AGENT.pane_id, "id": "bm_deadbeef00"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 404
+
+
+class TestMsgWriteGate:
+    """S5: the hold exits are writes — the ordinary write denial."""
+
+    def test_unpaired_writes_are_refused_exactly_like_msg_send(self, state_dir):
+        client, _, token, msg_id = seed_held(state_dir)
+        # A client WITHOUT the bearer, once pairing is enforced:
+        send = client.post("/msg/send", json={"address": ADDRESS, "body": "x"})
+        cancel = client.post("/msg/cancel", json={"id": msg_id})
+        drop = client.post(
+            "/msg/drop", json={"pane_id": ACTIVE_AGENT.pane_id, "id": msg_id}
+        )
+        for resp in (send, cancel, drop):
+            assert resp.status_code == 403
+            assert resp.json()["detail"] == NOT_PAIRED
