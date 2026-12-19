@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from herdr_brain.herdr import AgentInfo
@@ -178,3 +180,145 @@ def test_cancel_unknown_id_raises(tmp_path):
     svc, _ = build(tmp_path, [pane("w1:p1", "ses_a")])
     with pytest.raises(MessageNotFound):
         svc.cancel("w1:p1", "bm_deadbeef00")
+
+
+# -- operator cancel / drop (P132-02) ------------------------------------------
+
+
+def read_audit(tmp_path) -> list:
+    path = tmp_path / "audit.log"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line]
+
+
+def held_operator_message(tmp_path, clock=None, device="phone-altan"):
+    """An operator message held against a busy receiver, plus its service."""
+    clock = clock or Clock()
+    svc, mux = build(
+        tmp_path, [pane("w2:p2", "ses_b", status="working")], clock=clock
+    )
+    msg = svc.operator_send(device, "w2:p2#ses_b", "held note from the operator")
+    assert svc.status(msg.id).state == "held"
+    return svc, mux, msg, clock
+
+
+def test_operator_cancel_own_held_message(tmp_path):
+    svc, mux, msg, clock = held_operator_message(tmp_path)
+    outcome = svc.operator_cancel("phone-altan", msg.id)
+    assert "canceled" in outcome.lower()
+
+    record = svc.status(msg.id)
+    assert record.state == "canceled"
+    assert record.reason  # a clean, recorded reason (S1)
+    # The message is dead: a later tick with an idle receiver never types it.
+    mux.panes[0] = pane("w2:p2", "ses_b", status="idle")
+    clock.advance(10)
+    svc.tick()
+    assert svc.status(msg.id).state == "canceled"
+    assert mux.typed == []
+
+    cancel_lines = [e for e in read_audit(tmp_path) if e["action"] == "msg.cancel"]
+    assert len(cancel_lines) == 1
+    assert cancel_lines[0]["device"] == "phone-altan"  # S1: device identity
+    assert "held note" not in json.dumps(cancel_lines[0])  # never the body
+
+
+def test_operator_cancel_queued_message(tmp_path):
+    """queued is in IN_FLIGHT: the existing cancel contract covers it."""
+    svc, _, msg, _ = held_operator_message(tmp_path)
+    record = svc.status(msg.id)
+    record.state = "queued"
+    svc._store.upsert(record)
+    outcome = svc.operator_cancel("phone-altan", msg.id)
+    assert "canceled" in outcome.lower()
+    assert svc.status(msg.id).state == "canceled"
+
+
+def test_operator_cancel_refuses_another_device(tmp_path):
+    svc, _, msg, _ = held_operator_message(tmp_path)
+    with pytest.raises(WalkyRefusal) as exc:
+        svc.operator_cancel("phone-other", msg.id)
+    assert "your own" in str(exc.value).lower()
+    assert svc.status(msg.id).state == "held"  # untouched
+
+
+def test_operator_cancel_refuses_agent_message(tmp_path):
+    svc, _, _, _ = held_operator_message(tmp_path)
+    svc._mux.panes.append(pane("w3:p3", "ses_c"))
+    alice = svc.resolve_sender(env("w3:p3"))
+    agent_msg = svc.send(alice, "w2:p2#ses_b", "from the agent")
+    with pytest.raises(WalkyRefusal) as exc:
+        svc.operator_cancel("phone-altan", agent_msg.id)
+    assert "your own" in str(exc.value).lower()
+
+
+def test_operator_cancel_typed_is_refused(tmp_path):
+    svc, mux, msg, _ = held_operator_message(tmp_path)
+    mux.panes[0] = pane("w2:p2", "ses_b", status="idle")
+    svc.tick()
+    assert svc.status(msg.id).state == "typed"
+    with pytest.raises(WalkyRefusal) as exc:
+        svc.operator_cancel("phone-altan", msg.id)
+    assert "already typed" in str(exc.value).lower()
+
+
+def test_drop_moves_held_to_waiting_in_inbox(tmp_path):
+    svc, mux, msg, clock = held_operator_message(tmp_path)
+    outcome = svc.drop("w2:p2", msg.id, device="phone-altan")
+    assert "inbox" in outcome.lower()
+
+    record = svc.status(msg.id)
+    assert record.state == "waiting_in_inbox"
+    assert record.reason == "dropped by the operator"
+    # S3: the agent still sees it in its inbox read...
+    listed = svc.inbox("w2:p2")
+    assert [m.id for m in listed] == [msg.id]
+    # ...but tick will never type it, even with the receiver idle.
+    mux.panes[0] = pane("w2:p2", "ses_b", status="idle")
+    clock.advance(10)
+    svc.tick()
+    assert svc.status(msg.id).state == "waiting_in_inbox"
+    assert mux.typed == []
+
+    drop_lines = [e for e in read_audit(tmp_path) if e["action"] == "msg.drop"]
+    assert len(drop_lines) == 1
+    assert drop_lines[0]["device"] == "phone-altan"
+    assert drop_lines[0]["pane_id"] == "w2:p2"
+    assert drop_lines[0]["detail"]["id"] == msg.id
+    assert "held note" not in json.dumps(drop_lines[0])  # never the body
+
+
+def test_drop_refuses_a_typed_message(tmp_path):
+    svc, mux, msg, _ = held_operator_message(tmp_path)
+    mux.panes[0] = pane("w2:p2", "ses_b", status="idle")
+    svc.tick()
+    assert svc.status(msg.id).state == "typed"
+    with pytest.raises(WalkyRefusal) as exc:
+        svc.drop("w2:p2", msg.id, device="phone-altan")
+    assert "already typed" in str(exc.value).lower()
+
+
+def test_drop_refuses_non_held_states(tmp_path):
+    svc, _, msg, _ = held_operator_message(tmp_path)
+    for state in ("waiting_in_inbox", "canceled", "refused"):
+        record = svc.status(msg.id)
+        record.state = state
+        svc._store.upsert(record)
+        with pytest.raises(WalkyRefusal) as exc:
+            svc.drop("w2:p2", msg.id, device="phone-altan")
+        assert state in str(exc.value)
+
+
+def test_drop_refuses_mismatched_pane(tmp_path):
+    svc, _, msg, _ = held_operator_message(tmp_path)
+    with pytest.raises(WalkyRefusal) as exc:
+        svc.drop("w9:elsewhere", msg.id, device="phone-altan")
+    assert "pane" in str(exc.value).lower()
+    assert svc.status(msg.id).state == "held"  # untouched
+
+
+def test_drop_unknown_id_raises(tmp_path):
+    svc, _, _, _ = held_operator_message(tmp_path)
+    with pytest.raises(MessageNotFound):
+        svc.drop("w2:p2", "bm_deadbeef00", device="phone-altan")

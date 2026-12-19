@@ -247,6 +247,13 @@ _WRITE_RULES = (
     # S13 operator messages: the send types into a real pane (through
     # the walky delivery gate). The inbox read stays a read.
     ("POST", re.compile(r"^/msg/send$")),
+    # P132-02: the operator's hold exits. Cancel withdraws the
+    # operator's own in-flight message; drop releases any held message
+    # for a pane into the agent's inbox, never typed. Both mutate the
+    # persisted ledger — writes behind the same Origin + device gate
+    # and the audit log as the send that created the message. The msg
+    # reads stay reads and are never device-exempt.
+    ("POST", re.compile(r"^/msg/(cancel|drop)$")),
     # S3 operator surfaces: a launch executes an allowlisted row in a
     # fresh shell tab, a preset types keys into a live pane — both are
     # writes behind the device gate and the audit log, exactly like the

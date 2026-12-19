@@ -12,6 +12,7 @@ One place owns the state machine every message rides::
       └──60 min──▶ waiting_in_inbox           (never typed; inbox only)
 
     any of queued/held ──sender cancel──▶ canceled
+    held ──operator drop──▶ waiting_in_inbox   (never typed; inbox only)
 
 Anti-loop limits are enforced BEFORE a message is recorded (a refused
 send leaves no state behind): bodies cap at :data:`MAX_BODY_CHARS`, a
@@ -28,6 +29,7 @@ raises for a routine mux hiccup (the message simply stays in flight).
 from __future__ import annotations
 
 import secrets
+import threading
 import time
 from pathlib import Path
 from string import ascii_lowercase, digits
@@ -97,6 +99,20 @@ class WalkyService:
         self._ids = id_factory or default_id_factory()
         self._audit = audit or AuditLog(Path(state_dir) / "audit.log")
         self._store = MessageStore(Path(state_dir), clock=self._clock)
+        self._op_lock = threading.RLock()
+
+    def _locked(self):
+        """The operation lock every state-changing transition takes.
+
+        ``tick`` decides to type a message and types it under this lock;
+        sender cancel, operator cancel and drop read-check-write the same
+        state under it too, so a hold exit that returns success can never
+        be followed by a delivery of the same message. The base lock is
+        in-process only (a solo service writes no extra files);
+        ``FederatedWalkyService`` overrides it with its cross-process
+        file lock.
+        """
+        return self._op_lock
 
     # -- identity -------------------------------------------------------------
 
@@ -319,8 +335,25 @@ class WalkyService:
         return self._get(message_id)
 
     def cancel(self, sender_pane: str, message_id: str) -> str:
+        return self._cancel_as(sender_pane, None, message_id)
+
+    def operator_cancel(self, device: str, message_id: str) -> str:
+        """The operator takes back their own in-flight message (P132-02).
+
+        The operator's sender identity is ``operator:<device>`` — the
+        same identity ``operator_send`` recorded — so a paired device
+        may only withdraw what it sent. Agents' messages and other
+        devices' messages refuse exactly like the pane cancel does.
+        """
+        return self._cancel_as(f"operator:{device}", device, message_id)
+
+    def _cancel_as(self, from_key: str, device: Optional[str], message_id: str) -> str:
+        with self._locked():
+            return self._cancel_locked(from_key, device, message_id)
+
+    def _cancel_locked(self, from_key: str, device: Optional[str], message_id: str) -> str:
         message = self._get(message_id)
-        if message.from_key != sender_pane:
+        if message.from_key != from_key:
             raise WalkyRefusal("you can only cancel your own messages")
         if message.state not in IN_FLIGHT:
             if message.state == "typed":
@@ -337,15 +370,59 @@ class WalkyService:
             {
                 "action": "msg.cancel",
                 "pane_id": message.to_pane,
+                "device": device,
                 "detail": {"id": message.id, "outcome": "canceled", "state": former},
             }
         )
         return f"canceled ({former}; never typed)"
 
+    def drop(self, pane_id: str, message_id: str, *, device: str) -> str:
+        """The operator releases a held message into the pane's inbox
+        (P132-02): ``held → waiting_in_inbox``, never typed.
+
+        The honest equivalent of closing a hold that would never
+        deliver: the message stays unread in the agent's inbox so its
+        own ``inbox`` read still shows it, while :meth:`tick` skips it
+        forever (``waiting_in_inbox`` is not in flight). Any held
+        message for the named pane may be dropped — the write gate on
+        the route, not a per-pane ownership, is the authority. Only a
+        ``held`` message drops: a typed one is past recall, and anything
+        else was never held at all.
+        """
+        with self._locked():
+            return self._drop_locked(pane_id, message_id, device)
+
+    def _drop_locked(self, pane_id: str, message_id: str, device: str) -> str:
+        message = self._get(message_id)
+        if message.to_pane != pane_id:
+            raise WalkyRefusal("that message is not addressed to this pane")
+        if message.state != "held":
+            if message.state == "typed":
+                raise WalkyRefusal("already typed, nothing to take back")
+            raise WalkyRefusal(f"nothing to drop: the message is {message.state}")
+        message.state = "waiting_in_inbox"
+        message.reason = "dropped by the operator"
+        message.updated = self._clock()
+        self._store.upsert(message)
+        self._store.save()
+        self._audit.record(
+            {
+                "action": "msg.drop",
+                "pane_id": message.to_pane,
+                "device": device,
+                "detail": {"id": message.id, "outcome": "waiting_in_inbox", "state": "held"},
+            }
+        )
+        return "dropped into the inbox (never typed)"
+
     # -- the delivery loop ---------------------------------------------------------
 
     def tick(self) -> List[Message]:
         """One delivery pass; returns the messages whose state changed."""
+        with self._locked():
+            return self._tick_locked()
+
+    def _tick_locked(self) -> List[Message]:
         in_flight = [m for m in self._store.all() if m.state in IN_FLIGHT]
         if not in_flight:
             return []
