@@ -315,6 +315,48 @@ class TestMagicBytesWin:
     @pytest.mark.parametrize(
         "payload",
         [
+            # DOCTYPE with an internal subset: the '>' inside <!ENTITY> must
+            # not end the declaration early.
+            b'<!DOCTYPE svg [ <!ENTITY a "b"> ]><svg onload=1/>',
+            b'<!DOCTYPE foo [ <!ENTITY a "b"> <!ENTITY c \'>\'> ]>\n<svg/>',
+            b'<!DOCTYPE foo [ <!-- ] > " --> <!ENTITY a "]"> ]><svg/>',
+            b"\xef\xbb\xbf<!doctype SVG PUBLIC 'x' 'y'><svg/>",
+            b"<!DOCTYPE svg:svg><svg:svg/>",
+            b"<!DOCTYPE foo [ <!ENTITY a 'b'> <svg/>",  # unterminated: fail closed
+            # Padding / comments longer than any fixed scan window.
+            b" " * 9000 + b"<svg/>",
+            b"<!--" + b"x" * 9000 + b"-->" + b"<svg/>",
+            b"\n".join([b"<!-- c -->"] * 2000) + b"<svg/>",
+            b" " * 100_000 + b"<?xml version='1.0'?>" + b"<svg/>",
+            b"<!--" + b"x" * 9000 + b" <svg/>",  # unterminated comment
+        ],
+    )
+    def test_svg_evasion_via_doctype_subset_or_long_padding_rejected(
+        self, tmp_path, payload
+    ):
+        with pytest.raises(UploadUnsupportedMediaError):
+            save(tmp_path, "note.txt", payload, ct="text/plain")
+        target = uploads_dir(tmp_path)
+        assert not target.exists() or list(target.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            b" " * 9000 + b"plain text\n",
+            b"<!--" + b"x" * 9000 + b"-->\nplain text\n",
+            b'<!DOCTYPE html [ <!ENTITY a "b"> ]>\nhello <svg> in prose\n',
+            b"<!DOCTYPE html>\n<p>no svg root</p>\n",
+        ],
+    )
+    def test_long_padding_or_doctype_without_svg_root_still_accepted(
+        self, tmp_path, payload
+    ):
+        up = save(tmp_path, "note.txt", payload, ct="text/plain")
+        assert up.filename.endswith(".txt")
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
             b"\xef\xbb\xbfhello world\n",
             b"<!-- a note -->\nplain text\n",
             b"<svgx/> not an svg root\n",

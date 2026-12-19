@@ -317,7 +317,6 @@ def sniff_image(head: bytes) -> tuple[str, str] | None:
     return None
 
 
-_SVG_WINDOW = 8192
 _BOMS = (
     (b"\xff\xfe\x00\x00", "utf-32"),
     (b"\x00\x00\xfe\xff", "utf-32"),
@@ -325,45 +324,99 @@ _BOMS = (
     (b"\xff\xfe", "utf-16"),
     (b"\xfe\xff", "utf-16"),
 )
-_SVG_ROOT = re.compile(rb"<(?:[a-z0-9_.-]+:)?svg(?![a-z0-9_.-])")
+_SVG_NAME = rb"(?:[a-z0-9_.-]+:)?svg(?![a-z0-9_.-])"
+_SVG_ROOT = re.compile(rb"<" + _SVG_NAME, re.IGNORECASE)
+_SVG_ANYWHERE = re.compile(rb"<svg", re.IGNORECASE)
+_SVG_DOCTYPE = re.compile(rb"<!doctype\s+" + _SVG_NAME, re.IGNORECASE)
+_DOCTYPE_START = re.compile(rb"<!doctype", re.IGNORECASE)
+_LEADING_JUNK = re.compile(rb"[ \t\r\n\x0b\x0c\xef\xbb\xbf]*")
+#: Tokens that matter while skipping a ``<!DOCTYPE ...>``: a comment, a
+#: quote, an internal-subset bracket, or the closing ``>``.
+_DOCTYPE_TOKEN = re.compile(rb"<!--|[\"'\[\]>]")
 
 
-def _decode_bom(head: bytes) -> bytes:
+def _decode_bom(data: bytes) -> bytes:
     """Strip a leading BOM; re-encode UTF-16/32 payloads as UTF-8 so the
     markup scan sees real ASCII instead of NUL-interleaved bytes."""
     for bom, codec in _BOMS:
-        if head.startswith(bom):
+        if data.startswith(bom):
             if codec == "utf-8":
-                return head[len(bom) :]
-            return head.decode(codec, errors="ignore").encode("utf-8", errors="ignore")
-    return head
+                return data[len(bom) :]
+            return data.decode(codec, errors="ignore").encode("utf-8", errors="ignore")
+    return data
 
 
-def _looks_like_svg(head: bytes) -> bool:
+def _skip_doctype(data: bytes, start: int) -> int:
+    """Index just past the ``>`` closing the DOCTYPE at ``start``, or -1.
+
+    Tracks quotes, ``[...]`` internal-subset nesting and comments, so a
+    ``>`` inside ``<!ENTITY a "b">`` does not end the declaration early.
+    """
+    pos = start + 2
+    depth = 0
+    while True:
+        match = _DOCTYPE_TOKEN.search(data, pos)
+        if match is None:
+            return -1
+        token = match.group()
+        if token == b"<!--":
+            end = data.find(b"-->", match.end())
+            if end == -1:
+                return -1
+            pos = end + 3
+        elif token in (b'"', b"'"):
+            end = data.find(token, match.end())
+            if end == -1:
+                return -1
+            pos = end + 1
+        elif token == b"[":
+            depth += 1
+            pos = match.end()
+        elif token == b"]":
+            depth = max(0, depth - 1)
+            pos = match.end()
+        elif depth == 0:  # ">" closing the declaration
+            return match.end()
+        else:  # ">" inside the internal subset
+            pos = match.end()
+
+
+def _looks_like_svg(data: bytes) -> bool:
     """Script-bearing markup — refused whatever it is named or claimed.
 
-    The scan skips everything a parser would before the root element:
-    BOMs (UTF-8/16/32), whitespace, XML prolog / processing instructions,
-    ``<!DOCTYPE>`` and comments. A BOM or prolog in front of ``<svg`` is
-    therefore never a bypass. An unterminated prolog/comment/doctype
-    fails closed when ``<svg`` appears anywhere after it.
+    The scan walks the WHOLE payload linearly (it is already bounded by
+    the upload cap) past everything a parser skips before the root
+    element: BOMs (UTF-8/16/32), whitespace, XML prolog / processing
+    instructions, comments and ``<!DOCTYPE>`` declarations (internal
+    subsets included), however long the padding is. A ``<!DOCTYPE svg``
+    is refused outright. An unterminated prolog, comment or DOCTYPE fails
+    closed when ``<svg`` appears anywhere after it.
     """
-    window = _decode_bom(head[:_SVG_WINDOW]).lower()
-    if b"<?xml" in window[:512] and b"<svg" in window[:512]:
+    data = _decode_bom(data)
+    head = data[:512].lower()
+    if b"<?xml" in head and b"<svg" in head:
         return True
-    rest = window
+    pos = 0
     while True:
-        rest = rest.lstrip(b" \t\r\n\x0b\x0c\xef\xbb\xbf")
-        for opener, closer in ((b"<?", b"?>"), (b"<!--", b"-->"), (b"<!", b">")):
-            if rest.startswith(opener):
-                end = rest.find(closer, len(opener))
-                if end == -1:
-                    return b"<svg" in rest
-                rest = rest[end + len(closer) :]
-                break
+        pos = _LEADING_JUNK.match(data, pos).end()  # type: ignore[union-attr]
+        if _SVG_DOCTYPE.match(data, pos):
+            return True
+        if _DOCTYPE_START.match(data, pos):
+            end = _skip_doctype(data, pos)
+        elif data.startswith(b"<?", pos):
+            end = data.find(b"?>", pos + 2)
+            end = -1 if end == -1 else end + 2
+        elif data.startswith(b"<!--", pos):
+            end = data.find(b"-->", pos + 4)
+            end = -1 if end == -1 else end + 3
+        elif data.startswith(b"<!", pos):
+            end = data.find(b">", pos + 2)
+            end = -1 if end == -1 else end + 1
         else:
-            break
-    return _SVG_ROOT.match(rest) is not None
+            return _SVG_ROOT.match(data, pos) is not None
+        if end == -1:
+            return _SVG_ANYWHERE.search(data, pos) is not None
+        pos = end
 
 
 def ext_from_name(name: str) -> str | None:

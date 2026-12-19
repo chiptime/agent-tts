@@ -28,6 +28,7 @@ Allowed edit surface: `src/herdr_brain/uploads.py` (NEW), `tests/test_uploads.py
 | T4 | S5 (`sweep_expired_uploads`, injectable clock, symlink/missing-dir safety) | inline | done | be8b2522 |
 | T5 | S6 (RED observed → GREEN, full unit/API suite in SANDBOX) | inline | done | be8b2522 |
 | T6 | S1+S2 verifier blockers B1-B4 (BOM-svg bypass, check-before-append, strict content-length, sync iterable async) | inline | done | 0eab2b6d |
+| T7 | S2 verifier-v2 evasions (DOCTYPE internal subset, >8 KiB padding) | inline | done | (T7 commit) |
 
 ## Log
 
@@ -74,4 +75,14 @@ Allowed edit surface: `src/herdr_brain/uploads.py` (NEW), `tests/test_uploads.py
     tests/test_uploads.py`: All checks passed! (ruff is not in the brain `dev` extra.)
   - Risk: item 2 (security: SVG guard) + item 3 contract (check_content_length default changed,
     module unreleased/unconsumed so no external caller yet).
+- Verifier p132-uploads-v2: B2-B4 and S1-S6 PASS; 2 SVG evasion edge cases fixed in T7:
+  - (A) `<!DOCTYPE svg [ <!ENTITY a "b"> ]><svg onload=1/>`: `_skip_doctype` now tracks quotes,
+    `[...]` nesting and comments until the matching outer `>`; any `<!DOCTYPE svg` (case-insens.,
+    optional prefix) is rejected before its subset is skipped.
+  - (B) >8192-byte padding/comment before `<svg/>`: `_SVG_WINDOW` removed; the scan is linear over
+    the whole payload (already bounded by the upload cap), index-based (no per-step slice copies);
+    unterminated comment/PI/DOCTYPE fails closed when `<svg` follows.
+  - RED on the previous module: 8 failed / 128 passed. GREEN: `python -m pytest
+    tests/test_uploads.py -q`: 136 passed; `uvx ruff check` on both files: All checks passed!
+  - Risk: item 2 (SVG guard hardening, no consumers yet).
 - Verifier recheck: pending (lead to dispatch).
