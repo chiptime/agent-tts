@@ -359,3 +359,125 @@ def test_lenient_frontmatter_ignores_unknown_lines(tmp_path):
     row = find(out, "weird")
     assert row is not None
     assert row["description"] == "Still parsed"
+
+
+# ── S4: outbound masking + 30 s TTL cache ────────────────────────────────────
+
+PROVIDER_KEY = "sk-proj-" + "A1b2C3d4E5f6G7h8I9j0K1l2"  # 24 chars after prefix
+
+
+def test_secret_in_description_is_masked(tmp_path):
+    repo = make_repo(tmp_path)
+    write_cmd(repo / ".claude" / "commands", "leaky.md", description=f"Uses {PROVIDER_KEY} today")
+    out = discover_commands(cwd=repo, home_dir=tmp_path / "home")
+    row = find(out, "leaky")
+    assert row is not None
+    assert PROVIDER_KEY not in row["description"]
+    assert "[masked" in row["description"]
+
+
+def test_secret_in_argument_hint_is_masked(tmp_path):
+    repo = make_repo(tmp_path)
+    write_cmd(repo / ".claude" / "commands", "hinted.md", description="Hi", hint=f"key={PROVIDER_KEY}")
+    out = discover_commands(cwd=repo, home_dir=tmp_path / "home")
+    row = find(out, "hinted")
+    assert row is not None
+    assert PROVIDER_KEY not in row["argument_hint"]
+    assert "[masked" in row["argument_hint"]
+
+
+def test_description_masked_before_truncated_at_200(tmp_path):
+    repo = make_repo(tmp_path)
+    long_secret = f"head {PROVIDER_KEY} " + "z" * 300
+    write_cmd(repo / ".claude" / "commands", "long.md", description=long_secret)
+    out = discover_commands(cwd=repo, home_dir=tmp_path / "home")
+    row = find(out, "long")
+    assert row is not None
+    assert len(row["description"]) <= 200
+    assert PROVIDER_KEY not in row["description"]
+    assert "[masked" in row["description"]
+
+
+class FrozenClock:
+    """Deterministic clock advanced explicitly by the test."""
+
+    def __init__(self, start: float = 1000.0):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_cache_hits_within_ttl_and_refreshes_after_30s(tmp_path):
+    repo = make_repo(tmp_path)
+    write_cmd(repo / ".claude" / "commands", "a.md", description="A")
+    clock = FrozenClock()
+    cache = cc.ClaudeCommandCache(ttl_s=30.0, clock=clock)
+    key = cc.cache_key(repo, None, tmp_path / "home")
+    calls = {"n": 0}
+
+    def loader():
+        calls["n"] += 1
+        return discover_commands(cwd=repo, home_dir=tmp_path / "home")
+
+    first = cache.get_or_load(key, loader)
+    assert calls["n"] == 1
+    clock.advance(29.0)
+    assert cache.get_or_load(key, loader) is first
+    assert calls["n"] == 1
+    clock.advance(1.0)  # exactly 30 s elapsed: expired
+    refreshed = cache.get_or_load(key, loader)
+    assert refreshed is not first
+    assert calls["n"] == 2
+
+
+def test_cache_keys_do_not_collide():
+    clock = FrozenClock()
+    cache = cc.ClaudeCommandCache(clock=clock)
+    a = cache.get_or_load(cc.cache_key(Path("/a"), None, None), lambda: [{"name": "a"}])
+    b = cache.get_or_load(cc.cache_key(Path("/b"), "codex", Path("/h")), lambda: [{"name": "b"}])
+    assert a != b
+    assert cache.get_or_load(cc.cache_key(Path("/a"), None, None), lambda: [{"name": "reload"}]) == a
+
+
+def test_cache_key_normalizes_harness():
+    assert cc.cache_key(None, " OpenCode ", None) == cc.cache_key(None, "opencode", None)
+    assert cc.cache_key(Path("/w"), None, Path("/h")) == ("/w", "", "/h")
+
+
+def test_cache_evicts_oldest_key_beyond_cap():
+    clock = FrozenClock()
+    cache = cc.ClaudeCommandCache(clock=clock, max_entries=2)
+    loads: list = []
+
+    def loader_for(tag):
+        def loader():
+            loads.append(tag)
+            return [{"name": tag}]
+        return loader
+
+    cache.get_or_load(("k1", "", ""), loader_for("k1"))
+    clock.advance(1.0)
+    cache.get_or_load(("k2", "", ""), loader_for("k2"))
+    clock.advance(1.0)
+    cache.get_or_load(("k3", "", ""), loader_for("k3"))  # k1 is the oldest: evicted
+    assert loads == ["k1", "k2", "k3"]
+    cache.get_or_load(("k2", "", ""), loader_for("k2-hit"))  # within TTL: cached hit
+    assert loads == ["k1", "k2", "k3"]
+    cache.get_or_load(("k1", "", ""), loader_for("k1-again"))  # store full: evicts k2
+    assert loads == ["k1", "k2", "k3", "k1-again"]
+    cache.get_or_load(("k2", "", ""), loader_for("k2-reload"))  # k2 was evicted: reloads
+    assert loads == ["k1", "k2", "k3", "k1-again", "k2-reload"]
+
+
+def test_discovery_results_are_fresh_dicts_per_call(tmp_path):
+    """The cache stores the list it was given; discover returns a new list each call."""
+    repo = make_repo(tmp_path)
+    write_cmd(repo / ".claude" / "commands", "a.md", description="A")
+    one = discover_commands(cwd=repo, home_dir=tmp_path / "home")
+    two = discover_commands(cwd=repo, home_dir=tmp_path / "home")
+    assert one == two
+    assert one is not two
