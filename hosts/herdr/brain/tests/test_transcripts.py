@@ -224,7 +224,9 @@ class TestClaudeTranscript:
     def test_limits_to_recent_turns(self, claude_root):
         root, session = claude_root
         turns = ClaudeTranscript(root=root).read(session, n_turns=1)
-        assert turns == [Turn(role="assistant", text="Fixed. All green.")]
+        # role/text comparison: the fixture's tool_use now also carries
+        # structured parts (P132-42), which must not affect the window.
+        assert [(t.role, t.text) for t in turns] == [("assistant", "Fixed. All green.")]
 
     def test_unknown_session_returns_empty(self, claude_root):
         root, _ = claude_root

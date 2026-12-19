@@ -25,10 +25,11 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from .transcript_readers.base import (
     Turn,
+    build_tool_part,
     iso_to_utc as _iso_to_utc,
     reverse_tail_lines as _reverse_tail_lines,
 )
@@ -328,6 +329,10 @@ class ClaudeTranscript:
 
         turns: List[Turn] = []
         skipped = 0
+        # Tool results ride in LATER user events (P132-42); the reverse
+        # scan meets them first, so harvest every one by its tool_use_id
+        # and the assistant turn below finds its result already waiting.
+        results_by_id: dict = {}
         for raw_line in _reverse_tail_lines(matches[0], self.scan_cap):
             if len(turns) >= n_turns:
                 break
@@ -343,6 +348,8 @@ class ClaudeTranscript:
             kind = event.get("type")
             if kind not in ("user", "assistant"):
                 continue
+            if kind == "user":
+                _claude_harvest_tool_results(event, results_by_id)
             text = _claude_event_text(event)
             if text:
                 if skipped < skip_newest:
@@ -353,6 +360,11 @@ class ClaudeTranscript:
                         role=str(kind),
                         text=text,
                         created_at=_iso_to_utc(event.get("timestamp")),
+                        parts=(
+                            _claude_turn_parts(event, results_by_id)
+                            if kind == "assistant"
+                            else None
+                        ),
                     )
                 )
         turns.reverse()
@@ -751,6 +763,98 @@ def _claude_event_text(event: dict) -> Optional[str]:
     ]
     text = "\n".join(block for block in blocks if block)
     return text or None
+
+
+def _claude_harvest_tool_results(event: dict, results_by_id: dict) -> None:
+    """Collects a user event's ``tool_result`` blocks by ``tool_use_id``.
+
+    Runs on every user event, turn or not: a result-only event never
+    becomes a turn, but its result is exactly what the assistant turn's
+    tool part needs. Raw and append-only — the oldest scan pass wins
+    nothing (a repeated id is overwritten by its newer twin, which is
+    the one closer to the tool_use above it)."""
+    message = event.get("message")
+    if not isinstance(message, dict):
+        return
+    content = message.get("content")
+    if not isinstance(content, list):
+        return
+    for block in content:
+        if not isinstance(block, dict) or block.get("type") != "tool_result":
+            continue
+        tool_use_id = block.get("tool_use_id")
+        if isinstance(tool_use_id, str) and tool_use_id:
+            results_by_id[tool_use_id] = block
+
+
+def _claude_result_text(block: dict) -> str:
+    """Joined text of a ``tool_result`` content (string or block list)."""
+    content = block.get("content")
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    pieces: List[str] = []
+    for piece in content:
+        if isinstance(piece, dict) and isinstance(piece.get("text"), str):
+            pieces.append(piece["text"])
+        elif isinstance(piece, str):
+            pieces.append(piece)
+    return "\n".join(pieces)
+
+
+def _claude_turn_parts(event: dict, results_by_id: dict) -> Optional[Tuple[dict, ...]]:
+    """Structured parts of an assistant event's content blocks, in order.
+
+    ``thinking`` and ``tool_use`` blocks become ``thinking``/``tool``
+    parts (the reason this tuple exists at all); ``text`` blocks ride
+    along as ``text`` parts only when the turn has structured content,
+    so plain-prose turns keep zero additive overhead. Raw — masking and
+    caps happen at the serving edge. A turn whose blocks are text-only
+    answers ``None``.
+    """
+    message = event.get("message")
+    if not isinstance(message, dict):
+        return None
+    content = message.get("content")
+    if not isinstance(content, list):
+        return None
+    parts: List[dict] = []
+    has_structured = False
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        block_type = block.get("type")
+        if block_type == "thinking":
+            text = block.get("thinking")
+            if isinstance(text, str) and text.strip():
+                parts.append({"kind": "thinking", "text": text})
+                has_structured = True
+        elif block_type == "text":
+            text = block.get("text")
+            if isinstance(text, str) and text.strip():
+                parts.append({"kind": "text", "text": text})
+        elif block_type == "tool_use":
+            tool_use_id = block.get("id")
+            result = (
+                results_by_id.get(tool_use_id)
+                if isinstance(tool_use_id, str) and tool_use_id
+                else None
+            )
+            input_data = block.get("input")
+            parts.append(
+                build_tool_part(
+                    block.get("name") if isinstance(block.get("name"), str) else None,
+                    input_data if isinstance(input_data, dict) else {},
+                    matched=result is not None,
+                    is_error=result.get("is_error") is True if result else False,
+                    result_text=_claude_result_text(result) if result else "",
+                )
+            )
+            has_structured = True
+    if not has_structured:
+        return None
+    return tuple(parts)
 
 
 # ── resume enumeration (parity-f7c S3, doc 03 §3) ────────────────────
