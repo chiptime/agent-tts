@@ -15,6 +15,7 @@ from herdr_brain.transcript_readers.base import (
     TOOL_DIFF_MAX_LINES,
     compute_edit_diff,
 )
+from herdr_brain.transcript_readers.codex import CodexTranscript
 from herdr_brain.transcripts import ClaudeTranscript
 
 #: sk- shaped secret whose mask placeholder keeps a short prefix hint.
@@ -276,3 +277,168 @@ class TestComputeEditDiff:
         assert added == 2
         assert removed == 0
         assert all(row["sign"] == "+" for row in rows)
+def codex_fixture(tmp_path: Path, events):
+    root = tmp_path / "codex"
+    session = "aaaaaaaa-1111-2222-3333-444444444444"
+    stamp = "2026-01-02T10:00:00.000Z"
+    lines = [
+        {"timestamp": stamp, "type": "session_meta", "payload": {"id": session, "cwd": "/tmp/demo"}}
+    ]
+    lines.extend(events)
+    write_jsonl(root / "2026" / "01" / "02" / f"rollout-2026-01-02-{session}.jsonl", lines)
+    return CodexTranscript(root=str(root)), session
+
+
+# ── S4: extractor behavior (Codex) ──────────────────────────────────────
+
+
+def codex_reasoning(text):
+    return {
+        "timestamp": "2026-01-02T10:00:05.000Z",
+        "type": "response_item",
+        "payload": {"type": "reasoning", "summary": [{"type": "summary_text", "text": text}]},
+    }
+
+
+def codex_call(call_id, name="shell", arguments='{"command": ["git", "status"]}', ts="10:00:06"):
+    return {
+        "timestamp": f"2026-01-02T{ts}.000Z",
+        "type": "response_item",
+        "payload": {"type": "function_call", "call_id": call_id, "name": name, "arguments": arguments},
+    }
+
+
+def codex_output(call_id, output, ts="10:00:07"):
+    return {
+        "timestamp": f"2026-01-02T{ts}.000Z",
+        "type": "response_item",
+        "payload": {"type": "function_call_output", "call_id": call_id, "output": output},
+    }
+
+
+def codex_message(role, text, ts="10:00:10"):
+    return {
+        "timestamp": f"2026-01-02T{ts}.000Z",
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": role,
+            "content": [{"type": "output_text" if role == "assistant" else "input_text", "text": text}],
+        },
+    }
+
+
+class TestCodexParts:
+    def test_reasoning_and_tool_attach_to_following_assistant_turn(self, tmp_path):
+        source, session = codex_fixture(
+            tmp_path,
+            [
+                codex_message("user", "resume el estado"),
+                codex_reasoning("plan: git status primero"),
+                codex_call("call_1"),
+                codex_output("call_1", '{"output": "12 files modified"}'),
+                codex_message("assistant", "El repositorio esta limpio."),
+            ],
+        )
+        turns = source.read(session, 10)
+        assert [t.role for t in turns] == ["user", "assistant"]
+        assert turns[0].parts is None
+        assert turns[1].text == "El repositorio esta limpio."
+        kinds = [p["kind"] for p in turns[1].parts]
+        assert kinds == ["thinking", "tool", "text"]
+        assert turns[1].parts[0] == {"kind": "thinking", "text": "plan: git status primero"}
+        assert turns[1].parts[1]["status"] == "done"
+        assert turns[1].parts[1]["name"] == "shell"
+
+    def test_status_running_for_unmatched_call(self, tmp_path):
+        source, session = codex_fixture(
+            tmp_path,
+            [
+                codex_message("user", "go"),
+                codex_call("call_x", arguments='{"command": ["sleep", "100"]}'),
+                codex_message("assistant", "running it"),
+            ],
+        )
+        parts = source.read(session, 10)[-1].parts
+        assert [p["kind"] for p in parts] == ["tool", "text"]
+        assert parts[0]["status"] == "running"
+
+    def test_status_failed_on_error_output(self, tmp_path):
+        source, session = codex_fixture(
+            tmp_path,
+            [
+                codex_message("user", "go"),
+                codex_call("call_1"),
+                codex_output("call_1", '{"error": "command not found"}'),
+                codex_message("assistant", "it failed"),
+            ],
+        )
+        assert source.read(session, 10)[-1].parts[0]["status"] == "failed"
+
+    def test_status_denied_on_permission_rejection(self, tmp_path):
+        source, session = codex_fixture(
+            tmp_path,
+            [
+                codex_message("user", "go"),
+                codex_call("call_1"),
+                codex_output(
+                    "call_1",
+                    "The user doesn't want to proceed with this command.",
+                ),
+                codex_message("assistant", "understood"),
+            ],
+        )
+        assert source.read(session, 10)[-1].parts[0]["status"] == "denied"
+
+    def test_apply_patch_produces_diff(self, tmp_path):
+        patch = (
+            "*** Begin Patch\n*** Update File: app.py\n@@\n-a = 1\n+a = 2\n ctx\n*** End Patch"
+        )
+        source, session = codex_fixture(
+            tmp_path,
+            [
+                codex_message("user", "go"),
+                codex_call(
+                    "call_1",
+                    name="shell",
+                    arguments=json.dumps({"command": ["apply_patch", patch]}),
+                ),
+                codex_output("call_1", '{"output": "patch applied"}'),
+                codex_message("assistant", "patched"),
+            ],
+        )
+        parts = source.read(session, 10)[-1].parts
+        assert [p["kind"] for p in parts] == ["tool", "text"]
+        part = parts[0]
+        assert part["added"] == 1
+        assert part["removed"] == 1
+        assert [(line["sign"], line["text"]) for line in part["lines"]] == [
+            ("-", "a = 1"),
+            ("+", "a = 2"),
+            ("ctx", "ctx"),
+        ]
+
+    def test_developer_role_and_orphan_group_are_ignored(self, tmp_path):
+        source, session = codex_fixture(
+            tmp_path,
+            [
+                codex_message("user", "go"),
+                codex_reasoning("stray plan"),
+                codex_message("developer", "policy"),
+                codex_message("assistant", "answer"),
+            ],
+        )
+        turns = source.read(session, 10)
+        # developer is not a conversation turn; the stray group (followed by
+        # a developer message, not an assistant one) attaches to nothing.
+        assert [t.role for t in turns] == ["user", "assistant"]
+        assert turns[-1].parts is None or all(
+            p["kind"] == "text" for p in (turns[-1].parts or [])
+        )
+        assert not any(
+            p.get("text") == "stray plan"
+            for turn in turns
+            for p in (turn.parts or ())
+        )
+
+
