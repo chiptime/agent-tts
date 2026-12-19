@@ -2027,6 +2027,44 @@
     #screen-backlog { margin-bottom: 8px; }
     #screen-backlog.hidden { display: none !important; }
     #screen-backlog-text { max-height: 40vh; overflow-y: auto; }
+    /* P132-44: the terminal FindBar rides the history bar's shape — one
+     * row, 44px buttons; the match marks stay scoped to the terminal
+     * surfaces, never #conversation. */
+    .terminal-find-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      background: var(--chip-bg);
+      border-bottom: 1px solid var(--line);
+    }
+    .terminal-find-bar.hidden { display: none !important; }
+    .terminal-find-bar input {
+      height: 32px;
+      padding: 2px 8px;
+      color: var(--text);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      font-size: var(--fs-xs);
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .terminal-find-bar button {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 2px 8px;
+      color: var(--text);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      font-size: var(--fs-xs);
+      cursor: pointer;
+    }
+    .terminal-find-bar button:disabled { opacity: 0.45; cursor: default; }
+    #terminal-find-count { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+    #terminal-panel mark.term-match { color: #211b09; background: #ffe299; }
+    #terminal-panel mark.term-match.active { background: #ffbd52; outline: 2px solid currentColor; }
     /* Ficheros (W3-P2): read-only workspace explorer inside the agent
      * drawer. The tree and the viewers scroll independently under one
      * toolbar; the palette rides the existing theme variables. */
@@ -4403,7 +4441,19 @@
       <div class="terminal-toolbar">
         <span class="terminal-tools">
           <button id="terminal-scrollback" type="button" class="term-tool-btn" title="Cargar el scrollback de la pantalla" aria-label="Cargar el scrollback de la pantalla" data-i18n="terminal.scrollback" data-i18n-title="terminal.scrollback_title" data-i18n-aria-label="terminal.scrollback_title">↑ scrollback</button>
+          <button id="terminal-find-toggle" type="button" class="term-tool-btn" title="Buscar en la terminal" aria-label="Buscar en la terminal" data-i18n-title="terminal.find" data-i18n-aria-label="terminal.find">⌕</button>
         </span>
+      </div>
+      <!-- P132-44: the terminal FindBar (same shape as the history bar):
+           input + n/m counter + prev/next + close, all on the 44px
+           floor; the matches are painted client-side over the mirror
+           and the scrollback — zero endpoints, zero fetches. -->
+      <div id="terminal-find-bar" class="terminal-find-bar hidden" role="search" aria-label="Buscar en la terminal" data-i18n-aria-label="terminal.find">
+        <input id="terminal-find" type="search" aria-label="Buscar en la terminal" data-i18n-aria-label="terminal.find" placeholder="Buscar en la terminal" data-i18n-placeholder="terminal.find" autocomplete="off" spellcheck="false">
+        <span id="terminal-find-count" role="status" aria-atomic="true"></span>
+        <button id="terminal-find-prev" type="button" aria-label="Coincidencia anterior" data-i18n-aria-label="terminal.find_prev" disabled>↑</button>
+        <button id="terminal-find-next" type="button" aria-label="Coincidencia siguiente" data-i18n-aria-label="terminal.find_next" disabled>↓</button>
+        <button id="terminal-find-close" type="button" aria-label="Cerrar búsqueda" data-i18n-aria-label="terminal.find_close">✕</button>
       </div>
       <div id="screen-backlog" class="hidden">
         <pre id="screen-backlog-text" class="view-screen" aria-label="Scrollback de la terminal del agente" data-i18n-aria-label="terminal.scrollback_aria"></pre>

@@ -15,6 +15,38 @@
 
   function $ (id) { return document.getElementById(id); }
 
+  /* ---------------- Terminal FindBar (P132-44) — pure planning -------
+   * Case-insensitive, non-overlapping match ranges over ONE text node.
+   * The painted mirror is a list of ANSI spans (plus "\n" separators), so
+   * the DOM walk plans per node and never joins runs: a query is not
+   * found across a colour boundary. Tested in tests/js/terminal-find.test.js. */
+
+  function termFindRanges(text, query) {
+    var ranges = [];
+    if (!text || !query || !query.trim()) return ranges;
+    var hay = text.toLowerCase();
+    var needle = query.toLowerCase();
+    var from = 0;
+    while (from <= hay.length - needle.length) {
+      var at = hay.indexOf(needle, from);
+      if (at < 0) break;
+      ranges.push([at, at + needle.length]);
+      from = at + needle.length;
+    }
+    return ranges;
+  }
+
+  function termFindPlan(texts, query) {
+    var perNode = [];
+    var total = 0;
+    for (var i = 0; i < texts.length; i++) {
+      var ranges = termFindRanges(texts[i], query);
+      perNode.push(ranges);
+      total += ranges.length;
+    }
+    return { perNode: perNode, total: total };
+  }
+
   function createCockpit(deps) {
     var t = deps.t;
     var readFetch = deps.readFetch;
@@ -1366,6 +1398,8 @@
             mirrorWrap.classList.add("hidden");
           }
           mirrorEmpty.classList.toggle("hidden", runs.length > 0);
+          /* P132-44: the repaint wiped any find marks with the runs. */
+          syncTermFindRepaint();
         }
       })
       .catch(function () { /* the next poll beat retries */ });
@@ -1446,6 +1480,167 @@
   if (termScrollbackBtn) {
     termScrollbackBtn.addEventListener("click", loadScreenBacklog);
   }
+
+  /* ---------------- Terminal FindBar (P132-44) ------------------------
+   * Collie's find-bar over the live mirror: one toggle reveals a bar
+   * (input + n/m + prev/next + close), matches are wrapped in <mark
+   * class="term-match"> by SPLITTING the painted text nodes — never
+   * innerHTML — so the ANSI spans and the exact text survive. Matches
+   * are collected backlog-first then mirror (the visual order). A live
+   * repaint re-applies the marks: paintRunsInto replaces every child,
+   * so the clean re-walk cannot duplicate anything. Zero fetches. */
+
+  var termFindBar = $("terminal-find-bar");
+  var termFindToggle = $("terminal-find-toggle");
+  var termFind = $("terminal-find");
+  var termFindCount = $("terminal-find-count");
+  var termFindPrev = $("terminal-find-prev");
+  var termFindNext = $("terminal-find-next");
+  var termFindClose = $("terminal-find-close");
+  var termMarks = [];
+  var termMatchIndex = -1;
+
+  function clearTermMarks(root) {
+    if (!root) return;
+    var marks = root.querySelectorAll("mark.term-match");
+    if (!marks.length) return;
+    for (var i = 0; i < marks.length; i++) {
+      var mark = marks[i];
+      mark.parentNode.replaceChild(document.createTextNode(mark.textContent), mark);
+    }
+    root.normalize();  // re-join the split text nodes
+  }
+
+  function applyTermMarks(root, query) {
+    if (!root || !query) return;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    var plan = termFindPlan(nodes.map(function (n) { return n.nodeValue; }), query);
+    for (var n = 0; n < nodes.length; n++) {
+      var ranges = plan.perNode[n];
+      var node = nodes[n];
+      var owner = node.parentNode;
+      /* Right-to-left keeps the earlier indices valid while splitting. */
+      for (var r = ranges.length - 1; r >= 0; r--) {
+        node.splitText(ranges[r][1]);
+        var mid = node.splitText(ranges[r][0]);
+        var mark = document.createElement("mark");
+        mark.className = "term-match";
+        mark.textContent = mid.nodeValue;
+        owner.replaceChild(mark, mid);
+        termMarks.push(mark);
+      }
+    }
+  }
+
+  function paintTermMatches() {
+    termMarks = [];
+    clearTermMarks(screenBacklogText);
+    clearTermMarks(mirrorScreen);
+    var query = termFind ? termFind.value : "";
+    if (query && query.trim()) {
+      if (screenBacklog && !screenBacklog.classList.contains("hidden")) {
+        applyTermMarks(screenBacklogText, query);
+      }
+      if (mirrorWrap && !mirrorWrap.classList.contains("hidden")) {
+        applyTermMarks(mirrorScreen, query);
+      }
+    }
+    paintTermFindCount();
+  }
+
+  function paintTermFindCount() {
+    if (!termFindCount) return;
+    var hasQuery = !!(termFind && termFind.value.trim());
+    termFindCount.textContent = !hasQuery ? "" :
+      termMarks.length ?
+        t("terminal.find_count", { current: termMatchIndex + 1, total: termMarks.length }) :
+        t("terminal.find_none");
+    var none = termMarks.length === 0;
+    if (termFindPrev) termFindPrev.disabled = none;
+    if (termFindNext) termFindNext.disabled = none;
+  }
+
+  function selectTermMatch(jump) {
+    for (var i = 0; i < termMarks.length; i++) termMarks[i].classList.remove("active");
+    var mark = termMarks[termMatchIndex];
+    if (mark) {
+      mark.classList.add("active");
+      if (jump && mark.scrollIntoView) mark.scrollIntoView({ block: "center" });
+    }
+    paintTermFindCount();
+  }
+
+  function updateTermFind(jump) {
+    if (!termFind) return;
+    termMatchIndex = 0;
+    paintTermMatches();
+    if (!termMarks.length) termMatchIndex = -1;
+    selectTermMatch(jump);
+  }
+
+  function moveTermMatch(step) {
+    var count = termMarks.length;
+    if (!count) return;
+    termMatchIndex = (termMatchIndex + step + count) % count;
+    selectTermMatch(true);
+  }
+
+  function clearTerminalFind() {
+    termMarks = [];
+    termMatchIndex = -1;
+    if (termFind) termFind.value = "";
+    clearTermMarks(screenBacklogText);
+    clearTermMarks(mirrorScreen);
+    paintTermFindCount();
+  }
+
+  function toggleTerminalFind(force) {
+    if (!termFindBar) return;
+    var isHidden = termFindBar.classList.contains("hidden");
+    var show = typeof force === "boolean" ? force : isHidden;
+    termFindBar.classList.toggle("hidden", !show);
+    if (show) {
+      if (termFind) termFind.focus();
+      if (termFind.value.trim()) updateTermFind(true);
+    } else {
+      clearTerminalFind();
+      if (termFindToggle) termFindToggle.focus();
+    }
+  }
+
+  /* Live mirror repaint (S3): paintRunsInto wiped the marks along with
+   * the runs; re-walk with the held query, keep the active index (no
+   * auto-scroll — a poll beat must not yank the viewport). */
+  function syncTermFindRepaint() {
+    if (!termFind || termFindBar && termFindBar.classList.contains("hidden")) return;
+    if (!termFind.value.trim()) return;
+    var index = termMatchIndex;
+    paintTermMatches();
+    termMatchIndex = termMarks.length ?
+      Math.min(Math.max(index, 0), termMarks.length - 1) : -1;
+    selectTermMatch(false);
+  }
+
+  if (termFindToggle) termFindToggle.addEventListener("click", function () { toggleTerminalFind(); });
+  if (termFindClose) termFindClose.addEventListener("click", function () { toggleTerminalFind(false); });
+  if (termFindPrev) termFindPrev.addEventListener("click", function () { moveTermMatch(-1); });
+  if (termFindNext) termFindNext.addEventListener("click", function () { moveTermMatch(1); });
+  if (termFind) {
+    termFind.addEventListener("input", function () { updateTermFind(true); });
+    termFind.addEventListener("keydown", function (event) {
+      if (event.isComposing) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        moveTermMatch(event.shiftKey ? -1 : 1);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        toggleTerminalFind(false);
+      }
+    });
+  }
+
 
   function applyTerminalWrap(nowrap) {
     termNowrap = !!nowrap;
@@ -1698,6 +1893,8 @@
       syncScreenBacklog: syncScreenBacklog,
       loadScreenBacklog: loadScreenBacklog,
       applyTerminalWrap: applyTerminalWrap,
+      toggleTerminalFind: toggleTerminalFind,
+      syncTermFindRepaint: syncTermFindRepaint,
       historyPaneChanged: historyPaneChanged,
       historyFollowPane: historyFollowPane,
       paintHistoryFindCount: paintHistoryFindCount,
@@ -1718,7 +1915,7 @@
     };
   }
 
-  var api = { createCockpit: createCockpit };
+  var api = { createCockpit: createCockpit, TermFind: { ranges: termFindRanges, plan: termFindPlan } };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

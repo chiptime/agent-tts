@@ -197,7 +197,10 @@ EXPECTED_DIGESTS = {
     # "/" re-pinned AGAIN for the Ajustes sheet IA bytes (the filter
     # bar, the section collapse buttons, the .s-section-body wrappers
     # and the ≥1280px 2-column sheet CSS).
-    "/": "0d6c21b8e6d19572ba7397d2fec1f92b400878b87a77d4b22ed75b5e7f325c78",
+    # P132-44 re-pin ("/", /cockpit.js, both i18n): the terminal FindBar
+    # (⌕ toggle, #terminal-find-bar markup + CSS, cockpit.js find wiring,
+    # terminal.find* labels).
+    "/": "c192c1b80485e4a4a49d186c690f1060fb8b29e9493426cb9c7511a6902a2b64",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -288,7 +291,7 @@ EXPECTED_DIGESTS = {
     "/app.js": "07c15014e6f7712ea7f284956b444e9e8ec119ad8ecad9f3009626d453619bbc",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
-    "/cockpit.js": "014d8d1ae36ea61e30e9b845522b715acfa587521be6143f8d1e9aa463ae1e73",
+    "/cockpit.js": "ba4902865c3591affb7390219928214f93dff5812ff4899f045a4d0c390e8e0b",
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.
@@ -368,8 +371,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "40e0171e3497bea260e82f34a0497052d7bc75ff722813dc0b95dbcee494efa9",
-    "/i18n/es.js": "5098636afabb241f26fa09cedd705a0ef9ec7dbad25cce26a9841adf42cb9f9e",
+    "/i18n/en.js": "e3b4dd50236b654ec5724e5a7c968c58d55a5a53b59d8d9fb070745cbd3c8f17",
+    "/i18n/es.js": "1de855bb705b2d7bb1e81267580d52569ded3d5ec4e6e03a998afe2d46d5560f",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
