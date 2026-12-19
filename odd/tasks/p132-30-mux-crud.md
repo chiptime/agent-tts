@@ -34,12 +34,20 @@ Zellij `close-pane --pane-id` EXISTS per this host's CLI help, but stays undecla
 
 ## Tasks
 
-- T1 (S1): capability cells `rename_tab`, `close_tab`, `rename_pane`, `close_pane`, `split_pane` in `mux/capabilities.py`; ValueError invariant pinned for the new cells. Route: inline. Commit: WU1.
-- T2 (S2, S4): `HerdrClient` additive wrappers `rename_tab`, `close_tab`, `rename_pane`, `close_pane`, `split_pane` (argv-only, guards before spawn, no raw socket; `SEND_KEY_ALLOWLIST`/`PRESET_KEYS` untouched) + herdr adapter delegation + evidence cells (full matrix) + protocol methods. Route: inline. Commit: WU1.
-- T3 (S2, S4): tmux adapter `rename_tab`/`close_tab`/`rename_pane`/`close_pane`/`split_pane` — argv-only (`rename-window -t`, `kill-window -t`, `select-pane -T`, `kill-pane -t`, `split-window -d -h|-v -P -F`), all gated by the PN-04 version guard, evidence cells added. Route: inline. Commit: WU2.
-- T4 (S2, S4): zellij adapter `rename_tab`/`close_tab`/`rename_pane` implemented (`rename-tab-by-id`, `close-tab-by-id`, `rename-pane --pane-id`), `close_pane` + `split_pane` refuse `unsupported`; `split_pane` NOT declared (S4). Route: inline. Commit: WU2.
-- T5 (S3): `CompositeMux` routing for the five methods by origin prefix; refusals name the child adapter; `split_pane` result pane id re-prefixed for non-herdr children. Route: inline. Commit: WU2.
-- T6 (S5): test pins updated honestly (`test_mux_tmux.py`, `test_mux_zellij.py` capability matrices), contract test extended (delegation + signature equality for the five methods), full unit/API suite green with live suites excluded; 0 live mux probes. Route: inline. Commit: WU2.
+- T1 (S1): capability cells `rename_tab`, `close_tab`, `rename_pane`, `close_pane`, `split_pane` in `mux/capabilities.py`; ValueError invariant pinned for the new cells. Route: inline. Commit: 88f4dc48. **DONE** — cells in `CAPABILITY_NAMES`; `test_declaring_a_new_cell_without_evidence_is_refused` (5 params) pins the invariant.
+- T2 (S2, S4): `HerdrClient` additive wrappers + herdr adapter delegation + evidence cells (full matrix) + protocol methods. Route: inline. Commit: 88f4dc48. **DONE** — argv shapes pinned per client test; adapter delegation + signature equality pinned in `test_mux_contract.py`; `SEND_KEY_ALLOWLIST`/`PRESET_KEYS` byte-for-byte untouched (no diff in those lines).
+- T3 (S2, S4): tmux adapter CRUD behind the PN-04 version guard. Route: inline. Commit: 4ff37adf. **DONE** — argv pinned; old-version refusal test asserts the 3.7 trap; `gone` mapping covered.
+- T4 (S2, S4): zellij adapter 3 verbs + honest refusals. Route: inline. Commit: 4ff37adf. **DONE** — `test_split_pane_refuses_unsupported_and_never_spawns` pins S4; honesty edge documented and pinned.
+- T5 (S3): `CompositeMux` routing, child-named refusals, split re-prefixing. Route: inline. Commit: 4ff37adf. **DONE** — 8 prefix-routing params + bare-id routing + refusal-naming tests.
+- T6 (S5): pins updated + suites green. Route: inline. Commit: 4ff37adf. **DONE** — full unit/API: **6233 passed, 2 skipped, 0 failed** (215.3 s) with live suites excluded; 0 live mux probes; ruff E/F/W clean on all touched files.
+
+## Verification evidence (observed, 2026-12-19)
+
+- RED before implementation: `82 failed, 225 passed` (all failures on the new CRUD surface only; every pre-existing test green).
+- Focused suite after WU2: `458 passed` (`test_mux_crud` 73, contract, tmux, zellij, composite, registry, state, keys, recipe_keys).
+- Full unit/API (S5): `6233 passed, 2 skipped, 0 failed` in 215.30 s — command per the header, PN-23 sandbox isolation, live suites ignored.
+- JS suite: not run — zero JS/static changes (Carril C). Browser tests: not run — no `static/` files touched.
+- Verifier: pending (fleet verifier worker dispatched by the lead; this worker did not spawn one per dossier line 12).
 
 ## Verification commands
 
@@ -54,3 +62,4 @@ From `hosts/herdr/brain`, each with PN-23 sandbox (`SANDBOX=$(mktemp -d /tmp/p13
 - L2 (2026-12-19): Q17 CLI probes executed read-only per the recorded evidence above; subcommand `--help` on herdr prints ROOT help for 4 of 5 verbs, `-h` works for `tab rename`; RPC shapes pinned via the precedented `herdr api schema --json` channel (§E2 explicitly recommends it over raw socket).
 - L3 (2026-12-19): port contract decisions (in-scope, honest-refusal discipline): rename/close return `None` (exit-code truth; success output unverified-live, like `focus_workspace` precedent); `split_pane(pane_id, direction) -> dict {"pane_id": ...}` (needed for routing; composite re-prefixes non-herdr children); direction vocabulary exactly `right`/`down` (herdr schema enum); empty/whitespace labels refuse at the guard (a null-clear argv shape exists for no adapter and is not guessed); tmux/zellij new writes ride their existing honesty machinery (tmux PN-04 version gate; zellij unknown-id exit-0 edge documented on the method).
 - L4 (2026-12-19): discovered this host's zellij also supports `close-pane --pane-id <ID>` — NOT declared (outside the brief's named zellij verbs); left as a follow-up note for P132-31+ scope decisions.
+- L5 (2026-12-19, closure): both work-unit commits landed (`88f4dc48` WU1, `4ff37adf` WU2); worktree clean, everything committed on `feat/p132-30-mux-crud`. RED observed before implementation (82 failures on the new surface only), GREEN after; full suite 6233 passed / 0 failed. Open item for P132-31: herdr rename/close CLI success OUTPUT is unverified-live (exit-code truth only) — the routes layer should re-list after a write rather than trust any parsed body; `split_pane` returns `{"pane_id"}` parsed from the documented `.result.pane` envelope.
