@@ -31,7 +31,8 @@ write rules), additive tests in `tests/test_walky*.py` / `test_msg*.py` / `test_
 - T2 (S3,S4,S6) inline — service: add `drop`; RED tests in `tests/test_walky_inbox.py`. Route: inline. ✅ commit 000dda51 (same RED/GREEN cycle).
 - T3 (S1..S4,S6) inline — server: `MsgCancelRequest`/`MsgDropRequest` models + `POST /msg/cancel` + `POST /msg/drop` routes (MessageNotFound→404, WalkyRefusal→422, MsgStoreError→500); route tests in `tests/test_msg_routes.py`. ✅ commit c76d8dda (RED: 10 route failures; GREEN: 59 passed).
 - T4 (S5) inline — access: register both routes in `_WRITE_RULES`; classify assertions in `tests/test_access.py`; unpaired-denial route tests. ✅ commit c76d8dda (RED: classify assertion; GREEN included above).
-- T5 — full unit/API suite (PN-23 sandbox), work-unit commits, close-out. ✅ 6543 passed / 2 skipped / 0 failed in 197.56s; ruff n/a for brain (engine-only gate); no static/JS changes → JS/browser suites not applicable.
+- T5 — full unit/API suite (PN-23 sandbox), work-unit commits, close-out. Before the locking correction: 6543 passed / 2 skipped / 0 failed in 197.56s. After the correction: focused suite 157 passed. Independent verifier pending.
+- T6 (S1,S3,S6) delegated — serialize hold exits against delivery; `bc62c383`. RED: 6 failed, 6 passed; GREEN: 12 passed. Solo cross-process CLI cancellation remains a pre-existing, out-of-scope limitation.
 
 ## Verification evidence
 
@@ -41,7 +42,10 @@ write rules), additive tests in `tests/test_walky*.py` / `test_msg*.py` / `test_
   `test_federated_msg_entrypoints.py` `test_walky_federation.py`); full unit/API suite
   `python -m pytest tests/ --ignore=tests/browser --ignore=tests/e2e
   --ignore=tests/test_mux_tmux_live.py --ignore=tests/test_mux_zellij_live.py`
-  → 6543 passed, 2 skipped, 0 failed in 197.56s.
+  → 6543 passed, 2 skipped, 0 failed in 197.56s, before the locking correction.
+- After locking correction `bc62c383`, PN-23 isolated `uv run --extra dev python -m pytest
+  tests/test_walky*.py tests/test_msg_routes.py tests/test_access.py -q` → 157 passed in
+  124.93s. A post-correction full unit/API suite was not run.
 - Independent verifier (gentle-ai-verify, 2 attempts): attempt 1 = structural-only —
   scope confined to allowed surface (`git diff --name-only 8016d5e9..HEAD`: exactly the 6
   brain files + task doc), code paths inspected clean, probes declined (wrapper policy
@@ -75,3 +79,9 @@ write rules), additive tests in `tests/test_walky*.py` / `test_msg*.py` / `test_
   (typed refused by both verbatim; all pre-existing msg tests green in full suite).
   Commits: 000dda51 (service, 195+), c76d8dda (routes+gate, 384+), 2b94d9e4 + this commit
   (docs). Deliver-now intentionally omitted (Q20).
+- L4: The initial hold exits did not share the delivery operation lock. The correction
+  uses a reentrant in-process lock for the solo server and the existing federated
+  operation lock for crew, covering HTTP operator cancel/drop against server tick. The
+  pre-existing solo CLI-cancel versus server-tick cross-process boundary remains: the
+  solo lock is process-local, and no new ledger lock file was introduced. The lead
+  approved that boundary as outside P132-02. Independent verification is pending.
