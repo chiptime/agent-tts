@@ -21,8 +21,11 @@ from typing import Mapping
 #: grid listing (``pane_grid``), styled screen reads (``ansi_screen``),
 #: backlog reads (``scrollback``), prompt submission (``prompt_submit``),
 #: logical keys (``keys``), tab creation (``tabs``), agent lifecycle
-#: (``agent_start``), agent identity and status (``agent_detection``) and
-#: the stable session reference (``session_ref``).
+#: (``agent_start``), agent identity and status (``agent_detection``),
+#: the stable session reference (``session_ref``) and the CRUD writes
+#: (P132-30): tab rename/close (``rename_tab``/``close_tab``), pane
+#: rename/close (``rename_pane``/``close_pane``) and pane split
+#: (``split_pane``).
 CAPABILITY_NAMES = (
     "pane_grid",
     "ansi_screen",
@@ -33,6 +36,11 @@ CAPABILITY_NAMES = (
     "agent_start",
     "agent_detection",
     "session_ref",
+    "rename_tab",
+    "close_tab",
+    "rename_pane",
+    "close_pane",
+    "split_pane",
 )
 
 _ALL_CAPABILITIES = frozenset(CAPABILITY_NAMES)

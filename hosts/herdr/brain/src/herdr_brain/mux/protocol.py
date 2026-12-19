@@ -82,3 +82,33 @@ class MuxAdapter(Protocol):
 
     def agent_wait(self, pane_id: str, until: str = "idle", timeout_ms: int = 15_000) -> None:
         ...
+
+    def rename_tab(self, tab_id: str, label: str) -> None:
+        """Renames a tab (P132-30). Adapters whose multiplexer has no
+        rename verb refuse ``unsupported`` rather than approximating;
+        an empty/whitespace label refuses ``refused`` before any spawn."""
+        ...
+
+    def close_tab(self, tab_id: str) -> None:
+        """Closes a tab — destructive: every pane inside it goes with it
+        (P132-30). Adapters without a close verb refuse ``unsupported``."""
+        ...
+
+    def rename_pane(self, pane_id: str, label: str) -> None:
+        """Sets a pane's label (P132-30). A null-clear argv shape exists
+        for no adapter, so an empty/whitespace label refuses ``refused``
+        instead of guessing one."""
+        ...
+
+    def close_pane(self, pane_id: str) -> None:
+        """Closes one pane (P132-30). Adapters without the verb refuse
+        ``unsupported``."""
+        ...
+
+    def split_pane(self, pane_id: str, direction: str) -> dict:
+        """Splits a pane, returning ``{"pane_id": <new pane id>}`` (P132-30).
+
+        ``direction`` is the closed vocabulary ``right`` | ``down``; a
+        split never moves focus. Adapters whose multiplexer cannot split
+        refuse ``unsupported`` (zellij by contract, S4)."""
+        ...

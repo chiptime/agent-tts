@@ -18,6 +18,10 @@ from ..capabilities import Capabilities, MuxProbe
 
 #: Every cell herdr has, each backed by the verified CLI surface pinned
 #: by the existing herdr suites (the recorded evidence for this matrix).
+#: The CRUD cells (P132-30) cite the read-only probes recorded in
+#: tests/test_mux_crud.py (2026-12-19): parent ``--help`` verb listings,
+#: ``herdr tab rename -h``, ``herdr api schema --json`` param shapes and
+#: the ``herdr --skill`` documented split invocation.
 _EVIDENCE = {
     "pane_grid": "herdr agent list NDJSON envelope (tests/test_herdr.py)",
     "ansi_screen": "herdr agent read --format ansi (tests/test_herdr.py)",
@@ -28,6 +32,19 @@ _EVIDENCE = {
     "agent_start": "herdr agent start --kind --pane --timeout (tests/test_herdr_client.py)",
     "agent_detection": "agent_status per pane in agent list output (tests/test_herdr.py)",
     "session_ref": "agent_session kind/value in agent list output (tests/test_herdr.py)",
+    "rename_tab": "herdr tab rename <TAB_ID> <LABEL> (usage via `herdr tab rename -h`, "
+                  "verb per `herdr tab --help`; recorded probes in tests/test_mux_crud.py)",
+    "close_tab": "herdr tab close <TAB_ID> (verb per `herdr tab --help`; RPC "
+                 "tab.close{tab_id} via `herdr api schema --json`; tests/test_mux_crud.py)",
+    "rename_pane": "herdr pane rename <PANE_ID> <LABEL> (verb per `herdr pane --help`; "
+                   "RPC pane.rename{pane_id,label|null} via `herdr api schema --json`; "
+                   "tests/test_mux_crud.py)",
+    "close_pane": "herdr pane close <PANE_ID> (verb per `herdr pane --help`; RPC "
+                  "pane.close{pane_id} via `herdr api schema --json`; tests/test_mux_crud.py)",
+    "split_pane": "herdr pane split --pane <ID> --direction right|down --no-focus "
+                  "(verb per `herdr pane --help`; invocation + .result.pane via "
+                  "`herdr --skill`; RPC pane.split direction required via `herdr api "
+                  "schema --json`; tests/test_mux_crud.py)",
 }
 
 
@@ -136,3 +153,20 @@ class HerdrMuxAdapter:
 
     def agent_wait(self, pane_id: str, until: str = "idle", timeout_ms: int = 15_000) -> None:
         return self._client.agent_wait(pane_id, until=until, timeout_ms=timeout_ms)
+
+    # -- CRUD writes (P132-30): verbatim delegation, same as every surface --
+
+    def rename_tab(self, tab_id: str, label: str) -> None:
+        return self._client.rename_tab(tab_id, label)
+
+    def close_tab(self, tab_id: str) -> None:
+        return self._client.close_tab(tab_id)
+
+    def rename_pane(self, pane_id: str, label: str) -> None:
+        return self._client.rename_pane(pane_id, label)
+
+    def close_pane(self, pane_id: str) -> None:
+        return self._client.close_pane(pane_id)
+
+    def split_pane(self, pane_id: str, direction: str) -> dict:
+        return self._client.split_pane(pane_id, direction)
