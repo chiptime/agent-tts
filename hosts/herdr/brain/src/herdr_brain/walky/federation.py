@@ -94,6 +94,16 @@ class FederatedWalkyService(WalkyService):
                 rows.append(WhoRow("-", "", "", "unreachable", f"[{host}] unreachable"))
         return rows
 
+    def _pane_log_rows(self, pane_id):
+        """The pane log over both ledgers: local records plus the
+        crew-outbox receipts (sends this origin made on a real crew,
+        whose owner is another host)."""
+        rows = super()._pane_log_rows(pane_id)
+        rows.extend(
+            m for m in self._outbox.all() if pane_id in (m.to_pane, m.from_key)
+        )
+        return rows
+
     def _check_limits(self, from_key, to_pane):
         recent = [m for m in [*self._store.all(), *self._outbox.all()]
                   if self._clock() - m.created <= WINDOW_S]

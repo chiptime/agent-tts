@@ -58,6 +58,10 @@ PAIR_MAX = 6
 MAX_HOPS = 4
 HOLD_MAX_S = 3600.0
 
+#: The pane log's page shape (S13 operator reads).
+LIST_DEFAULT_LIMIT = 50
+LIST_MAX_LIMIT = 200
+
 #: States that still owe a delivery attempt.
 IN_FLIGHT = ("queued", "held")
 
@@ -265,6 +269,26 @@ class WalkyService:
             )
 
     # -- inbox / status / cancel -------------------------------------------------
+
+    def list_for_pane(self, pane_id: str, limit: Optional[int] = None) -> List[Message]:
+        """One pane's bidirectional log, newest first, strictly read-only.
+
+        The operator's window into a conversation: messages addressed to
+        the pane (agent or operator senders) plus the sends the pane's
+        own agent made, newest first. Unlike :meth:`inbox` this never
+        touches the ``read`` field and never saves — the ledger file
+        stays byte-identical across the call, so reading the log cannot
+        consume the agent's inbox.
+        """
+        if limit is None:
+            limit = LIST_DEFAULT_LIMIT
+        clamped = max(1, min(LIST_MAX_LIMIT, int(limit)))
+        rows = self._pane_log_rows(pane_id)
+        rows.sort(key=lambda m: (m.created, m.updated), reverse=True)
+        return rows[:clamped]
+
+    def _pane_log_rows(self, pane_id: str) -> List[Message]:
+        return [m for m in self._store.all() if pane_id in (m.to_pane, m.from_key)]
 
     def inbox(self, pane_id: str, message_id: Optional[str] = None):
         if message_id is not None:
