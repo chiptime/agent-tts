@@ -80,6 +80,18 @@ _EVIDENCE = {
         "the neutral orthography (tests/test_mux_zellij.py; probed live on "
         "zellij 0.45.1)"
     ),
+    # CRUD cells (P132-30): argv shapes read first-hand from this host's
+    # `zellij action --help` / per-verb `-h` (2026-12-19, recorded in
+    # tests/test_mux_crud.py); the tests pin the exact argv over recorded
+    # mocks — no live probe. split_pane is honestly NOT declared (S4) and
+    # close_pane stays outside the briefed zellij verbs.
+    "rename_tab": "action rename-tab-by-id <ID> <NAME> (zellij action rename-tab-by-id "
+                  "--help 2026-12-19; argv pinned by tests/test_mux_crud.py recorded mocks)",
+    "close_tab": "action close-tab-by-id <ID> (zellij action close-tab-by-id --help "
+                 "2026-12-19; argv pinned by tests/test_mux_crud.py recorded mocks)",
+    "rename_pane": "action rename-pane --pane-id <PANE_ID> <NAME> (zellij action "
+                   "rename-pane --help 2026-12-19; argv pinned by tests/test_mux_crud.py "
+                   "recorded mocks)",
 }
 
 
@@ -469,6 +481,79 @@ class ZellijAdapter:
         raise MuxRefusal(
             "unsupported", "tabs",
             "tab creation is outside zellij's verified surface in this port",
+        )
+
+    # -- CRUD writes (P132-30) -------------------------------------------------
+    #
+    # Three verbs, each argv read first-hand from this host's zellij CLI
+    # help (2026-12-19). The live-pinned honesty edge applies to every
+    # write here: zellij answers exit 0 SILENTLY for an id that does not
+    # exist (probed on 0.45.1), so these calls claim only the exit —
+    # callers who need the outcome re-list. split_pane refuses
+    # ``unsupported`` (S4: never declared); close_pane refuses too (the
+    # CLI has a by-id shape, but it stays outside this milestone's
+    # briefed zellij verbs).
+
+    def _crud_guard(self, crud_id: str, label: Optional[str], capability: str) -> tuple:
+        """Pre-spawn guard: non-empty id, and non-empty label when one is
+        required (no verified clear-label argv exists to guess with)."""
+        clean_id = (crud_id or "").strip()
+        if not clean_id:
+            raise MuxRefusal("refused", capability, "refusing the write without an id")
+        clean_label: Optional[str] = None
+        if label is not None:
+            clean_label = (label or "").strip()
+            if not clean_label:
+                raise MuxRefusal(
+                    "refused", capability, "refusing an empty label"
+                )
+        return clean_id, clean_label
+
+    def rename_tab(self, tab_id: str, label: str) -> None:
+        """Renames a tab by stable id: ``action rename-tab-by-id <ID> <NAME>``.
+
+        Zellij's honesty edge (live-pinned on 0.45.1) applies: an unknown
+        id may exit 0 silently, so this call claims only the exit code —
+        re-list to confirm.
+        """
+        clean_id, clean_label = self._crud_guard(tab_id, label, "rename_tab")
+        self._run_cli(
+            ["action", "rename-tab-by-id", clean_id, clean_label], "rename_tab"
+        )
+
+    def close_tab(self, tab_id: str) -> None:
+        """Closes a tab by stable id: ``action close-tab-by-id <ID>``.
+
+        Same honesty edge as the other zellij writes: an unknown id may
+        exit 0 silently; the exit alone claims nothing about the tab.
+        """
+        clean_id, _ = self._crud_guard(tab_id, None, "close_tab")
+        self._run_cli(["action", "close-tab-by-id", clean_id], "close_tab")
+
+    def rename_pane(self, pane_id: str, label: str) -> None:
+        """Sets a pane's name: ``action rename-pane --pane-id <ID> <NAME>``.
+
+        ``--pane-id`` is the verb's own documented target flag (help
+        pinned 2026-12-19). Same silence edge: unknown ids exit 0.
+        """
+        clean_id, clean_label = self._crud_guard(pane_id, label, "rename_pane")
+        self._run_cli(
+            ["action", "rename-pane", "--pane-id", clean_id, clean_label],
+            "rename_pane",
+        )
+
+    def close_pane(self, pane_id: str) -> None:
+        raise MuxRefusal(
+            "unsupported", "close_pane",
+            "zellij's by-id close-pane verb stays outside this port's "
+            "declared surface (P132-30 briefs exactly three zellij verbs)",
+        )
+
+    def split_pane(self, pane_id: str, direction: str) -> dict:
+        raise MuxRefusal(
+            "unsupported", "split_pane",
+            "zellij cannot split panes by CLI contract; the capability is "
+            "honestly undeclared (P132-30 S4)",
         )
 
     def start_agent(

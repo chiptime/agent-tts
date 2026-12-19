@@ -880,7 +880,13 @@ class TestCapabilityMatrix:
     def test_declared_cells_and_facts(self):
         caps = TmuxAdapter(bin_path="tmux-test").capabilities()
         assert caps.supported == frozenset(
-            {"pane_grid", "ansi_screen", "scrollback", "prompt_submit", "keys", "tabs"}
+            {
+                "pane_grid", "ansi_screen", "scrollback", "prompt_submit",
+                "keys", "tabs",
+                # P132-30: the CRUD writes, argv-pinned over recorded mocks.
+                "rename_tab", "close_tab", "rename_pane", "close_pane",
+                "split_pane",
+            }
         )
         # No agent surface is declared: tmux cannot detect or start agents.
         assert not caps.supports("agent_detection")

@@ -253,6 +253,48 @@ class CompositeMux:
         _name, child, local_id = self._route(pane_id, "agent_detection")
         return child.agent_wait(local_id, until=until, timeout_ms=timeout_ms)
 
+    # -- CRUD surfaces (P132-30): routing that names the child ----------------
+    #
+    # The five CRUD writes route by origin prefix like every pane-scoped
+    # surface, with one additive difference (S3): a child that refuses a
+    # CRUD surface comes back with the child's name in the refusal, so a
+    # caller cannot confuse "zellij cannot split" with "tmux cannot
+    # split". The existing pane-scoped surfaces above keep their verbatim
+    # propagation unchanged.
+
+    def _crud_write(self, crud_id: str, capability: str, method: str, *args):
+        """Routes one CRUD write and names the child in its refusals."""
+        name, child, local_id = self._route(crud_id, capability)
+        try:
+            return getattr(child, method)(local_id, *args)
+        except MuxRefusal as exc:
+            raise MuxRefusal(exc.reason, exc.capability, f"{name}: {exc.detail}") from exc
+
+    def rename_tab(self, tab_id: str, label: str) -> None:
+        return self._crud_write(tab_id, "rename_tab", "rename_tab", label)
+
+    def close_tab(self, tab_id: str) -> None:
+        return self._crud_write(tab_id, "close_tab", "close_tab")
+
+    def rename_pane(self, pane_id: str, label: str) -> None:
+        return self._crud_write(pane_id, "rename_pane", "rename_pane", label)
+
+    def close_pane(self, pane_id: str) -> None:
+        return self._crud_write(pane_id, "close_pane", "close_pane")
+
+    def split_pane(self, pane_id: str, direction: str) -> dict:
+        child_name, child, local_id = self._route(pane_id, "split_pane")
+        try:
+            result = child.split_pane(local_id, direction)
+        except MuxRefusal as exc:
+            raise MuxRefusal(exc.reason, exc.capability, f"{child_name}: {exc.detail}") from exc
+        prefix = ORIGIN_PREFIXES.get(child_name, "")
+        # A spawned pane id must stay routable: the child's own id gets
+        # its origin prefix back, exactly like create_tab/start_agent.
+        if prefix and isinstance(result, dict) and result.get("pane_id"):
+            result = {**result, "pane_id": prefix + str(result["pane_id"])}
+        return result
+
     # -- spawn surfaces -----------------------------------------------------------
 
     def create_tab(

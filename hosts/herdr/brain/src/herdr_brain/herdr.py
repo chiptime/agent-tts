@@ -620,6 +620,118 @@ class HerdrClient:
             raise HerdrError("refusing to run an empty command")
         self._run_cli(["pane", "run", pane_id, clean], timeout_s=15)
 
+    # -- CRUD writes (P132-30) -------------------------------------------------
+    #
+    # The verbs below exist on this host's CLI (read-only probes recorded in
+    # tests/test_mux_crud.py, 2026-12-19): `herdr tab --help` / `herdr pane
+    # --help` list them, `herdr tab rename -h` pins the positional argv,
+    # `herdr api schema --json` pins the RPC param shapes (the channel
+    # create_tab already rides). As with workspace focus, SUCCESS OUTPUT is
+    # UNVERIFIED-live — no test may run a mutating command against the
+    # operator's session — so rename/close return None and only the exit
+    # code carries meaning. Everything stays CLI argv-only: the raw Unix
+    # socket is never touched from here.
+
+    def rename_tab(self, tab_id: str, label: str) -> None:
+        """Renames a tab.
+
+        Verified CLI shape (``herdr tab rename -h``): ``herdr tab rename
+        <TAB_ID> <LABEL>...`` — the label rides as ONE argv element, so
+        any spacing inside it reaches the CLI verbatim. The success
+        output is unverified-live; a non-zero exit raises
+        :class:`HerdrError` with the stderr detail.
+        """
+        clean_id = (tab_id or "").strip()
+        clean_label = (label or "").strip()
+        if not clean_id:
+            raise HerdrError("refusing to rename a tab without an id")
+        if not clean_label:
+            raise HerdrError("refusing to rename a tab to an empty label")
+        self._run_cli(["tab", "rename", clean_id, clean_label], timeout_s=15)
+
+    def close_tab(self, tab_id: str) -> None:
+        """Closes a tab — every pane inside it goes with it.
+
+        CLI verb verified via ``herdr tab --help``; the RPC contract is
+        ``tab.close {tab_id}`` (``herdr api schema --json``), so the id
+        rides as the one positional argument, exactly like the verified
+        ``tab rename`` shape. Success output unverified-live; only the
+        exit code carries meaning.
+        """
+        clean_id = (tab_id or "").strip()
+        if not clean_id:
+            raise HerdrError("refusing to close a tab without an id")
+        self._run_cli(["tab", "close", clean_id], timeout_s=15)
+
+    def rename_pane(self, pane_id: str, label: str) -> None:
+        """Sets a pane's label.
+
+        CLI verb verified via ``herdr pane --help``; the RPC contract is
+        ``pane.rename {pane_id, label|null}`` (``herdr api schema
+        --json``). The null-CLEAR shape (empty label) has no verified
+        CLI argv, so an empty/whitespace label refuses here rather than
+        guessing one. Success output unverified-live.
+        """
+        clean_id = (pane_id or "").strip()
+        clean_label = (label or "").strip()
+        if not clean_id:
+            raise HerdrError("refusing to rename a pane without an id")
+        if not clean_label:
+            raise HerdrError("refusing to rename a pane to an empty label")
+        self._run_cli(["pane", "rename", clean_id, clean_label], timeout_s=15)
+
+    def close_pane(self, pane_id: str) -> None:
+        """Closes one pane.
+
+        CLI verb verified via ``herdr pane --help``; the RPC contract is
+        ``pane.close {pane_id}`` (``herdr api schema --json``). Success
+        output unverified-live; only the exit code carries meaning.
+        """
+        clean_id = (pane_id or "").strip()
+        if not clean_id:
+            raise HerdrError("refusing to close a pane without an id")
+        self._run_cli(["pane", "close", clean_id], timeout_s=15)
+
+    def split_pane(self, pane_id: str, direction: str) -> dict:
+        """Splits a pane and returns ``{"pane_id": <new pane id>}``.
+
+        CLI verb verified via ``herdr pane --help``; the invocation is
+        documented by ``herdr --skill`` (``pane split --direction
+        right|down`` with ``--no-focus`` so a split never steals focus)
+        and the result rides ``.result.pane.pane_id`` (skill: "``pane
+        split`` returns the new pane as ``.result.pane``"). ``direction``
+        is the schema enum ``right`` | ``down`` — anything else refuses
+        BEFORE any spawn. The per-pane target flag follows the documented
+        ``--pane`` pane-command family (e.g. ``pane layout --pane``);
+        should a future CLI disagree, the failure is loud (non-zero exit
+        → :class:`HerdrError`), never silent.
+        """
+        clean_id = (pane_id or "").strip()
+        clean_direction = (direction or "").strip().lower()
+        if not clean_id:
+            raise HerdrError("refusing to split a pane without an id")
+        if clean_direction not in ("right", "down"):
+            raise HerdrError(
+                f"unsupported split direction {direction!r}: "
+                "expected 'right' or 'down'"
+            )
+        proc = self._run_cli(
+            [
+                "pane", "split",
+                "--pane", clean_id,
+                "--direction", clean_direction,
+                "--no-focus",
+            ],
+            timeout_s=15,
+        )
+        result = parse_success_result(proc.stdout)
+        pane = result.get("pane") if isinstance(result.get("pane"), dict) else {}
+        new_pane_id = str(pane.get("pane_id", ""))
+        if not new_pane_id:
+            excerpt = proc.stdout.strip()[:200]
+            raise HerdrError(f"pane split output missing pane.pane_id: {excerpt!r}")
+        return {"pane_id": new_pane_id}
+
     def agent_wait(
         self, pane_id: str, until: str = "idle", timeout_ms: int = 15_000
     ) -> None:

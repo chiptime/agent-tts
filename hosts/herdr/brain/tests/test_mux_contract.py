@@ -43,6 +43,7 @@ KEYS_RESULT = {"ok": True, "error": ""}
 PROMPT_RESULT = {"ok": True, "status": "done", "output": "did it"}
 TAB_RESULT = {"tab_id": "w2:t1", "pane_id": "w2:p1"}
 START_RESULT = "w2:p1"
+SPLIT_RESULT = {"pane_id": "w2:p2"}
 
 
 class RecordingClient:
@@ -98,6 +99,26 @@ class RecordingClient:
     def agent_wait(self, pane_id, until="idle", timeout_ms=15_000):
         self._record("agent_wait", (pane_id, until, timeout_ms))
         return None
+
+    def rename_tab(self, tab_id, label):
+        self._record("rename_tab", (tab_id, label))
+        return None
+
+    def close_tab(self, tab_id):
+        self._record("close_tab", (tab_id,))
+        return None
+
+    def rename_pane(self, pane_id, label):
+        self._record("rename_pane", (pane_id, label))
+        return None
+
+    def close_pane(self, pane_id):
+        self._record("close_pane", (pane_id,))
+        return None
+
+    def split_pane(self, pane_id, direction):
+        self._record("split_pane", (pane_id, direction))
+        return SPLIT_RESULT
 
 
 # (name, adapter call, recorded bound arguments, expected result)
@@ -176,6 +197,36 @@ DELEGATION_CASES = [
         ("agent_wait", ("w2:p1", "done", 5000)),
         None,
     ),
+    (
+        "rename_tab",
+        lambda a: a.rename_tab("w1:t1", "build"),
+        ("rename_tab", ("w1:t1", "build")),
+        None,
+    ),
+    (
+        "close_tab",
+        lambda a: a.close_tab("w1:t1"),
+        ("close_tab", ("w1:t1",)),
+        None,
+    ),
+    (
+        "rename_pane",
+        lambda a: a.rename_pane("w1:p1", "ops"),
+        ("rename_pane", ("w1:p1", "ops")),
+        None,
+    ),
+    (
+        "close_pane",
+        lambda a: a.close_pane("w1:p1"),
+        ("close_pane", ("w1:p1",)),
+        None,
+    ),
+    (
+        "split_pane",
+        lambda a: a.split_pane("w1:p1", "right"),
+        ("split_pane", ("w1:p1", "right")),
+        SPLIT_RESULT,
+    ),
 ]
 
 
@@ -219,6 +270,11 @@ API_METHODS = [
     "create_tab",
     "start_agent",
     "agent_wait",
+    "rename_tab",
+    "close_tab",
+    "rename_pane",
+    "close_pane",
+    "split_pane",
 ]
 
 
