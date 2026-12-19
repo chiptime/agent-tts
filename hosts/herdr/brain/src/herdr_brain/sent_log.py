@@ -15,6 +15,7 @@ skipped on read, never an error.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -82,6 +83,40 @@ def format_sent_line(
         entry["device"] = device
     entry["line"] = one_line
     return json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
+
+
+#: A well-formed entry id: exactly 16 lowercase hex characters. Callers
+#: that accept an id from the outside must ``ID_PATTERN.fullmatch`` it —
+#: never ``match``/``$``, which would let a trailing newline through.
+ID_PATTERN = re.compile(r"[0-9a-f]{16}")
+
+
+class SentLogError(Exception):
+    """A sent-log mutation could not be completed (I/O failure).
+
+    Distinct from "entry not found": the caller must report a storage
+    failure honestly instead of pretending the entry never existed."""
+
+
+def entry_id(pane_id: object, ts: object, line: object) -> str:
+    """Stable id of one stored row: first 16 hex of sha256 over the
+    canonical encoding of ``[pane_id, ts, line]``.
+
+    ``line`` is the STORED text (masked BEFORE it was written, C1), so
+    the digest is one-way and carries no raw secret. The encoding is a
+    compact ASCII JSON array: every field is quoted/escaped, so no
+    choice of field values can shift a boundary and forge another row's
+    id. Rows identical in pane, timestamp and text share an id on
+    purpose (no persisted ids, no migration); delete removes one of
+    them. Pure and deterministic across reads and restarts (P132-06)."""
+    canonical = json.dumps(
+        [pane_id, ts, line], ensure_ascii=True, separators=(",", ":")
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def _row_id(entry: dict) -> str:
+    return entry_id(entry.get("pane_id"), entry.get("ts"), entry["line"])
 
 
 class SentLog:
@@ -286,6 +321,9 @@ class SentLog:
                         continue  # corrupt or malformed: skipped, never fatal
                     if pane_id is not None and entry.get("pane_id") != pane_id:
                         continue
+                    # Additive, never persisted: GET and DELETE derive it
+                    # from the same STORED fields (before the re-mask).
+                    entry["id"] = _row_id(entry)
                     entry["line"] = mask_text(entry["line"])
                     rows.append(entry)
             return rows[-limit:][::-1]
@@ -330,3 +368,89 @@ class SentLog:
         except Exception as exc:
             logger.warning("sent log delete failed: %s", exc)
         return removed
+
+    def _replace_file(self, path: Path, data: bytes) -> None:
+        """Durably replaces ``path`` with ``data`` (caller holds the lock).
+
+        0600 temp in the same directory, fsynced BEFORE ``os.replace`` so
+        a crash can never leave the log pointing at unwritten data; the
+        directory is fsynced after (best effort). On any failure the
+        temp is removed and the original file is untouched."""
+        tmp = Path(str(path) + ".entry.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            try:
+                os.fchmod(fd, 0o600)  # a leftover temp may have been looser
+                view = memoryview(data)
+                while view:
+                    view = view[os.write(fd, view):]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        try:
+            dir_fd = os.open(path.parent, os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            os.fsync(dir_fd)
+        except OSError:
+            pass  # the rename already happened; durability is best effort
+        finally:
+            os.close(dir_fd)
+
+    def delete_entry(self, entry_id_: str, pane_id: Optional[str] = None) -> bool:
+        """Forgets exactly ONE entry by its ``id``; True when it was removed.
+
+        Rows sharing an id (identical pane, timestamp and text) are
+        indistinguishable, so the FIRST match in read order (newest
+        generation, newest row first) goes and the others stay. ``pane_id``,
+        when given, must also match the row's pane. Every other byte of the
+        file — blank lines, corrupt rows, the final newline — is preserved
+        exactly. The read-modify-write runs under the write lock and lands
+        atomically (see ``_replace_file``). False means "not found" and the
+        files are untouched; an I/O failure raises ``SentLogError`` so the
+        caller never mistakes a broken log for a missing entry."""
+        try:
+            with self._lock:
+                for path in (self._path, self._generation(1)):
+                    if not path.exists():
+                        continue
+                    data = path.read_bytes()
+                    # Newline-terminated segments, concatenation == data.
+                    segments = re.findall(rb"[^\n]*\n|[^\n]+", data)
+                    hit = self._find_segment(segments, entry_id_, pane_id)
+                    if hit is None:
+                        continue
+                    del segments[hit]
+                    self._replace_file(path, b"".join(segments))
+                    self._bytes = None  # size is fiction until the next stat
+                    return True
+        except Exception as exc:
+            logger.warning("sent log entry delete failed: %s", exc)
+            raise SentLogError("sent log entry delete failed") from exc
+        return False
+
+    def _find_segment(
+        self, segments: List[bytes], entry_id_: str, pane_id: Optional[str]
+    ) -> Optional[int]:
+        for index in range(len(segments) - 1, -1, -1):
+            try:
+                text = segments[index].decode("utf-8")
+            except UnicodeDecodeError:
+                continue  # junk row: never a target, always preserved
+            if not text.strip():
+                continue
+            entry = self._parse_row(text)
+            if entry is None or _row_id(entry) != entry_id_:
+                continue
+            if pane_id is not None and entry.get("pane_id") != pane_id:
+                continue
+            return index
+        return None

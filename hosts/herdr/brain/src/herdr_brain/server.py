@@ -94,7 +94,7 @@ from .sdk import register_sdk_surface
 from .secrets_mask import mask_text
 from .send_tracking import TRACKED_OUTCOMES, SendTracker
 from .send_receipts import SendReceiptStore
-from .sent_log import SentLog
+from .sent_log import ID_PATTERN, SentLog, SentLogError
 from .support_report import build_support_report
 from .spoken_lexicon import (
     DEFAULT_LOCALE,
@@ -4932,6 +4932,48 @@ def create_app(
             "detail": {"removed": removed},
         })
         return {"ok": True, "removed": removed}
+
+    @app.delete("/sent/entry")
+    def sent_entry_delete(
+        request: Request,
+        id: str = Query(default="", max_length=64),
+        pane_id: Optional[str] = Query(
+            default=None, max_length=MAX_SESSION_ID_CHARS
+        ),
+    ) -> dict:
+        """Forgets ONE sent-log entry by the ``id`` ``GET /sent`` returned.
+
+        The id must be exactly 16 lowercase hex characters BEFORE it is
+        used for anything — a blank, malformed or oversized id is a 400/422
+        that never reaches the log or the audit trail, so arbitrary
+        request text cannot be written into either. A well-formed id
+        that matches nothing (or sits outside the optional ``pane_id``
+        scope) is an honest 404 that leaves the log untouched; a storage
+        failure is a 500, never a fake 404. Audited as
+        ``sent.entry.delete`` with the id and the outcome only — never
+        the line text (P132-06)."""
+        if not ID_PATTERN.fullmatch(id):
+            raise HTTPException(status_code=400, detail="id invalido")
+        try:
+            deleted = sent_log.delete_entry(id, pane_id=pane_id)
+        except SentLogError:
+            outcome = "error"
+        else:
+            outcome = "deleted" if deleted else "not_found"
+        audit_log.record({
+            "action": "sent.entry.delete",
+            "device": audit_device(request),
+            "detail": {"entry_id": id, "outcome": outcome},
+        })
+        if outcome == "error":
+            raise HTTPException(
+                status_code=500, detail="no se pudo borrar la entrada"
+            )
+        if outcome == "not_found":
+            raise HTTPException(
+                status_code=404, detail="entrada no encontrada"
+            )
+        return {"ok": True, "deleted": True, "id": id}
 
     # ── Support report (POST-13 Fase A, doc 13 §12) ─────────────────────
     #

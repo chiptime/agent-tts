@@ -296,6 +296,9 @@ _WRITE_RULES = (
     # POST-14: wiping the sent-line log (GET /sent stays a read,
     # device-gated once pairing is enforced like every other read).
     ("DELETE", re.compile(r"^/sent$")),
+    # P132-06: forgetting ONE sent-log entry by its stable id — the same
+    # mutation class as the wipe, so the same write + device gates.
+    ("DELETE", re.compile(r"^/sent/entry$")),
     # PC-04 (doc 01 L12): starting or ending a call mutates state — the
     # per-call history record (start_call/finalize) and the server-side
     # active-call holder — so both routes take the write gate (write

@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import errno
 import json
+import re
 import shlex
 import stat
+import time
 from pathlib import Path
 
 import herdr_brain.sent_log as sent_log_module
@@ -260,6 +262,335 @@ class TestSentLogDelete:
             if line.strip()
         )
         assert log.delete() == on_disk
+
+
+class TestSentLogEntryId:
+    """P132-06 S1: a stable, text-free ``id`` on every read entry."""
+
+    def test_every_entry_carries_a_16_hex_id(self, tmp_path):
+        log = make_log(tmp_path)
+        log.record("reply", "w1:p2", None, "hola")
+        (entry,) = log.read()
+        assert re.fullmatch(r"[0-9a-f]{16}", entry["id"])
+
+    def test_id_is_stable_across_reads_and_reloads(self, tmp_path):
+        log = make_log(tmp_path)
+        log.record("reply", "w1:p2", None, "uno")
+        log.record("reply", "w1:p3", "phone", "dos")
+        first = [row["id"] for row in log.read()]
+        assert first == [row["id"] for row in log.read()]
+        reopened = SentLog(tmp_path / STATE_KEY / "sent.jsonl")
+        assert first == [row["id"] for row in reopened.read()]
+
+    def test_id_never_contains_the_line_or_a_secret(self, tmp_path):
+        log = make_log(tmp_path)
+        log.record("reply", "w1:p2", None, f"token {PROVIDER_KEY}")
+        (entry,) = log.read()
+        assert PROVIDER_KEY not in entry["id"]
+        assert "token" not in entry["id"]
+
+    def test_same_line_twice_yields_distinct_ids(self, tmp_path):
+        now = [time.time()]
+
+        def clock() -> float:
+            now[0] += 1.0  # every row gets its own timestamp
+            return now[0]
+
+        log = make_log(tmp_path, clock=clock)
+        log.record("reply", "w1:p2", None, "igual")
+        log.record("reply", "w1:p2", None, "igual")
+        ids = [row["id"] for row in log.read()]
+        assert len(set(ids)) == 2
+
+    def test_existing_fields_are_untouched_by_the_id(self, tmp_path):
+        log = make_log(tmp_path)
+        log.record("reply", "w1:p2", "phone", "hola")
+        (entry,) = log.read()
+        stored = entries(tmp_path)[0]
+        assert {k: v for k, v in entry.items() if k != "id"} == stored
+        assert "id" not in stored  # additive on read, never persisted
+
+
+class TestSentLogDeleteEntry:
+    def test_deletes_only_the_matching_entry(self, tmp_path):
+        log = make_log(tmp_path)
+        log.record("reply", "w1:p2", None, "keep a")
+        log.record("reply", "w1:p2", None, "forget me")
+        log.record("reply", "w1:p3", None, "keep b")
+        target = next(r for r in log.read() if r["line"] == "forget me")
+        assert log.delete_entry(target["id"]) is True
+        assert sorted(r["line"] for r in log.read()) == ["keep a", "keep b"]
+        reopened = SentLog(tmp_path / STATE_KEY / "sent.jsonl")
+        assert sorted(r["line"] for r in reopened.read()) == ["keep a", "keep b"]
+
+    def test_unknown_id_returns_false_and_leaves_bytes_identical(self, tmp_path):
+        log = make_log(tmp_path)
+        log.record("reply", "w1:p2", None, "a")
+        before = raw_text(tmp_path)
+        assert log.delete_entry("0123456789abcdef") is False
+        assert raw_text(tmp_path) == before
+
+    def test_pane_scope_must_match_the_entry(self, tmp_path):
+        log = make_log(tmp_path)
+        log.record("reply", "w1:p2", None, "a")
+        (row,) = log.read()
+        assert log.delete_entry(row["id"], pane_id="w1:p9") is False
+        assert len(log.read()) == 1
+        assert log.delete_entry(row["id"], pane_id="w1:p2") is True
+        assert log.read() == []
+
+    def test_finds_entries_in_the_rotated_generation(self, tmp_path):
+        log = make_log(tmp_path, max_bytes=300)
+        for index in range(5):
+            log.record("reply", "w1:p2", None, f"line {index} " + "z" * 60)
+        older = tmp_path / STATE_KEY / "sent.jsonl.1"
+        assert older.exists()
+        rows = log.read()
+        oldest = rows[-1]
+        assert log.delete_entry(oldest["id"]) is True
+        assert oldest["id"] not in [r["id"] for r in log.read()]
+        assert len(log.read()) == len(rows) - 1
+
+    def test_rewrite_keeps_0600_and_leaves_no_tmp(self, tmp_path):
+        log = make_log(tmp_path)
+        log.record("reply", "w1:p2", None, "a")
+        log.record("reply", "w1:p2", None, "b")
+        (newest, _older) = log.read()
+        assert log.delete_entry(newest["id"]) is True
+        path = tmp_path / STATE_KEY / "sent.jsonl"
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert not list(path.parent.glob("*.tmp"))
+
+    def test_never_raises_on_a_broken_log(self, tmp_path):
+        log = make_log(tmp_path)
+        assert log.delete_entry("0123456789abcdef") is False  # no file at all
+
+
+def write_rows(tmp_path: Path, payload: str) -> Path:
+    """Seeds ``sent.jsonl`` verbatim (blank lines and junk included)."""
+    path = tmp_path / STATE_KEY / "sent.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(payload, encoding="utf-8")
+    return path
+
+
+def stored_row(ts: str, pane: object, line: str, **extra: object) -> str:
+    row = {"ts": ts, "kind": "reply", "pane_id": pane, **extra, "line": line}
+    return json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+
+
+TS = "2026-12-19T10:00:00+00:00"
+
+
+class TestEntryIdEncoding:
+    """P132-06 clarification: id = sha256-16 of the canonical (JSON)
+    encoding of pane_id, ts and the stored masked text."""
+
+    def test_is_the_sha256_16_of_the_json_array_encoding(self):
+        import hashlib
+
+        canonical = json.dumps(
+            ["w1:p2", TS, "hola"], ensure_ascii=True, separators=(",", ":")
+        )
+        expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+        assert sent_log_module.entry_id("w1:p2", TS, "hola") == expected
+
+    def test_field_boundaries_cannot_be_forged(self):
+        # Naive "|"-joins (or plain concatenation) collide on every pair.
+        variants = [
+            ("a|b", "c", "d"),
+            ("a", "b|c", "d"),
+            ("a", "b", "c|d"),
+            ("ab", "c", "d"),
+            ("a", "bc", "d"),
+            ("a", "b", "cd"),
+            ("a", "b", 'c","d'),
+            ("a", 'b","c', "d"),
+            (None, "b", "c"),
+            ("None", "b", "c"),
+            ("null", "b", "c"),
+            ("", "b", "c"),
+        ]
+        ids = [sent_log_module.entry_id(*v) for v in variants]
+        assert len(set(ids)) == len(variants)
+
+    def test_read_ids_follow_the_encoding_of_the_stored_fields(self, tmp_path):
+        write_rows(tmp_path, stored_row(TS, "w1:p2", "hola", device="x") + "\n")
+        (entry,) = make_log(tmp_path).read()
+        assert entry["id"] == sent_log_module.entry_id("w1:p2", TS, "hola")
+
+
+class TestSentLogDuplicatesAndPreservation:
+    def test_identical_rows_share_an_id_and_delete_removes_exactly_one(
+        self, tmp_path
+    ):
+        row = stored_row(TS, "w1:p2", "igual")
+        other = stored_row(TS, "w1:p3", "otro")
+        path = write_rows(tmp_path, f"{row}\n{other}\n{row}\n")
+        log = make_log(tmp_path)
+        ids = [e["id"] for e in log.read()]
+        assert ids[0] == ids[2] and ids[1] != ids[0]
+        assert log.delete_entry(ids[0]) is True
+        assert path.read_text(encoding="utf-8") == f"{row}\n{other}\n"
+        assert log.delete_entry(ids[0]) is True
+        assert path.read_text(encoding="utf-8") == f"{other}\n"
+        assert log.delete_entry(ids[0]) is False
+
+    def test_delete_keeps_every_unaffected_byte(self, tmp_path):
+        keep_a = stored_row(TS, "w1:p2", "a")
+        target = stored_row(TS, "w1:p2", "forget")
+        keep_b = stored_row(TS, "w1:p3", "b")
+        corrupt = '{"ts": "broken'
+        payload = f"\n{keep_a}\n\n{corrupt}\n{target}\n   \n{keep_b}\n"
+        path = write_rows(tmp_path, payload)
+        entry_id = sent_log_module.entry_id("w1:p2", TS, "forget")
+        assert make_log(tmp_path).delete_entry(entry_id) is True
+        assert path.read_text(encoding="utf-8") == (
+            f"\n{keep_a}\n\n{corrupt}\n   \n{keep_b}\n"
+        )
+
+    def test_delete_of_an_unterminated_last_row_keeps_the_rest(self, tmp_path):
+        keep = stored_row(TS, "w1:p2", "keep")
+        target = stored_row(TS, "w1:p2", "last")
+        path = write_rows(tmp_path, f"{keep}\n{target}")
+        entry_id = sent_log_module.entry_id("w1:p2", TS, "last")
+        assert make_log(tmp_path).delete_entry(entry_id) is True
+        assert path.read_text(encoding="utf-8") == f"{keep}\n"
+
+    def test_corrupt_row_is_never_a_delete_target(self, tmp_path):
+        corrupt = '{"ts":"x","pane_id":"w1:p2","line":'
+        path = write_rows(tmp_path, corrupt + "\n")
+        before = path.read_bytes()
+        log = make_log(tmp_path)
+        assert log.delete_entry("0123456789abcdef") is False
+        assert path.read_bytes() == before
+
+    def test_not_found_does_not_touch_the_file(self, tmp_path):
+        path = write_rows(tmp_path, f"\n{stored_row(TS, 'w1:p2', 'a')}\n\n")
+        before = (path.read_bytes(), path.stat().st_mtime_ns)
+        assert make_log(tmp_path).delete_entry("0123456789abcdef") is False
+        assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+class TestSentLogDeleteDurability:
+    def _seed(self, tmp_path):
+        keep = stored_row(TS, "w1:p2", "keep")
+        target = stored_row(TS, "w1:p2", "forget")
+        path = write_rows(tmp_path, f"{keep}\n{target}\n")
+        return path, sent_log_module.entry_id("w1:p2", TS, "forget")
+
+    def test_temp_is_fsynced_before_it_replaces_the_log(
+        self, tmp_path, monkeypatch
+    ):
+        path, entry_id = self._seed(tmp_path)
+        events: list = []
+        real_fsync, real_replace = sent_log_module.os.fsync, (
+            sent_log_module.os.replace
+        )
+
+        def spy_fsync(fd):
+            events.append(("fsync", Path(f"/proc/self/fd/{fd}").resolve()))
+            return real_fsync(fd)
+
+        def spy_replace(src, dst):
+            src_path = Path(src)
+            events.append((
+                "replace", src_path, Path(dst),
+                stat.S_IMODE(src_path.stat().st_mode),
+                src_path.read_bytes(),
+            ))
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(sent_log_module.os, "fsync", spy_fsync)
+        monkeypatch.setattr(sent_log_module.os, "replace", spy_replace)
+        assert make_log(tmp_path).delete_entry(entry_id) is True
+        kinds = [e[0] for e in events]
+        replace_at = kinds.index("replace")
+        assert "fsync" in kinds[:replace_at]  # temp data durable first
+        _tag, tmp, dst, mode, content = events[replace_at]
+        assert dst == path and tmp != path
+        assert mode == 0o600
+        assert content == (stored_row(TS, "w1:p2", "keep") + "\n").encode()
+        assert events[0][1] == tmp.resolve()  # the first fsync is the temp's
+
+    def test_fsync_failure_is_reported_and_the_log_stays_intact(
+        self, tmp_path, monkeypatch
+    ):
+        path, entry_id = self._seed(tmp_path)
+        before = path.read_bytes()
+
+        def boom(_fd):
+            raise OSError(errno.EIO, "disk on fire")
+
+        monkeypatch.setattr(sent_log_module.os, "fsync", boom)
+        try:
+            make_log(tmp_path).delete_entry(entry_id)
+        except sent_log_module.SentLogError:
+            pass
+        else:
+            raise AssertionError("an fsync failure must not read as success")
+        assert path.read_bytes() == before
+        assert not list(path.parent.glob("*.tmp"))
+
+    def test_replace_failure_is_reported_and_leaves_no_tmp(
+        self, tmp_path, monkeypatch
+    ):
+        path, entry_id = self._seed(tmp_path)
+        before = path.read_bytes()
+
+        def boom(_src, _dst):
+            raise OSError(errno.EACCES, "denied")
+
+        monkeypatch.setattr(sent_log_module.os, "replace", boom)
+        try:
+            make_log(tmp_path).delete_entry(entry_id)
+        except sent_log_module.SentLogError:
+            pass
+        else:
+            raise AssertionError("a replace failure must not read as success")
+        assert path.read_bytes() == before
+        assert not list(path.parent.glob("*.tmp"))
+
+    def test_unreadable_log_is_reported_not_not_found(
+        self, tmp_path, monkeypatch
+    ):
+        self._seed(tmp_path)
+
+        def boom(_self):
+            raise OSError(errno.EACCES, "denied")
+
+        monkeypatch.setattr(Path, "read_bytes", boom)
+        try:
+            make_log(tmp_path).delete_entry("0123456789abcdef")
+        except sent_log_module.SentLogError:
+            pass
+        else:
+            raise AssertionError("an unreadable log is not a clean 404")
+
+    def test_non_utf8_junk_row_is_preserved_byte_for_byte(self, tmp_path):
+        keep = stored_row(TS, "w1:p2", "keep")
+        target = stored_row(TS, "w1:p2", "forget")
+        path = write_rows(tmp_path, "")
+        path.write_bytes(
+            b"\xff\xfe junk\n" + target.encode() + b"\n" + keep.encode() + b"\n"
+        )
+        entry_id = sent_log_module.entry_id("w1:p2", TS, "forget")
+        assert make_log(tmp_path).delete_entry(entry_id) is True
+        assert path.read_bytes() == b"\xff\xfe junk\n" + keep.encode() + b"\n"
+
+    def test_writes_are_serialized_behind_the_lock(self, tmp_path):
+        path, entry_id = self._seed(tmp_path)
+        log = make_log(tmp_path)
+        observed: list = []
+        real = log._replace_file
+
+        def spy(*args, **kwargs):
+            observed.append(log._lock.locked())
+            return real(*args, **kwargs)
+
+        log._replace_file = spy
+        assert log.delete_entry(entry_id) is True
+        assert observed == [True]
 
 
 # ── HTTP surface ─────────────────────────────────────────────────────────────
@@ -714,3 +1045,233 @@ class TestSentRoutes:
             "/sent", headers={"Authorization": f"Bearer {token}"}
         ).json()
         assert body["entries"][0]["device"] == "phone"
+
+
+class TestSentEntryRoutes:
+    """P132-06: ``id`` on GET /sent and ``DELETE /sent/entry``."""
+
+    def _seed(self, client):
+        client.post("/pane/keys", json={"pane_id": "w1:p2", "keys": ["enter"]})
+        client.post("/pane/keys", json={"pane_id": "w1:p3", "keys": ["enter"]})
+
+    def test_get_adds_a_stable_id_and_keeps_every_legacy_field(
+        self, tmp_path, monkeypatch
+    ):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        self._seed(client)
+        first = client.get("/sent").json()
+        second = client.get("/sent").json()
+        assert set(first) == {"pane_id", "entries"}
+        assert [e["id"] for e in first["entries"]] == [
+            e["id"] for e in second["entries"]
+        ]
+        for entry in first["entries"]:
+            assert re.fullmatch(r"[0-9a-f]{16}", entry["id"])
+            assert {"ts", "kind", "pane_id", "line"} <= set(entry)
+
+    def test_delete_entry_removes_only_that_row_and_audits(
+        self, tmp_path, monkeypatch
+    ):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        self._seed(client)
+        target = next(
+            e for e in client.get("/sent").json()["entries"]
+            if e["pane_id"] == "w1:p2"
+        )
+        resp = client.delete("/sent/entry", params={"id": target["id"]})
+        assert resp.status_code == 200
+        assert resp.json() == {"ok": True, "deleted": True, "id": target["id"]}
+        assert [e["pane_id"] for e in sent_entries(tmp_path)] == ["w1:p3"]
+        lines = [
+            l for l in audit_lines(tmp_path) if l["action"] == "sent.entry.delete"
+        ]
+        assert len(lines) == 1
+        assert lines[0]["detail"]["entry_id"] == target["id"]
+        assert lines[0]["detail"] == {
+            "entry_id": target["id"], "outcome": "deleted",
+        }
+        assert target["line"] not in json.dumps(lines[0])
+
+    def test_delete_entry_audit_carries_the_device_identity(
+        self, tmp_path, monkeypatch
+    ):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        minted = pairing.PairingStore(tmp_path / STATE_KEY).mint()
+        token = client.post(
+            "/pair", json={"code": minted["code"], "label": "phone"}
+        ).json()["token"]
+        auth = {"Authorization": f"Bearer {token}"}
+        client.post(
+            "/pane/keys", json={"pane_id": "w1:p2", "keys": ["enter"]},
+            headers=auth,
+        )
+        entry = client.get("/sent", headers=auth).json()["entries"][0]
+        resp = client.delete(
+            "/sent/entry", params={"id": entry["id"]}, headers=auth
+        )
+        assert resp.status_code == 200
+        line = next(
+            l for l in audit_lines(tmp_path) if l["action"] == "sent.entry.delete"
+        )
+        assert line["device"] == "phone"
+
+    def test_unknown_id_is_404_and_the_file_is_byte_identical(
+        self, tmp_path, monkeypatch
+    ):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        self._seed(client)
+        before = raw_text(tmp_path)
+        resp = client.delete("/sent/entry", params={"id": "0123456789abcdef"})
+        assert resp.status_code == 404
+        assert raw_text(tmp_path) == before
+
+    def test_missing_or_blank_id_is_rejected(self, tmp_path, monkeypatch):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        self._seed(client)
+        before = raw_text(tmp_path)
+        assert client.delete("/sent/entry").status_code in (400, 422)
+        assert client.delete("/sent/entry", params={"id": ""}).status_code in (
+            400, 422,
+        )
+        assert client.delete("/sent/entry", params={"id": "  "}).status_code in (
+            400, 422,
+        )
+        assert raw_text(tmp_path) == before
+
+    def test_pane_scope_mismatch_is_404(self, tmp_path, monkeypatch):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        self._seed(client)
+        target = next(
+            e for e in client.get("/sent").json()["entries"]
+            if e["pane_id"] == "w1:p2"
+        )
+        resp = client.delete(
+            "/sent/entry", params={"id": target["id"], "pane_id": "w1:p3"}
+        )
+        assert resp.status_code == 404
+        assert len(sent_entries(tmp_path)) == 2
+
+    def test_requires_the_write_gate(self, tmp_path, monkeypatch):
+        client, _tools = make_client(
+            tmp_path, monkeypatch, allow_any_host=False
+        )
+        resp = client.delete("/sent/entry", params={"id": "0123456789abcdef"})
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == access.HOST_NOT_ALLOWED
+
+    def test_remote_host_without_origin_is_refused(self, tmp_path, monkeypatch):
+        client, _tools = make_client(
+            tmp_path, monkeypatch, allow_any_host=False
+        )
+        resp = client.delete(
+            "/sent/entry", params={"id": "0123456789abcdef"},
+            headers={"host": "node.tail1234.ts.net"},
+        )
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == access.ORIGIN_REQUIRED
+
+    def test_unpaired_device_is_refused_once_pairing_is_enforced(
+        self, tmp_path, monkeypatch
+    ):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        minted = pairing.PairingStore(tmp_path / STATE_KEY).mint()
+        token = client.post(
+            "/pair", json={"code": minted["code"], "label": "phone"}
+        ).json()["token"]
+        client.post(
+            "/pane/keys", json={"pane_id": "w1:p2", "keys": ["enter"]},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        entry = sent_entries(tmp_path)[0]
+        assert entry
+        resp = client.delete("/sent/entry", params={"id": "0123456789abcdef"})
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == access.DEVICE_NOT_PAIRED
+        assert len(sent_entries(tmp_path)) == 1
+
+    def test_wipe_route_is_unchanged(self, tmp_path, monkeypatch):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        self._seed(client)
+        assert client.delete("/sent").json() == {"ok": True, "removed": 2}
+
+    def test_duplicate_rows_delete_one_per_request(self, tmp_path, monkeypatch):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        row = stored_row(TS, "w1:p2", "igual")
+        path = write_rows(tmp_path, f"{row}\n{row}\n")
+        entry_id = sent_log_module.entry_id("w1:p2", TS, "igual")
+        assert [e["id"] for e in client.get("/sent").json()["entries"]] == [
+            entry_id, entry_id,
+        ]
+        assert client.delete(
+            "/sent/entry", params={"id": entry_id}
+        ).status_code == 200
+        assert path.read_text(encoding="utf-8") == f"{row}\n"
+        assert client.delete(
+            "/sent/entry", params={"id": entry_id}
+        ).status_code == 200
+        assert path.read_text(encoding="utf-8") == ""
+        assert client.delete(
+            "/sent/entry", params={"id": entry_id}
+        ).status_code == 404
+
+    def test_malformed_ids_are_400_and_never_reach_the_audit(
+        self, tmp_path, monkeypatch
+    ):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        self._seed(client)
+        before = raw_text(tmp_path)
+        bad_ids = [
+            "0123456789ABCDEF",        # upper-case hex
+            "0123456789abcde",         # 15 chars
+            "0123456789abcdef0",       # 17 chars
+            "0123456789abcdeg",        # non-hex
+            "0123456789abcdef\n",      # trailing newline ($ would accept it)
+            " 0123456789abcdef",       # surrounding whitespace is not trimmed
+            "../../etc/passwd",
+            "abc\nINJECTED-AUDIT-LINE",
+            "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668"
+            "\u0669\u0660abcdef",    # non-ASCII digits
+        ]
+        for bad in bad_ids:
+            resp = client.delete("/sent/entry", params={"id": bad})
+            assert resp.status_code == 400, bad
+        assert raw_text(tmp_path) == before
+        audit = "\n".join(json.dumps(l) for l in audit_lines(tmp_path))
+        assert "sent.entry.delete" not in audit
+        assert "INJECTED" not in audit and "passwd" not in audit
+
+    def test_not_found_audits_outcome_and_id_only(self, tmp_path, monkeypatch):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        self._seed(client)
+        assert client.delete(
+            "/sent/entry", params={"id": "0123456789abcdef", "pane_id": "arbitrary-sent-text"}
+        ).status_code == 404
+        (line,) = [
+            l for l in audit_lines(tmp_path) if l["action"] == "sent.entry.delete"
+        ]
+        assert line["detail"] == {
+            "entry_id": "0123456789abcdef", "outcome": "not_found",
+        }
+        assert "arbitrary-sent-text" not in json.dumps(line)
+
+    def test_storage_failure_is_a_500_not_a_404_and_is_audited(
+        self, tmp_path, monkeypatch
+    ):
+        client, _tools = make_client(tmp_path, monkeypatch)
+        self._seed(client)
+        before = raw_text(tmp_path)
+        target = client.get("/sent").json()["entries"][0]
+
+        def boom(_fd):
+            raise OSError(errno.EIO, "disk on fire")
+
+        monkeypatch.setattr(sent_log_module.os, "fsync", boom)
+        resp = client.delete("/sent/entry", params={"id": target["id"]})
+        assert resp.status_code == 500
+        assert "disk on fire" not in resp.text
+        assert raw_text(tmp_path) == before
+        (line,) = [
+            l for l in audit_lines(tmp_path) if l["action"] == "sent.entry.delete"
+        ]
+        assert line["detail"] == {"entry_id": target["id"], "outcome": "error"}
+        assert target["line"] not in json.dumps(line)
