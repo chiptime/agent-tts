@@ -571,6 +571,11 @@ _VERSIONED_REFS = (
     # stale cached copy is not fatal — but the grouping must not silently
     # disappear behind a cached index.
     ('src="/herd-group.js"', 'src="/herd-group.js?v={v}"'),
+    # P132-23 / P132-39: pure static modules on disk, versioned ahead of
+    # their index.html wiring (P132-24 / P132-41) so Carril S stays disjoint
+    # from server.py while PN-42 stamps every <script src> automatically.
+    ('src="/diff-model.js"', 'src="/diff-model.js?v={v}"'),
+    ('src="/pathlinks.js"', 'src="/pathlinks.js?v={v}"'),
     # L55: every shell asset must carry the build stamp. A bare ref is
     # cached cache-first by sw.js under a stable URL, so a page still
     # controlled by the previous worker serves the OLD helper next to the
