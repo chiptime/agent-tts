@@ -28,7 +28,7 @@ Allowed edit surface: `src/herdr_brain/uploads.py` (NEW), `tests/test_uploads.py
 | T4 | S5 (`sweep_expired_uploads`, injectable clock, symlink/missing-dir safety) | inline | done | be8b2522 |
 | T5 | S6 (RED observed → GREEN, full unit/API suite in SANDBOX) | inline | done | be8b2522 |
 | T6 | S1+S2 verifier blockers B1-B4 (BOM-svg bypass, check-before-append, strict content-length, sync iterable async) | inline | done | 0eab2b6d |
-| T7 | S2 verifier-v2 evasions (DOCTYPE internal subset, >8 KiB padding) | inline | done | (T7 commit) |
+| T7 | S2 verifier-v2 evasions (DOCTYPE internal subset, >8 KiB padding) | inline | done | 91154d93 |
 
 ## Log
 
