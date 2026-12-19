@@ -29,8 +29,17 @@ import subprocess
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
+from .secrets_mask import mask_text
+
 #: Hard cap for a single file read (S1): 64 KB, with a truncation flag.
 MAX_FILE_BYTES = 64 * 1024
+
+#: Upper bound on the text a mask pass runs over (P132-22 S2): the
+#: mask-before-truncate rule needs the pre-truncation text, but a
+#: multi-megabyte file or diff must not balloon regex cost. The window
+#: always covers everything the served caps keep (64 KB / 256 KB), so
+#: every byte that leaves is masked.
+MASK_WINDOW_BYTES = 1024 * 1024
 
 #: Hard caps for the tree walk: a pane workspace can be huge (node_modules
 #: in a monorepo), so the walk stops at these bounds and says so.
@@ -297,6 +306,11 @@ def read_file(cwd: str, rel_path: str, cap: int = MAX_FILE_BYTES) -> dict:
 
     Returns ``{path, size, mtime, truncated, binary, content, error?}``;
     ``content`` is capped at ``cap`` bytes with ``truncated`` saying so.
+    Outbound rule (AGENTS.md): ``content`` passes ``mask_text`` BEFORE
+    the byte cut, so a secret in the kept portion never leaves unmasked —
+    including one straddling the cap, which a truncate-first order would
+    leak cut in half. The mask runs over a bounded window
+    (:data:`MASK_WINDOW_BYTES`) that always covers what the cap keeps.
     """
     root = resolve_pane_root(cwd)
     if root is None:
@@ -347,7 +361,7 @@ def read_file(cwd: str, rel_path: str, cap: int = MAX_FILE_BYTES) -> dict:
                     "error": "binary file: content not served",
                 }
             handle.seek(0)
-            raw = handle.read(cap + 1)
+            raw = handle.read(MASK_WINDOW_BYTES)
     except OSError as exc:
         return {
             "path": rel_path,
@@ -356,8 +370,14 @@ def read_file(cwd: str, rel_path: str, cap: int = MAX_FILE_BYTES) -> dict:
             "error": f"read failed: {exc}",
         }
     truncated = len(raw) > cap
-    if truncated:
-        raw = raw[:cap]
+    text = raw.decode("utf-8", errors="replace")
+    masked = mask_text(text)
+    # Byte-truncate the masked text (the cap is a byte bound, as before):
+    # a multi-byte character cut mid-sequence degrades to the same
+    # replacement character the old byte slice produced.
+    content = masked.encode("utf-8", errors="replace")[:cap].decode(
+        "utf-8", errors="replace"
+    )
     return {
         "path": rel_path,
         "available": True,
@@ -365,7 +385,7 @@ def read_file(cwd: str, rel_path: str, cap: int = MAX_FILE_BYTES) -> dict:
         "mtime": stat.st_mtime,
         "binary": False,
         "truncated": truncated,
-        "content": raw.decode("utf-8", errors="replace"),
+        "content": content,
         "error": None,
     }
 
@@ -495,10 +515,16 @@ def git_changes(
         return _git_failure(root, exc, entries=entries, commits=commits)
     if diff.returncode == 0:
         if len(diff.stdout) > DIFF_MAX_BYTES:
-            diff_text = diff.stdout[:DIFF_MAX_BYTES]
             truncated = True
-        else:
-            diff_text = diff.stdout
+        # Outbound rule (AGENTS.md): mask BEFORE truncating, so a secret
+        # in the kept portion — including a multiline PEM over the joined
+        # diff — never leaves unmasked. The mask window is bounded
+        # (:data:`MASK_WINDOW_BYTES`) and always covers what the cap
+        # keeps; the truncated flag still reflects the full git output.
+        window = diff.stdout[:MASK_WINDOW_BYTES]
+        diff_text = mask_text(window).encode("utf-8", errors="replace")[
+            :DIFF_MAX_BYTES
+        ].decode("utf-8", errors="replace")
     return {
         "cwd": str(root),
         "available": True,
@@ -620,7 +646,8 @@ def search_workspace(
                                 "path": rel_path,
                                 "name": os.path.basename(rel_path),
                                 "line": lineno,
-                                "snippet": snippet.strip()[:140],
+                                # Outbound rule: mask BEFORE the cut.
+                                "snippet": mask_text(snippet.strip())[:140],
                             })
             else:
                 tree = list_tree(str(root))
@@ -645,7 +672,8 @@ def search_workspace(
                                         "path": entry["path"],
                                         "name": os.path.basename(entry["path"]),
                                         "line": idx,
-                                        "snippet": f_line.strip()[:140],
+                                        # Outbound rule: mask BEFORE the cut.
+                                        "snippet": mask_text(f_line.strip())[:140],
                                     })
                                     if len(results) >= cap:
                                         truncated = True
