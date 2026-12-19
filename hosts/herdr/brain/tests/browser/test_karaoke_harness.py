@@ -198,6 +198,11 @@ EXPECTED_DIGESTS = {
     # bar, the section collapse buttons, the .s-section-body wrappers
     # and the ≥1280px 2-column sheet CSS).
     "/": "0d6c21b8e6d19572ba7397d2fec1f92b400878b87a77d4b22ed75b5e7f325c78",
+    # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
+    # static/ before their wiring units (P132-24 / P132-41); pinned here
+    # because test_real_app_with_isolated_media checks every file on disk.
+    "/diff-model.js": "dcc202d78c75cc83f2154e8aef42363e5a4947a95f465203df2f7da6e845d65f",
+    "/pathlinks.js": "2ba88bb13f7291ed9f99f6f271bb9270febe00371ece6b4cb62e492313455c00",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a

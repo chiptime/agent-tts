@@ -36,6 +36,8 @@ PWA_STATIC_NAMES = (
     "herd-sheet.js",  # PN-22: the conversation sheet + herd render + rail + spaces
     "call-engine.js",  # PN-22: the live call engine (state machine, voice engines, audio queue)
     "stream-uplink.js", "stream-worklet.js",
+    "diff-model.js",  # P132-23: pure vanilla diff model (wired in P132-24)
+    "pathlinks.js",   # P132-39: pure file-path detector (wired in P132-41)
 )
 
 
