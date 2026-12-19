@@ -163,6 +163,7 @@ from .loadmon import LoadMonitor
 from .themes import BUILTIN_IDS, MAX_FILE_BYTES, ThemeStore, ThemeValidationError
 from .tts_daemon import DAEMON_UP, DaemonWatcher, daemon_status
 from .walky import (
+    LIST_DEFAULT_LIMIT,
     MessageNotFound as MsgNotFound,
     StoreError as MsgStoreError,
     WalkyRefusal,
@@ -5135,6 +5136,81 @@ def create_app(
             messages = msg_service_.inbox(pane_id)
         except MsgStoreError as exc:
             logger.error("msg inbox refused: %s", exc)
+            raise HTTPException(
+                status_code=500,
+                detail="El registro de mensajes del brain está dañado.",
+            ) from exc
+        return {
+            "pane_id": pane_id,
+            "messages": [m.as_dict() for m in messages],
+        }
+
+    @app.get("/msg/who")
+    def msg_who() -> dict:
+        """The addressable fleet, local first (P132-01).
+
+        ``WalkyService.who()`` (crew-aware through the federated
+        service: local rows, crew peers, ``[host] unreachable``) with
+        ``mask_text`` on every label — the same C1 uniformity the
+        audit previews already carry. A read: device-gated like every
+        read once pairing is enforced, never exempt.
+        """
+        if msg_service_ is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Los mensajes del brain no están disponibles: el registro "
+                    "de mensajes está dañado (revisa el arranque)."
+                ),
+            )
+        try:
+            rows = msg_service_.who()
+        except WalkyRefusal as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "rows": [
+                {
+                    "address": row.address,
+                    "pane_id": row.pane_id,
+                    "harness": row.harness,
+                    "status": row.status,
+                    "label": mask_text(row.label),
+                    "you": row.you,
+                }
+                for row in rows
+            ],
+        }
+
+    @app.get("/msg/pane")
+    def msg_pane(
+        pane_id: str = Query(default="", max_length=MAX_SESSION_ID_CHARS),
+        limit: int = Query(default=LIST_DEFAULT_LIMIT),
+    ) -> dict:
+        """One pane's bidirectional message log, newest first (P132-01).
+
+        The operator's window into the conversation: everything the
+        pane received plus its own agent's sends. Read-only by
+        contract — the pane log never touches the ``read`` field and
+        never saves, so it cannot consume the agent's inbox the way
+        ``GET /msg/inbox`` (the agent's CLI surface, unchanged) does.
+        An unknown pane is an honest empty list, never an error.
+        """
+        if msg_service_ is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Los mensajes del brain no están disponibles: el registro "
+                    "de mensajes está dañado (revisa el arranque)."
+                ),
+            )
+        if not pane_id.strip():
+            raise HTTPException(
+                status_code=422, detail="pane_id es obligatorio"
+            )
+        try:
+            messages = msg_service_.list_for_pane(pane_id, limit)
+        except MsgStoreError as exc:
+            logger.error("msg pane log refused: %s", exc)
             raise HTTPException(
                 status_code=500,
                 detail="El registro de mensajes del brain está dañado.",
