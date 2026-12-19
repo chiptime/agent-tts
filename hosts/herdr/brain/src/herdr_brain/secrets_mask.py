@@ -89,9 +89,13 @@ _URL_CREDS_RE = re.compile(
 #: KEY=value / "key": "value" with a secret-sounding name. Matched in
 #: two steps — key+separator first, then the value — so an ordinary
 #: key whose value happens to CONTAIN a secret never swallows the
-#: region and hides the inner credential.
+#: region and hides the inner credential. The key segment is bounded
+# ({0,64}, like the userinfo bound in _URL_CREDS_RE): secret-sounding
+#: key names are short, and an unbounded run lets ``finditer`` retry a
+#: greedy match from every position of a long word run — a 64 KB
+#: minified line once took 41 s to scan (ReDoS, P132-22).
 _KEY_SEP_RE = re.compile(
-    r"(?P<key>\"?[A-Za-z_][A-Za-z0-9_.\\-]*\"?)(?P<sep>[ \t]*[:=][ \t]*)"
+    r"(?P<key>\"?[A-Za-z_][A-Za-z0-9_.\\-]{0,64}\"?)(?P<sep>[ \t]*[:=][ \t]*)"
 )
 _VALUE_RE = re.compile(
     "(?P<value>\"[^\"\\n]{6,}\"|'[^'\\n]{6,}'|[^\\s\"'(){}\\[\\];,<>&|]{6,})"

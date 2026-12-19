@@ -8,6 +8,8 @@ short values). Every string below is synthetic.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from herdr_brain.secrets_mask import (
@@ -397,3 +399,38 @@ class TestOrdinaryTextUnchanged:
 
     def test_realistic_screen_is_unchanged(self):
         assert mask_text(self.SCREEN) == self.SCREEN
+
+
+class TestAssignmentScanBound:
+    """The assignment scan must stay linear on long word runs (ReDoS
+    bound, P132-22): minified JS and bundler output routinely carry
+    64 KB+ single lines, and an unbounded key regex retries the match
+    from every position — a 64 KB run once took 41 seconds, hanging
+    every seam that masks over the joined payload (file reads, diffs,
+    pane mirrors). Secret-sounding KEY NAMES are short; bounding the
+    key segment keeps every realistic match and the scan linear."""
+
+    def test_minified_single_line_is_bounded_and_unchanged(self):
+        line = "const " + "y" * (64 * 1024) + ";export default x\n"
+        start = time.monotonic()
+        out = mask_text(line)
+        elapsed = time.monotonic() - start
+        assert elapsed < 2.0, f"assignment scan took {elapsed:.2f}s"
+        assert out == line  # no false positive on the plain run
+
+    def test_secret_at_the_end_of_a_long_line_is_still_masked(self):
+        line = "const " + "y" * (64 * 1024) + ';password="hunter2secret"'
+        start = time.monotonic()
+        out = mask_text(line)
+        assert time.monotonic() - start < 2.0
+        assert "hunter2secret" not in out
+        assert out.endswith('password="…[masked]"')
+
+    def test_long_line_with_provider_key_is_still_masked(self):
+        token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        line = "/*" + "z" * (64 * 1024) + f"*/{token}"
+        start = time.monotonic()
+        out = mask_text(line)
+        assert time.monotonic() - start < 2.0
+        assert token not in out
+        assert "ghp_…[masked]" in out
