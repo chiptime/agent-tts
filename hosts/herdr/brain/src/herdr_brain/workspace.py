@@ -421,12 +421,31 @@ def _is_safe_ref(ref: str) -> bool:
     return bool(re.match(r"^[a-zA-Z0-9_.~^/@{}-]+$", ref))
 
 
+def _changes_refusal(cwd_str: str, error: str) -> dict:
+    """The ordinary ``available: False`` payload for a refused changes
+    request: same shape as every git-failure answer, never a raise."""
+    return {
+        "cwd": cwd_str,
+        "available": False,
+        "is_git_repo": False,
+        "entries": [],
+        "commits": [],
+        "diff": None,
+        "truncated": False,
+        "ref": None,
+        "error": error,
+    }
+
+
 def git_changes(
     cwd: str,
     runner: Optional[Callable] = None,
     ref: Optional[str] = None,
+    repo: Optional[str] = None,
+    path: Optional[str] = None,
+    view: Optional[str] = None,
 ) -> dict:
-    """``git status`` + ``git diff`` inside the pane cwd (S1/S2).
+    """``git status`` + ``git diff`` inside the pane cwd (S1/S2/S3).
 
     Runs the git CLI read-only in the pane's workspace: ``--porcelain``
     status entries, then the diff of tracked changes (against HEAD, or
@@ -435,6 +454,23 @@ def git_changes(
     :data:`DIFF_MAX_BYTES` with a ``truncated`` flag; every git failure,
     a non-repo workspace and a timeout are ordinary payloads:
     ``{cwd, available, is_git_repo, entries, commits, diff, truncated, ref, error?}``.
+
+    Additive scoping (S3), all optional:
+
+    - ``repo``: a contained subrepo under the pane cwd (``"."`` is the
+      pane root itself). Shape checks and the shared
+      :func:`_realpath_outside_error` containment run before any git
+      call, so a symlinked repo that escapes the root — or a traversal —
+      answers the ordinary refusal (PN-30/33).
+    - ``path``: serve the diff for ONLY that file (relative to the
+      effective repo cwd, ``--``-separated so a dash-leading name is
+      never option injection); the response carries the echoed
+      ``path``. Status and commits stay whole.
+    - ``view``: only ``"commit"`` is accepted, and it requires ``ref``
+      (the commit's diff); anything else is refused honestly.
+
+    A call with none of the new params keeps the exact legacy payload —
+    existing callers are the contract.
     """
     root = resolve_pane_root(cwd)
     if root is None:
@@ -449,6 +485,38 @@ def git_changes(
             "ref": None,
             "error": "the pane has no readable working directory",
         }
+
+    view_clean = (view or "").strip()
+    if view_clean and view_clean != "commit":
+        return _changes_refusal(str(root), "unsupported view (only commit is served)")
+    if view_clean == "commit" and not (ref and ref.strip()):
+        return _changes_refusal(str(root), "view=commit requires ref")
+
+    repo_clean = (repo or "").strip()
+    if repo_clean in ("", "."):
+        work_root = root
+    else:
+        shape = _containment_error(root, repo_clean)
+        if shape is not None:
+            return _changes_refusal(str(root), shape)
+        escape = _realpath_outside_error(root, repo_clean)
+        if escape is not None:
+            return _changes_refusal(str(root), escape)
+        candidate = (root / repo_clean).resolve()
+        if not candidate.is_dir():
+            return _changes_refusal(
+                str(root), "repository not found or outside workspace"
+            )
+        work_root = candidate
+
+    path_clean = (path or "").strip()
+    pathspec: Optional[str] = None
+    if path_clean:
+        shape = _containment_error(work_root, path_clean)
+        if shape is not None:
+            return _changes_refusal(str(work_root), shape)
+        pathspec = path_clean
+
     run = runner or _runner()
 
     def _git(*args: str) -> subprocess.CompletedProcess:
@@ -457,16 +525,16 @@ def git_changes(
             capture_output=True,
             text=True,
             timeout=GIT_TIMEOUT_S,
-            cwd=str(root),
+            cwd=str(work_root),
         )
 
     try:
         probe = _git("rev-parse", "--is-inside-work-tree")
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return _git_failure(root, exc)
+        return _git_failure(work_root, exc)
     if probe.returncode != 0 or probe.stdout.strip() != "true":
         return {
-            "cwd": str(root),
+            "cwd": str(work_root),
             "available": True,
             "is_git_repo": False,
             "entries": [],
@@ -479,7 +547,7 @@ def git_changes(
     try:
         status = _git("status", "--porcelain")
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return _git_failure(root, exc)
+        return _git_failure(work_root, exc)
     entries: List[Dict[str, str]] = []
     for line in status.stdout.splitlines():
         parsed = _parse_status_line(line)
@@ -507,12 +575,15 @@ def git_changes(
     target_ref = ref if (ref and _is_safe_ref(ref)) else None
     try:
         if target_ref is not None:
-            diff = _git("show", "-m", "--first-parent", target_ref)
+            diff_args = ["show", "-m", "--first-parent", target_ref]
         else:
             head = _git("rev-parse", "--verify", "--quiet", "HEAD")
-            diff = _git("diff", "HEAD") if head.returncode == 0 else _git("diff")
+            diff_args = ["diff", "HEAD"] if head.returncode == 0 else ["diff"]
+        if pathspec is not None:
+            diff_args += ["--", pathspec]
+        diff = _git(*diff_args)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return _git_failure(root, exc, entries=entries, commits=commits)
+        return _git_failure(work_root, exc, entries=entries, commits=commits)
     if diff.returncode == 0:
         if len(diff.stdout) > DIFF_MAX_BYTES:
             truncated = True
@@ -525,8 +596,8 @@ def git_changes(
         diff_text = mask_text(window).encode("utf-8", errors="replace")[
             :DIFF_MAX_BYTES
         ].decode("utf-8", errors="replace")
-    return {
-        "cwd": str(root),
+    result = {
+        "cwd": str(work_root),
         "available": True,
         "is_git_repo": True,
         "entries": entries,
@@ -536,6 +607,9 @@ def git_changes(
         "ref": target_ref,
         "error": None,
     }
+    if pathspec is not None:
+        result["path"] = pathspec
+    return result
 
 
 def _git_failure(

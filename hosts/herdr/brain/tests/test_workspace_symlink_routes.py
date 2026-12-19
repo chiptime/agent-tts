@@ -241,9 +241,13 @@ class TestFocusRouteTakesNoPath:
         path_takers = {
             op for op in ops if "path" in _query_params(openapi, *op)
         }
+        # P132-22 S3: /workspace/changes now also takes `path` (the
+        # per-file diff) — a read scoped to one workspace-relative file,
+        # same containment as tree/file.
         assert path_takers == {
             ("/workspace/tree", "get"),
             ("/workspace/file", "get"),
+            ("/workspace/changes", "get"),
         }
 
 

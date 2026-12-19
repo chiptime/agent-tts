@@ -3165,12 +3165,31 @@ def create_app(
 
     @app.get("/workspace/changes")
     def workspace_changes(
-        pane_id: Optional[str] = None, ref: Optional[str] = None
+        pane_id: Optional[str] = None,
+        ref: Optional[str] = None,
+        repo: Optional[str] = None,
+        path: Optional[str] = None,
+        view: Optional[str] = None,
+        depth: Optional[int] = None,
+        nested: Optional[bool] = None,
     ) -> dict:
-        """``git status`` + ``git diff`` inside one pane's workspace."""
+        """``git status`` + ``git diff`` inside one pane's workspace.
+
+        Additive params (P132-22 S3): ``repo`` scopes git to a contained
+        subrepo (``"."`` is the pane root), ``path`` serves ONLY that
+        file's diff, ``view=commit`` (with ``ref``) serves a commit's
+        diff, and ``nested``/``depth`` control the bounded multi-repo
+        discovery listed under ``repos``. With none of the new params
+        the payload is byte-compatible with the legacy callers (``ref``
+        alone is legacy too).
+        """
         base = _workspace_target(pane_id)
+        new_params = any(
+            value not in (None, "") for value in (repo, path, view)
+        ) or depth is not None or nested is not None
+        include_repos = new_params and nested is not False
         if not base.get("available"):
-            return {
+            payload = {
                 **base,
                 "is_git_repo": False,
                 "entries": [],
@@ -3179,8 +3198,18 @@ def create_app(
                 "truncated": False,
                 "ref": None,
             }
-        payload = workspace.git_changes(base["cwd"], ref=ref)
-        return {**base, **payload}
+            if include_repos:
+                payload["repos"] = []
+            return payload
+        result = workspace.git_changes(
+            base["cwd"], ref=ref, repo=repo, path=path, view=view
+        )
+        if include_repos:
+            result["repos"] = workspace.list_repos(
+                base["cwd"],
+                depth=depth if depth is not None else workspace.DEFAULT_LIST_DEPTH,
+            ).get("repos", [])
+        return {**base, **result}
 
     @app.get("/pane/{pane_id}/mirror")
     def pane_mirror(
