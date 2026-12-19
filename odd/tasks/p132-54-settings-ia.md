@@ -26,13 +26,17 @@ Delivery: work-unit commits on the feature branch · Test runners: `node --test 
 | ID | S# | Route | Status | Commit / evidence |
 |----|----|-------|--------|-------------------|
 | T1 | — | inline | done | ODD task file (this) |
-| T2 | S1,S2 | inline | pending | RED unit tests `tests/js/settings-ia.test.js` (pure fold/match/persist + createSettingsSections wiring vs fakes) |
-| T3 | S1,S2 | inline | pending | GREEN: settings.js pure helpers + createSettingsSections + self-boot; i18n es/en keys |
-| T4 | S1,S2,S4 | inline | pending | index.html: filter bar, section buttons + bodies, CSS (44px targets, hidden overrides, ≥1280 920px 2-col grid) |
-| T5 | S5 | inline | pending | Re-pin EXPECTED_DIGESTS (`/`, `/settings.js`, `/i18n/es.js`, `/i18n/en.js`) |
-| T6 | S1,S2,S3,S4 | inline | pending | Browser test `tests/browser/test_settings_ia.py` (filter/collapse/layout/zero-new-fetches) RED→GREEN |
-| T7 | S3,S5 | inline | pending | Suites: unit/API, `node --test tests/js/`, browser (karaoke harness + settings_ia + pn01 + push_card); work-unit commits |
+| T2 | S1,S2 | inline | done | RED observed: `node --test tests/js/settings-ia.test.js` → 13 fail (`createSettingsSections is not a function`) before implementation |
+| T3 | S1,S2 | inline | done | GREEN: settings.js foldText/filterMatches/loadSectionState/saveSectionState/createSettingsSections/collectSections + self-boot (storage: localStorage) · 15/15 unit green · commit 6521c610 |
+| T4 | S1,S2,S4 | inline | done | index.html: `.s-filter` bar, section collapse buttons (direct children of .s-body, PN-01 selector preserved), `.s-section-body` wrappers, CSS overrides (`[hidden]!important` for flex title/cards), ≥1280px 920px 2-col dense grid · commit 6521c610 |
+| T5 | S5 | inline | done | EXPECTED_DIGESTS re-pinned: `/` 0d6c21b8…, `/settings.js` 3cadd1ba…, `/i18n/es.js` 5098636a…, `/i18n/en.js` 40e0171e… · karaoke harness 20/20 green · commit 6521c610 |
+| T6 | S1,S2,S3,S4 | inline | done | tests/browser/test_settings_ia.py 9/9 green (S1 filter+restore, S2 persistence across reload, S3 seam boot/open/close + zero fetch while typing, S4 boundingClientRect 2-col @1280×720 / 1-col+44px @768×900 & 390×844) · commit 17e04a19 |
+| T7 | S3,S5 | inline | done | Suites: `node --test tests/js/` 1184/1184; Unit/API `pytest tests/ --ignore=browser,e2e,mux-live` 6150 passed 2 skipped 0 failed (214s); browser: settings_ia 9/9, karaoke_harness+pn01×2+push_card 30/30, pwa_shell+chip_contrast+adaptive_layout 26/26 |
 
 ## Log
 
 - L1 (2026-12-19): operator approved parity-132 + all 28 defaults; worker `p132-setia` dispatched via herdr-fleet. Executing P132-54 per brief; RED→GREEN discipline; PN-23 sandbox isolation for every browser run.
+- L2 (2026-12-19): design constraint found during exploration — `tests/browser/test_pn01_identity_first.py` + `test_pn01_locked_state.py` (outside edit surface) pin `.s-body > .s-section-title` direct-child with "Identidad" first. Decision: flat structure — titles stay direct children as `<button type="button" aria-expanded>`, only content wrapped in `.s-section-body`. No surface widening needed.
+- L3 (2026-12-19): `tests/js/static-css-pins.test.js` pins EXACTLY 9 `var(--panel-2` usages (file outside surface) → new CSS uses `var(--chip-bg)`; pin unchanged (1184/1184 JS suite includes it).
+- L4 (2026-12-19): bugs found by the browser suite and fixed: (a) `.s-section-title{display:flex}` beat the `hidden` attribute → added `[hidden]{display:none!important}` override; (b) self-boot passed no `storage` → collapse never persisted in the real browser → `Object.assign({}, wiring, {storage: localStorage})`. Both re-pinned digests after the byte changes.
+- L5 (2026-12-19): verifier pending — no independent verifier ran inside this session; lead should dispatch one per `_COMMON.md`.
