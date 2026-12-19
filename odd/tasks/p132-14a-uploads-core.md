@@ -27,6 +27,7 @@ Allowed edit surface: `src/herdr_brain/uploads.py` (NEW), `tests/test_uploads.py
 | T3 | S3+S4 (0700/0600 atomic save, `SavedUpload`, hostile ids, empty/garbage) | inline | done | be8b2522 |
 | T4 | S5 (`sweep_expired_uploads`, injectable clock, symlink/missing-dir safety) | inline | done | be8b2522 |
 | T5 | S6 (RED observed → GREEN, full unit/API suite in SANDBOX) | inline | done | be8b2522 |
+| T6 | S1+S2 verifier blockers B1-B4 (BOM-svg bypass, check-before-append, strict content-length, sync iterable async) | inline | done | (this fix commit) |
 
 ## Log
 
@@ -46,13 +47,31 @@ Allowed edit surface: `src/herdr_brain/uploads.py` (NEW), `tests/test_uploads.py
     --ignore=tests/test_mux_tmux_live.py --ignore=tests/test_mux_zellij_live.py -q`:
     6615 passed, 2 skipped, 0 failed, 200.02 s.
 - In-scope design decisions (documented for P132-14b):
-  - `check_content_length` allows Collie's `MAX_UPLOAD_OVERHEAD` (64 KB) multipart slack on the
-    *encoded* body (collie:bridge/uploads.ts:32-43); the hard byte cap is enforced on file content
-    by the streaming read — one rule, two enforcers.
+  - `check_content_length` is STRICT by default (`overhead_bytes=0`; `101 > 100` raises). Callers
+    checking the *encoded* multipart body opt in to Collie's 64 KB slack with
+    `overhead_bytes=MULTIPART_OVERHEAD_BYTES` (`MAX_UPLOAD_OVERHEAD` kept as alias); the hard byte
+    cap is enforced on file content by the streaming read — one rule, two enforcers.
   - Plain-text allowlist mirrors Collie `TEXT_EXTS` verbatim; a Content-Type claiming `image/*`
     with non-raster bytes is refused (S2), and text Content-Types map onto the allowlist when the
     filename claims no extension.
   - Sweep SKIPS symlinks (never follows, target untouched) per brief S5; subdirectories ignored;
     boundary mtime (`== now - ttl`) is kept (strict `<`, Collie parity).
   - Typed errors carry `http_status` (413/400/415) so P132-14b maps responses directly.
-- Verifier: pending (lead to dispatch per fleet protocol).
+- Verifier p132-uploads-v @ d03cf918 raised 4 blockers; fixed in the follow-up fix commit (T6):
+  - B1 (S2 security): UTF-8 BOM + `<svg/>` as `note.txt` was accepted. `_looks_like_svg` now strips
+    UTF-8/16/32 BOMs, whitespace, XML prolog/PIs, DOCTYPE and comments before the root check
+    (unterminated prolog/comment fails closed if `<svg` follows); `<svgx/>` is no longer a false
+    positive. Regression tests: BOM+svg for 5 name/type combos (nothing written), 11 hidden-svg
+    payloads, 4 benign-text payloads still accepted.
+  - B2 (S1): `_append_bounded` checks `len(buf)+len(chunk) > max_bytes` BEFORE appending (sync +
+    async); test spies on the buffer to prove the oversized chunk is never copied.
+  - B3 (S1): `check_content_length(declared, max_bytes, overhead_bytes=0)` strict; tests for
+    101>100, exact cap, opt-in overhead.
+  - B4: `read_bounded_async`/`save_upload_async` accept bytes, async iterables AND sync iterables
+    (`[b'hello']`, generators); regression tests incl. cap on sync iterable.
+  - RED observed on the old module (15 failed / 106 passed), GREEN after: `python -m pytest
+    tests/test_uploads.py -q`: 121 passed; `uvx ruff check src/herdr_brain/uploads.py
+    tests/test_uploads.py`: All checks passed! (ruff is not in the brain `dev` extra.)
+  - Risk: item 2 (security: SVG guard) + item 3 contract (check_content_length default changed,
+    module unreleased/unconsumed so no external caller yet).
+- Verifier recheck: pending (lead to dispatch).

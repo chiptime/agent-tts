@@ -23,6 +23,7 @@ from herdr_brain.uploads import (
     DEFAULT_MAX_UPLOAD_MB,
     DEFAULT_TTL_S,
     MAX_UPLOAD_OVERHEAD,
+    MULTIPART_OVERHEAD_BYTES,
     SavedUpload,
     UploadInvalidError,
     UploadTooLargeError,
@@ -103,22 +104,40 @@ class TestMaxUploadBytes:
 
 
 class TestCheckContentLength:
+    def test_strict_by_default_one_byte_over_raises(self):
+        # S1: a declared length over the cap is refused with NO hidden slack.
+        with pytest.raises(UploadTooLargeError):
+            check_content_length(101, max_bytes=100)
+        with pytest.raises(UploadTooLargeError):
+            check_content_length(1 * MIB + 1, 1 * MIB)
+
     def test_oversize_declared_raises(self):
         cap = 1 * MIB
         with pytest.raises(UploadTooLargeError):
-            check_content_length(cap + MAX_UPLOAD_OVERHEAD + 1, cap)
-
-    def test_encoded_body_within_multipart_slack_passes(self):
-        # Collie uploads.ts: a legitimately-sized file arrives a little over
-        # the cap on the wire (multipart boundary + part headers); the
-        # pre-check allows MAX_UPLOAD_OVERHEAD of slack. The hard byte cap
-        # is enforced by the streaming read.
-        cap = 1 * MIB
-        check_content_length(cap + 1, cap)
-        check_content_length(cap + MAX_UPLOAD_OVERHEAD, cap)
+            check_content_length(cap + MULTIPART_OVERHEAD_BYTES + 1, cap)
 
     def test_exact_cap_passes(self):
+        check_content_length(100, max_bytes=100)
         check_content_length(1 * MIB, 1 * MIB)
+
+    def test_explicit_multipart_overhead_is_opt_in(self):
+        # Collie uploads.ts: a legitimately-sized file arrives a little over
+        # the cap on the wire (multipart boundary + part headers); a caller
+        # checking the ENCODED body opts in to that slack explicitly.
+        cap = 1 * MIB
+        check_content_length(cap + 1, cap, overhead_bytes=MULTIPART_OVERHEAD_BYTES)
+        check_content_length(
+            cap + MULTIPART_OVERHEAD_BYTES, cap, overhead_bytes=MULTIPART_OVERHEAD_BYTES
+        )
+        with pytest.raises(UploadTooLargeError):
+            check_content_length(
+                cap + MULTIPART_OVERHEAD_BYTES + 1,
+                cap,
+                overhead_bytes=MULTIPART_OVERHEAD_BYTES,
+            )
+
+    def test_overhead_alias_is_kept(self):
+        assert MAX_UPLOAD_OVERHEAD == MULTIPART_OVERHEAD_BYTES == 64 * 1024
 
     def test_missing_or_garbage_is_not_oversize(self):
         check_content_length(None, 1 * MIB)
@@ -156,6 +175,37 @@ class TestStreamingCap:
         with pytest.raises(UploadTooLargeError):
             asyncio.run(read_bounded_async(agen(), 2 * MIB))
         assert pulled == [0, 1, 2]
+
+    def test_oversized_chunk_is_rejected_before_it_is_buffered(self, monkeypatch):
+        # S1 check-before-append: a single huge chunk must never be copied
+        # into the buffer: the cap error must fire while the buffer still
+        # holds only the previously accepted bytes.
+        buffers: list[bytearray] = []
+
+        class Spy(bytearray):
+            def __init__(self, *a):
+                super().__init__(*a)
+                buffers.append(self)
+
+        monkeypatch.setattr(uploads, "bytearray", Spy, raising=False)
+        with pytest.raises(UploadTooLargeError):
+            read_bounded([b"ab", b"x" * 1000], 10)
+        assert len(buffers) == 1 and bytes(buffers[0]) == b"ab"
+
+        buffers.clear()
+
+        async def agen():
+            yield b"ab"
+            yield b"x" * 1000
+
+        with pytest.raises(UploadTooLargeError):
+            asyncio.run(read_bounded_async(agen(), 10))
+        assert len(buffers) == 1 and bytes(buffers[0]) == b"ab"
+
+    def test_chunks_summing_exactly_to_cap_pass_one_more_byte_fails(self):
+        assert read_bounded([b"abc", b"de"], 5) == b"abcde"
+        with pytest.raises(UploadTooLargeError):
+            read_bounded([b"abc", b"def"], 5)
 
     def test_streamed_save_over_cap_raises_and_writes_nothing(self, tmp_path):
         def gen():
@@ -224,6 +274,56 @@ class TestMagicBytesWin:
     def test_svg_rejected_regardless_of_name_or_type(self, tmp_path, name, ct):
         with pytest.raises(UploadUnsupportedMediaError):
             save(tmp_path, name, SVG, ct=ct)
+
+    @pytest.mark.parametrize(
+        "name,ct",
+        [
+            ("note.txt", "text/plain"),
+            ("note.md", ""),
+            ("logo.svg", "image/svg+xml"),
+            ("logo", ""),
+            ("note.html", "text/html"),
+        ],
+    )
+    def test_utf8_bom_svg_rejected_and_not_written(self, tmp_path, name, ct):
+        # S2 security: a UTF-8 BOM in front of <svg/> must never bypass the guard.
+        with pytest.raises(UploadUnsupportedMediaError):
+            save(tmp_path, name, b"\xef\xbb\xbf<svg/>", ct=ct)
+        target = uploads_dir(tmp_path)
+        assert not target.exists() or list(target.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            b"\xef\xbb\xbf<svg/>",
+            b"\xef\xbb\xbf  \n<svg xmlns='http://www.w3.org/2000/svg'/>",
+            b"\xef\xbb\xbf<?xml version='1.0'?><svg/>",
+            b"<?xml version='1.0'?>\n<!DOCTYPE svg PUBLIC 'x' 'y'>\n<svg/>",
+            b"<!-- hi --><svg/>",
+            b"\xef\xbb\xbf<!-- a --> <!-- b -->\n<svg onload=alert(1)/>",
+            b"<SVG/>",
+            b"<svg:svg xmlns:svg='http://www.w3.org/2000/svg'/>",
+            b"\xff\xfe" + "<svg/>".encode("utf-16-le"),
+            b"\xfe\xff" + "<svg/>".encode("utf-16-be"),
+            b"<!-- never closed <svg/>",
+        ],
+    )
+    def test_svg_hidden_behind_bom_prolog_or_comment_rejected(self, tmp_path, payload):
+        with pytest.raises(UploadUnsupportedMediaError):
+            save(tmp_path, "note.txt", payload, ct="text/plain")
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            b"\xef\xbb\xbfhello world\n",
+            b"<!-- a note -->\nplain text\n",
+            b"<svgx/> not an svg root\n",
+            b"# heading mentioning <svg> later in prose\n",
+        ],
+    )
+    def test_non_svg_text_with_bom_or_comment_still_accepted(self, tmp_path, payload):
+        up = save(tmp_path, "note.txt", payload, ct="text/plain")
+        assert up.filename.endswith(".txt")
 
     def test_svg_behind_xml_declaration_rejected(self, tmp_path):
         with pytest.raises(UploadUnsupportedMediaError):
@@ -533,6 +633,47 @@ class TestAsyncSave:
                     content=chunks(),
                 )
             )
+
+    def test_save_upload_async_accepts_sync_iterable(self, tmp_path):
+        # Regression: Iterable[bytes] is annotated, so a plain list must work.
+        up = asyncio.run(
+            save_upload_async(
+                state_dir=tmp_path,
+                pane_id="pane",
+                filename="a.txt",
+                content_type="text/plain",
+                content=[b"hello"],
+            )
+        )
+        assert up.path.read_bytes() == b"hello"
+
+    def test_save_upload_async_sync_generator_and_cap(self, tmp_path):
+        def gen():
+            yield b"hel"
+            yield b"lo"
+
+        up = asyncio.run(
+            save_upload_async(
+                state_dir=tmp_path,
+                pane_id="pane",
+                filename="a.txt",
+                content=gen(),
+            )
+        )
+        assert up.path.read_bytes() == b"hello"
+        with pytest.raises(UploadTooLargeError):
+            asyncio.run(
+                save_upload_async(
+                    state_dir=tmp_path,
+                    pane_id="pane",
+                    filename="a.txt",
+                    content=[b"hel", b"lo!"],
+                    max_bytes=5,
+                )
+            )
+
+    def test_read_bounded_async_accepts_sync_iterable(self):
+        assert asyncio.run(read_bounded_async([b"a", b"b"], 10)) == b"ab"
 
     def test_save_upload_async_accepts_plain_bytes(self, tmp_path):
         up = asyncio.run(

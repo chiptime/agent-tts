@@ -15,8 +15,9 @@ file IS — never the client's ``Content-Type`` or filename:
 
 The size cap lives here next to the sweep (one rule, two enforcers, in
 the spirit of Collie's ``CREW_PROTOCOL.md`` §13): ``check_content_length``
-rejects a declared oversized body BEFORE any buffering (with the 64 KB
-multipart slack Collie allows for the encoded body), and
+rejects a declared oversized body BEFORE any buffering (strictly by
+default; a caller that must tolerate multipart framing passes
+``overhead_bytes=MULTIPART_OVERHEAD_BYTES`` explicitly), and
 ``read_bounded``/``save_upload`` enforce the hard byte cap WHILE
 streaming, so an oversized payload never gets buffered whole in RAM —
 the chunk iterator is abandoned mid-stream the moment the cap is crossed.
@@ -42,7 +43,7 @@ import re
 import stat as stat_mod
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,6 +55,7 @@ __all__ = [
     "MAX_MAX_UPLOAD_MB",
     "MAX_UPLOAD_OVERHEAD",
     "MIN_MAX_UPLOAD_MB",
+    "MULTIPART_OVERHEAD_BYTES",
     "SNIFF_BYTES",
     "TEXT_EXTS",
     "TEXT_SNIFF_CONTROL_BYTES",
@@ -88,10 +90,15 @@ _ENV_KNOB = "HERDR_BRAIN_MAX_UPLOAD_MB"
 
 #: Multipart wraps the file in a boundary + part headers, so a
 #: legitimately-sized file arrives a little over the cap on the wire.
-#: ``check_content_length`` allows this much slack for the *encoded* body;
-#: the hard byte cap is enforced on the file content itself by the
+#: ``check_content_length`` is STRICT by default (``content_length >
+#: max_bytes`` is refused); a caller that checks the *encoded* body opts
+#: in to this slack by passing ``overhead_bytes=MULTIPART_OVERHEAD_BYTES``.
+#: The hard byte cap is enforced on the file content itself by the
 #: streaming read.
-MAX_UPLOAD_OVERHEAD = 64 * 1024
+MULTIPART_OVERHEAD_BYTES = 64 * 1024
+
+#: Backwards-compatible alias of :data:`MULTIPART_OVERHEAD_BYTES`.
+MAX_UPLOAD_OVERHEAD = MULTIPART_OVERHEAD_BYTES
 
 #: TTL after which an upload is swept. Uploads are referenced by path in
 #: one message and read once; after 48 h they are single-use history.
@@ -222,13 +229,17 @@ def max_upload_bytes(env: Mapping[str, str] | None = None) -> int:
     return mb * 1024 * 1024
 
 
-def check_content_length(declared: int | str | None, max_bytes: int) -> None:
+def check_content_length(
+    declared: int | str | None, max_bytes: int, overhead_bytes: int = 0
+) -> None:
     """Reject a declared ``Content-Length`` that is already too big.
 
     Pure pre-check so the handler can refuse BEFORE buffering: ``None`` or
     an unparseable value is NOT oversize here (the streaming cap catches a
-    lying client), and the encoded body gets :data:`MAX_UPLOAD_OVERHEAD`
-    of multipart slack — the hard byte cap is the stream's job.
+    lying client). The check is strict — ``declared > max_bytes`` raises —
+    unless the caller passes ``overhead_bytes`` (for example
+    :data:`MULTIPART_OVERHEAD_BYTES`) to tolerate multipart framing on the
+    encoded body; the hard byte cap is the stream's job.
     """
     if declared is None:
         return
@@ -236,44 +247,53 @@ def check_content_length(declared: int | str | None, max_bytes: int) -> None:
         body = int(str(declared).strip())
     except (TypeError, ValueError):
         return
-    if body > max_bytes + MAX_UPLOAD_OVERHEAD:
+    if body > max_bytes + max(0, int(overhead_bytes)):
         raise UploadTooLargeError(
             f"declared content-length {body} exceeds the {max_bytes} byte upload cap"
         )
 
 
+def _append_bounded(buf: bytearray, chunk: object, max_bytes: int) -> None:
+    """Append ``chunk`` to ``buf`` only if the result stays within the cap.
+
+    The cap is checked BEFORE the append, so a single huge chunk is never
+    copied into the buffer.
+    """
+    if not isinstance(chunk, (bytes, bytearray, memoryview)):
+        raise UploadInvalidError("upload chunks must be bytes")
+    size = chunk.nbytes if isinstance(chunk, memoryview) else len(chunk)
+    if len(buf) + size > max_bytes:
+        raise UploadTooLargeError(f"upload exceeds the {max_bytes} byte cap")
+    buf += chunk
+
+
 def read_bounded(chunks: Iterable[bytes], max_bytes: int) -> bytes:
     """Fold a chunk iterator into bytes, refusing past ``max_bytes``.
 
-    The cap is checked after every chunk, so an oversized payload raises
-    BEFORE the remaining chunks are pulled or buffered — the iterator is
-    abandoned mid-stream, never drained.
+    The cap is checked BEFORE each chunk is appended, so an oversized
+    payload raises without ever buffering the offending chunk or pulling
+    the remaining ones — the iterator is abandoned mid-stream.
     """
     buf = bytearray()
     for chunk in chunks:
-        if not isinstance(chunk, (bytes, bytearray, memoryview)):
-            raise UploadInvalidError("upload chunks must be bytes")
-        buf += chunk
-        if len(buf) > max_bytes:
-            raise UploadTooLargeError(
-                f"upload exceeds the {max_bytes} byte cap"
-            )
+        _append_bounded(buf, chunk, max_bytes)
     return bytes(buf)
 
 
 async def read_bounded_async(
-    chunks: AsyncIterator[bytes] | Iterable[bytes], max_bytes: int
+    chunks: AsyncIterable[bytes] | Iterable[bytes], max_bytes: int
 ) -> bytes:
-    """Async twin of :func:`read_bounded` with the same early-stop contract."""
+    """Async twin of :func:`read_bounded` with the same early-stop contract.
+
+    Accepts an async iterable of chunks or a plain sync iterable.
+    """
     buf = bytearray()
-    async for chunk in chunks:  # type: ignore[union-attr]
-        if not isinstance(chunk, (bytes, bytearray, memoryview)):
-            raise UploadInvalidError("upload chunks must be bytes")
-        buf += chunk
-        if len(buf) > max_bytes:
-            raise UploadTooLargeError(
-                f"upload exceeds the {max_bytes} byte cap"
-            )
+    if hasattr(chunks, "__aiter__"):
+        async for chunk in chunks:  # type: ignore[union-attr]
+            _append_bounded(buf, chunk, max_bytes)
+    else:
+        for chunk in chunks:  # type: ignore[union-attr]
+            _append_bounded(buf, chunk, max_bytes)
     return bytes(buf)
 
 
@@ -297,10 +317,53 @@ def sniff_image(head: bytes) -> tuple[str, str] | None:
     return None
 
 
+_SVG_WINDOW = 8192
+_BOMS = (
+    (b"\xff\xfe\x00\x00", "utf-32"),
+    (b"\x00\x00\xfe\xff", "utf-32"),
+    (b"\xef\xbb\xbf", "utf-8"),
+    (b"\xff\xfe", "utf-16"),
+    (b"\xfe\xff", "utf-16"),
+)
+_SVG_ROOT = re.compile(rb"<(?:[a-z0-9_.-]+:)?svg(?![a-z0-9_.-])")
+
+
+def _decode_bom(head: bytes) -> bytes:
+    """Strip a leading BOM; re-encode UTF-16/32 payloads as UTF-8 so the
+    markup scan sees real ASCII instead of NUL-interleaved bytes."""
+    for bom, codec in _BOMS:
+        if head.startswith(bom):
+            if codec == "utf-8":
+                return head[len(bom) :]
+            return head.decode(codec, errors="ignore").encode("utf-8", errors="ignore")
+    return head
+
+
 def _looks_like_svg(head: bytes) -> bool:
-    """Script-bearing markup — refused whatever it is named or claimed."""
-    window = head[:512].lower().lstrip()
-    return window.startswith(b"<svg") or (b"<?xml" in window and b"<svg" in window)
+    """Script-bearing markup — refused whatever it is named or claimed.
+
+    The scan skips everything a parser would before the root element:
+    BOMs (UTF-8/16/32), whitespace, XML prolog / processing instructions,
+    ``<!DOCTYPE>`` and comments. A BOM or prolog in front of ``<svg`` is
+    therefore never a bypass. An unterminated prolog/comment/doctype
+    fails closed when ``<svg`` appears anywhere after it.
+    """
+    window = _decode_bom(head[:_SVG_WINDOW]).lower()
+    if b"<?xml" in window[:512] and b"<svg" in window[:512]:
+        return True
+    rest = window
+    while True:
+        rest = rest.lstrip(b" \t\r\n\x0b\x0c\xef\xbb\xbf")
+        for opener, closer in ((b"<?", b"?>"), (b"<!--", b"-->"), (b"<!", b">")):
+            if rest.startswith(opener):
+                end = rest.find(closer, len(opener))
+                if end == -1:
+                    return b"<svg" in rest
+                rest = rest[end + len(closer) :]
+                break
+        else:
+            break
+    return _SVG_ROOT.match(rest) is not None
 
 
 def ext_from_name(name: str) -> str | None:
@@ -503,7 +566,7 @@ def _read_content(content: bytes | Iterable[bytes], max_bytes: int) -> bytes:
 
 
 async def _read_content_async(
-    content: bytes | AsyncIterator[bytes] | Iterable[bytes], max_bytes: int
+    content: bytes | AsyncIterable[bytes] | Iterable[bytes], max_bytes: int
 ) -> bytes:
     if isinstance(content, (bytes, bytearray, memoryview)):
         data = bytes(content)
@@ -540,11 +603,15 @@ async def save_upload_async(
     pane_id: str | None,
     filename: str = "",
     content_type: str | None = "",
-    content: bytes | AsyncIterator[bytes] | Iterable[bytes],
+    content: bytes | AsyncIterable[bytes] | Iterable[bytes],
     max_bytes: int | None = None,
     now: float | None = None,
 ) -> SavedUpload:
-    """Async twin of :func:`save_upload` (accepts an async chunk iterator)."""
+    """Async twin of :func:`save_upload`.
+
+    ``content`` may be bytes, an async chunk iterable, or a sync chunk
+    iterable.
+    """
     cap = max_upload_bytes() if max_bytes is None else int(max_bytes)
     data = await _read_content_async(content, cap)
     return _finalize(state_dir, pane_id, filename, content_type, data, now)
