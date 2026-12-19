@@ -20,9 +20,9 @@ Allowed edit surface (brief): `hosts/herdr/brain/src/herdr_brain/webpush/snooze.
 
 ## Tasks
 
-- T1 [S1] RED→GREEN: snooze test suite (muted/persist/expiry/resume) → `webpush/snooze.py`. Route: inline. Commit: <sha>
+- T1 [S1] RED→GREEN: snooze test suite (muted/persist/expiry/resume) → `webpush/snooze.py`. Route: inline. Commit: `3e81e137` (34→14 snooze tests green; RED observed as ModuleNotFoundError before module existed)
 - T2 [S2,S3] RED→GREEN: cache-watch test suite (gate, masking, bound, prune) → `webpush/cache_watch.py`. Route: inline. Commit: <sha>
-- T3 [S4] corrupt-JSON fail-safe + file mode assertions in both stores. Route: inline. Commit: <sha>
+- T3 [S4] corrupt-JSON fail-safe + file mode assertions in both stores. Route: inline. Commit: <sha> (covered by the two suites: `test_wrong_shape_*`, `test_file_is_0600_inside_0700_dir`, cache-watch corrupt/shape/bad-rows tests)
 - T4 [S5] run existing `tests/test_webpush*.py` + full unit/API suite in SANDBOX. Route: inline. Commit: —
 
 ## Log
