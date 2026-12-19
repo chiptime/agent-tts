@@ -444,9 +444,10 @@ class TestTmuxCrud:
         assert excinfo.value.reason == "gone"
 
     def test_crud_success_returns_none(self):
-        adapter = _tmux([(0, "", "")])
+        adapter = _tmux([(0, "", ""), (0, "", ""), (0, "", "")])
         assert adapter.rename_tab("@9", "x") is None
         assert adapter.close_tab("@9") is None
+        assert adapter.rename_pane("%3", "y") is None
 
 
 # ---------------------------------------------------------------------------
@@ -622,7 +623,12 @@ class TestCompositeCrudRouting:
         result = getattr(composite, method)(*args)
         assert composite._children["herdr"].calls == [(method, args)]
         assert composite._children["tmux"].calls == []
-        assert result is None
+        # The herdr child answers split with its own bare pane id and the
+        # composite adds no prefix to herdr results.
+        if method == "split_pane":
+            assert result == {"pane_id": "%7"}
+        else:
+            assert result is None
 
     def test_split_result_gets_the_origin_prefix_back(self):
         composite = _composite()
@@ -630,17 +636,19 @@ class TestCompositeCrudRouting:
         assert result == {"pane_id": "tmux:%7"}
 
     @pytest.mark.parametrize(
-        "method,args",
+        "method,composite_id,local_id,extra",
         [
-            ("rename_tab", ("zellij:3", "ops")),
-            ("close_tab", ("zellij:3",)),
-            ("rename_pane", ("zellij:3", "ops")),
+            ("rename_tab", "zellij:3", "3", ("ops",)),
+            ("close_tab", "zellij:3", "3", ()),
+            ("rename_pane", "zellij:3", "3", ("ops",)),
         ],
     )
-    def test_zellij_crud_routes_and_herdr_stays_untouched(self, method, args):
+    def test_zellij_crud_routes_and_herdr_stays_untouched(
+        self, method, composite_id, local_id, extra
+    ):
         composite = _composite()
-        getattr(composite, method)(*args)
-        assert composite._children["zellij"].calls == [(method, args)]
+        getattr(composite, method)(composite_id, *extra)
+        assert composite._children["zellij"].calls == [(method, (local_id, *extra))]
 
     def test_child_refusal_names_the_child_adapter(self):
         composite = _composite(zellij_refuse="split_pane")
@@ -665,8 +673,6 @@ class TestCompositeCrudRouting:
 
 
 def _settings_with_bin(bin_name: str):
-    from dataclasses import replace
-
     from herdr_brain.config import Settings
     from tests.conftest import SETTINGS_KWARGS
 

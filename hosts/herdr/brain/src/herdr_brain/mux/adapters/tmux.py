@@ -105,6 +105,20 @@ _EVIDENCE = {
                      "tests/test_mux_tmux_live.py)",
     "keys": "send-keys argv translated from the neutral orthography (tests/test_mux_tmux.py)",
     "tabs": "new-window -d -P -F '#{window_id} #{pane_id}' (tests/fixtures/mux/tmux/new-window.txt, tests/test_mux_tmux_live.py)",
+    # CRUD cells (P132-30): argv shapes read first-hand from this host's
+    # `tmux list-commands` (2026-12-19, recorded in tests/test_mux_crud.py);
+    # the tests pin the exact argv over recorded mocks — no live probe.
+    "rename_tab": "rename-window -t <window_id> <name> (tmux list-commands 2026-12-19; "
+                  "argv pinned by tests/test_mux_crud.py recorded mocks)",
+    "close_tab": "kill-window -t <window_id> (tmux list-commands 2026-12-19; argv pinned "
+                 "by tests/test_mux_crud.py recorded mocks)",
+    "rename_pane": "select-pane -t <pane_id> -T <title> (tmux list-commands 2026-12-19; "
+                   "argv pinned by tests/test_mux_crud.py recorded mocks)",
+    "close_pane": "kill-pane -t <pane_id> (tmux list-commands 2026-12-19; argv pinned by "
+                  "tests/test_mux_crud.py recorded mocks)",
+    "split_pane": "split-window -d -h|-v -P -F '#{pane_id}' -t <pane_id> (tmux "
+                  "list-commands 2026-12-19; -d keeps focus put, mirroring create_tab's "
+                  "live -d finding; argv pinned by tests/test_mux_crud.py recorded mocks)",
 }
 
 
@@ -609,6 +623,96 @@ class TmuxAdapter:
             excerpt = proc.stdout.strip()[:200]
             raise HerdrError(f"tmux new-window output missing window/pane id: {excerpt!r}")
         return {"tab_id": fields[0], "pane_id": fields[1]}
+
+    # -- CRUD writes (P132-30) -------------------------------------------------
+    #
+    # Every verb here is a WRITE: it rides the PN-04 version guard exactly
+    # like create_tab, refuses empty targets/labels BEFORE any spawn, and
+    # never lets a payload ride anything but argv elements (no shell sits
+    # between the brain and tmux). Success returns None — only the exit
+    # code carries meaning; failure keeps the _exit_reason vocabulary
+    # (gone / unreachable / refused).
+
+    def _crud_guard(self, crud_id: str, label: Optional[str], capability: str) -> tuple:
+        """Shared pre-spawn guard for the CRUD writes: version gate plus
+        non-empty id (and non-empty label, when one is required)."""
+        clean_id = (crud_id or "").strip()
+        if not clean_id:
+            raise MuxRefusal("refused", capability, "refusing the write without an id")
+        clean_label: Optional[str] = None
+        if label is not None:
+            clean_label = (label or "").strip()
+            if not clean_label:
+                raise MuxRefusal(
+                    "refused", capability,
+                    f"refusing an empty label ({capability}: no adapter has a "
+                    "verified clear-label argv, so blank is refused rather than guessed)",
+                )
+        self._ensure_supported_version(capability)
+        return clean_id, clean_label
+
+    def rename_tab(self, tab_id: str, label: str) -> None:
+        """Renames a window: ``rename-window -t <window_id> <name>``
+        (tmux tab ids are window ids, the ``@N`` create_tab returns)."""
+        clean_id, clean_label = self._crud_guard(tab_id, label, "rename_tab")
+        self._run_cli(["rename-window", "-t", clean_id, clean_label], "rename_tab")
+
+    def close_tab(self, tab_id: str) -> None:
+        """Closes a window — every pane inside it goes with it:
+        ``kill-window -t <window_id>``."""
+        clean_id, _ = self._crud_guard(tab_id, None, "close_tab")
+        self._run_cli(["kill-window", "-t", clean_id], "close_tab")
+
+    def rename_pane(self, pane_id: str, label: str) -> None:
+        """Sets a pane's title: ``select-pane -t <pane_id> -T <title>``.
+
+        A pane title is a display fact, not a name the grid keys on; a
+        blank label still refuses here because no verified clear argv
+        exists to distinguish "clear" from "mistake"."""
+        clean_id, clean_label = self._crud_guard(pane_id, label, "rename_pane")
+        self._run_cli(["select-pane", "-t", clean_id, "-T", clean_label], "rename_pane")
+
+    def close_pane(self, pane_id: str) -> None:
+        """Closes one pane: ``kill-pane -t <pane_id>``."""
+        clean_id, _ = self._crud_guard(pane_id, None, "close_pane")
+        self._run_cli(["kill-pane", "-t", clean_id], "close_pane")
+
+    #: The ``split-window`` flag per port direction: tmux spells a
+    #: right-hand split ``-h`` (horizontal) and a downward split ``-v``
+    #: (vertical).
+    SPLIT_FLAGS = {"right": "-h", "down": "-v"}
+
+    def split_pane(self, pane_id: str, direction: str) -> dict:
+        """Splits a pane and returns ``{"pane_id": <new pane id>}``.
+
+        ``split-window -d -h|-v -P -F '#{pane_id}' -t <pane_id>``: ``-d``
+        creates the split WITHOUT switching (the same no-focus-theft
+        finding create_tab rides), ``-P -F`` prints the new pane's id,
+        and the direction vocabulary is the port's ``right`` | ``down``
+        — anything else refuses before any spawn, never guesses a flag.
+        """
+        clean_id, _ = self._crud_guard(pane_id, None, "split_pane")
+        clean_direction = (direction or "").strip().lower()
+        flag = self.SPLIT_FLAGS.get(clean_direction)
+        if flag is None:
+            raise MuxRefusal(
+                "refused", "split_pane",
+                f"unsupported split direction {direction!r}: "
+                "expected 'right' or 'down'",
+            )
+        proc = self._run_cli(
+            [
+                "split-window", "-d", flag,
+                "-P", "-F", "#{pane_id}", "-t", clean_id,
+            ],
+            "split_pane",
+        )
+        new_pane_id = proc.stdout.strip()
+        # tmux pane ids carry their sigil: panes start with %.
+        if not new_pane_id.startswith("%"):
+            excerpt = proc.stdout.strip()[:200]
+            raise HerdrError(f"tmux split-window output missing pane id: {excerpt!r}")
+        return {"pane_id": new_pane_id}
 
     def start_agent(
         self,

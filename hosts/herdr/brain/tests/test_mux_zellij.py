@@ -639,10 +639,18 @@ class TestCapabilityMatrix:
     def test_declared_cells_and_facts(self):
         caps = ZellijAdapter(bin_path="zellij-test").capabilities()
         # Grid, styled screen, the verified prompt submit and — S6 —
-        # logical keys over ``action send-keys``.
+        # logical keys over ``action send-keys``; plus the P132-30 CRUD
+        # verbs (rename-tab-by-id / close-tab-by-id / rename-pane).
         assert caps.supported == frozenset(
-            {"pane_grid", "ansi_screen", "prompt_submit", "keys"}
+            {
+                "pane_grid", "ansi_screen", "prompt_submit", "keys",
+                "rename_tab", "close_tab", "rename_pane",
+            }
         )
+        # S4: split is honestly NOT declared, and close_pane stays outside
+        # the briefed zellij verbs even though the CLI has a by-id shape.
+        assert not caps.supports("split_pane")
+        assert not caps.supports("close_pane")
         assert caps.fact("spaces") == "one"
         assert caps.fact("topology_latency") == "bounded:12000"
         for name in caps.supported:
