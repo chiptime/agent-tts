@@ -28,10 +28,10 @@ import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Literal, Optional
+from typing import Callable, List, Literal, Optional
 from urllib.parse import parse_qs, unquote_plus
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Path as PathParam, Query, Request, UploadFile, WebSocket
+from fastapi import BackgroundTasks, Body, FastAPI, File, HTTPException, Path as PathParam, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -722,6 +722,14 @@ class ResolveRequest(BaseModel):
 
 class ApprovalPatchRequest(BaseModel):
     text: str = Field(min_length=1, max_length=8_000)
+
+
+class WorkspaceExistRequest(BaseModel):
+    """POST /workspace/exist body (P132-22 S4): the ≤64 relative paths
+    to verify under one pane's workspace root. More than
+    ``MAX_EXIST_PATHS`` is refused with HTTP 400 by the route."""
+
+    paths: List[str]
 
 
 class PaneReplyRequest(BaseModel):
@@ -3210,6 +3218,34 @@ def create_app(
                 depth=depth if depth is not None else workspace.DEFAULT_LIST_DEPTH,
             ).get("repos", [])
         return {**base, **result}
+
+    @app.post("/workspace/exist")
+    def workspace_exist(
+        pane_id: Optional[str] = None,
+        body: WorkspaceExistRequest = Body(...),
+    ) -> dict:
+        """Fail-closed batch existence under one pane's workspace root.
+
+        P132-22 S4: which of the ≤64 requested relative paths name a
+        real file/dir (the P132-40 helper — shape checks, realpath
+        containment, one nofollow ``lstat`` each, nothing opened).
+        More than :data:`MAX_EXIST_PATHS` paths is HTTP 400; an
+        unavailable pane answers ``{"exists": []}`` with HTTP 200,
+        never a 500. The route is a READ behind the ordinary device
+        gate — no device-exempt entry — and a remote crew pane refuses
+        like every other /workspace/* surface (S5, fail-closed until
+        P132-29).
+        """
+        if len(body.paths) > workspace.MAX_EXIST_PATHS:
+            raise HTTPException(status_code=400, detail="too many paths")
+        base = _workspace_target(pane_id)
+        if not base.get("available"):
+            return {**base, "exists": []}
+        try:
+            payload = workspace.existing_paths(base["cwd"], body.paths)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="too many paths")
+        return {**base, **payload}
 
     @app.get("/pane/{pane_id}/mirror")
     def pane_mirror(
