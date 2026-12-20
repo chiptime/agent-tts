@@ -291,6 +291,11 @@ _WRITE_RULES = (
     ("POST", re.compile(r"^/sdk/v1/approval/[^/]+/action$")),
     ("POST", re.compile(r"^/transcribe$")),
     ("POST", re.compile(r"^/reset$")),
+    # P132-08b: rewriting the operator's alert thresholds replaces
+    # load-alerts.toml — a persisted write behind the same Origin +
+    # device gate and audit line as the other config mutations. GET
+    # /load/alerts stays a read (device-gated once pairing is enforced).
+    ("PUT", re.compile(r"^/load/alerts$")),
     # POST-04 themes: importing or deleting a theme file under the
     # brain's config dir mutates operator state — writes behind the
     # device gate and the audit log. GET /themes* stays a read (catalog

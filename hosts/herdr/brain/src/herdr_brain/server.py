@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, unquote_plus
 from fastapi import BackgroundTasks, Body, FastAPI, File, HTTPException, Path as PathParam, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import __version__
 from .approval import (
@@ -162,7 +162,14 @@ from .tts import (
     render_mp3_cancellable,
     tts_backend_status,
 )
-from .loadmon import LoadMonitor
+from .loadmon import (
+    AlertConfigError,
+    LoadMonitor,
+    alerts_path,
+    read_alert_config,
+    write_alert_rows,
+)
+from .operator_config import Issue
 from .themes import BUILTIN_IDS, MAX_FILE_BYTES, ThemeStore, ThemeValidationError
 from .tts_daemon import DAEMON_UP, DaemonWatcher, daemon_status
 from .walky import (
@@ -730,6 +737,22 @@ class ResolveRequest(BaseModel):
     # the gate (sent only when the client drained that audio). Absent or
     # unproven receipts never execute — the endpoint clarifies instead.
     speech_request_id: Optional[str] = Field(default=None, max_length=64)
+
+
+#: Most ``[[alerts]]`` rows one PUT may carry. The metric set is tiny
+#: (cpu/ram/disk/net) so this is a body cap, not a product limit.
+MAX_LOAD_ALERT_ROWS = 100
+
+
+class LoadAlertsWriteRequest(BaseModel):
+    """PUT /load/alerts body (P132-08b). ``rows`` is deliberately untyped
+    here: ``loadmon.validate_alerts`` is the one judge of a row, so its
+    findings reach the client verbatim instead of a generic 422. An
+    unknown top-level key is refused, never silently ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rows: list = Field(max_length=MAX_LOAD_ALERT_ROWS)
 
 
 class ApprovalPatchRequest(BaseModel):
@@ -2495,6 +2518,117 @@ def create_app(
         the peer relay to doc 10).
         """
         return app.state.loadmon.history_view(host=host, hours=hours)
+
+    # ── Alert thresholds: GET/PUT /load/alerts (P132-08b) ───────────────
+    #
+    # The data half lives in loadmon.py (P132-08a): ``read_alert_config``
+    # and ``write_alert_rows`` share ``validate_alerts`` with the running
+    # ``AlertStore``, so what a PUT accepts is exactly what the monitor
+    # will serve, picked up by its mtime check with no restart. The GET
+    # rides the ordinary read gate; PUT is a write in access.py's
+    # _WRITE_RULES and audited as ``load.alerts.write``.
+
+    def _alerts_file():
+        """The file the RUNNING monitor's store reads (its config dir),
+        falling back to the default location for a monitor without one."""
+        store = getattr(app.state.loadmon, "_alerts", None)
+        return alerts_path(getattr(store, "_dir", None))
+
+    def _alerts_payload(rows, issues, path) -> dict:
+        # C5: the rows and issues echo operator-authored text (paths,
+        # interface names, field names) — masked on the way out like
+        # every other outbound surface.
+        return {
+            "rows": [
+                {
+                    "metric": row.metric,
+                    "threshold": row.threshold,
+                    "path": mask_text(row.path),
+                    "iface": mask_text(row.iface) if row.iface is not None else None,
+                    "reannounce_s": row.reannounce_s,
+                    "enabled": row.enabled,
+                }
+                for row in rows
+            ],
+            "issues": [
+                {
+                    "file": issue.file,
+                    "row": issue.row,
+                    "reason": mask_text(issue.reason),
+                }
+                for issue in issues
+            ],
+            "path": mask_text(str(path)),
+        }
+
+    @app.get("/load/alerts", include_in_schema=False)
+    def load_alerts_read() -> dict:
+        """The thresholds ``load-alerts.toml`` holds right now (S1).
+
+        ``rows`` are exactly what ``validate_alerts`` accepts, ``issues``
+        its findings verbatim (a malformed row is discarded with one
+        reason while its siblings keep serving), ``path`` the file. A
+        missing file is an honest empty answer; the read never writes."""
+        path = _alerts_file()
+        try:
+            config = read_alert_config(path)
+        except OverflowError:
+            # An operator-edited number too large for a float: the same
+            # file-level finding as an unparsable file, never a 500.
+            return _alerts_payload(
+                (), (Issue(path.name, 0, "a number is too large"),), path
+            )
+        return _alerts_payload(config.rows, config.issues, path)
+
+    @app.put("/load/alerts", include_in_schema=False)
+    def load_alerts_write(
+        request: Request, body: LoadAlertsWriteRequest
+    ) -> dict:
+        """Replaces the ``[[alerts]]`` table with ``rows`` (S2-S4).
+
+        Every row goes through the SAME ``validate_alerts`` as the store:
+        one invalid row is a 422 carrying the validator's issues and the
+        file is not touched. A valid batch is written atomically (only
+        the documented ``[[alerts]]`` table is regenerated, Q22) and the
+        answer is what a fresh GET would return. Audited as
+        ``load.alerts.write`` with the outcome and counts only — never
+        the row content or the path."""
+        path = _alerts_file()
+        count = len(body.rows)
+        device = audit_device(request)
+
+        def _audit(outcome: str, issues: int) -> None:
+            audit_log.record({
+                "action": "load.alerts.write",
+                "device": device,
+                "detail": {"outcome": outcome, "count": count, "issues": issues},
+            })
+
+        try:
+            write_alert_rows(path, body.rows)
+        except (AlertConfigError, OverflowError) as exc:
+            issues = (
+                exc.issues
+                if isinstance(exc, AlertConfigError)
+                else (Issue(path.name, 0, "a number is too large"),)
+            )
+            _audit("rejected", len(issues))
+            payload = _alerts_payload((), issues, path)
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "alertas invalidas",
+                    "issues": payload["issues"],
+                },
+            )
+        except OSError:
+            _audit("error", 0)
+            raise HTTPException(
+                status_code=500, detail="no se pudo guardar las alertas"
+            )
+        _audit("written", 0)
+        config = read_alert_config(path)
+        return _alerts_payload(config.rows, config.issues, path)
 
     @app.get("/manifest.webmanifest", include_in_schema=False)
     def manifest() -> FileResponse:
