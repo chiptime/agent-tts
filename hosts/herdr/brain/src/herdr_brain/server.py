@@ -577,6 +577,7 @@ _VERSIONED_REFS = (
     ('src="/diff-model.js"', 'src="/diff-model.js?v={v}"'),
     ('src="/pathlinks.js"', 'src="/pathlinks.js?v={v}"'),
     ('src="/walky.js"', 'src="/walky.js?v={v}"'),
+    ('src="/sent.js"', 'src="/sent.js?v={v}"'),
     # L55: every shell asset must carry the build stamp. A bare ref is
     # cached cache-first by sw.js under a stable URL, so a page still
     # controlled by the previous worker serves the OLD helper next to the
