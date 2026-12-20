@@ -23,9 +23,9 @@ Decisions (assumptions, not requirements):
 
 ## Tasks
 
-- T1 (S1-S6 pure helpers + wiring pins) `tests/js/sent-ui.test.js` — inline — RED observed (module missing), GREEN — commit: feat commit (see Log)
-- T2 (S1-S6 browser) `tests/browser/test_sent_ui.py` — inline — RED/GREEN as above — commit: feat commit
-- T3 (S1-S6) `static/sent.js`, `index.html`, `app.js`, `settings.js`, i18n es/en, `sw.js`, `tests/browser/pwa_static.py`, `conftest.py` default route, digests — inline — commit: feat commit
+- T1 (S1-S6 pure helpers + wiring pins) `tests/js/sent-ui.test.js` — inline — RED observed (module missing), GREEN — commit: f5f4b6a4
+- T2 (S1-S6 browser) `tests/browser/test_sent_ui.py` — inline — RED/GREEN as above — commit: f5f4b6a4
+- T3 (S1-S6) `static/sent.js`, `index.html`, `app.js`, `settings.js`, i18n es/en, `sw.js`, `tests/browser/pwa_static.py`, `conftest.py` default route, digests — inline — commit: f5f4b6a4
 - T4 verification — inline — evidence in Log
 
 Route declaration: inline, single behavior unit, no parallel units, no writer reason.
