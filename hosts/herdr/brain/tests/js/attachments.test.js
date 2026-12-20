@@ -141,6 +141,55 @@ test("a throwing createObjectURL degrades to no preview, never to a lost chip", 
   assert.equal(store.list().length, 1);
 });
 
+/* ---- ghost answers and in-flight sends (verifier findings) ----------------- */
+
+test("has() is true only while the chip is in the store", () => {
+  const store = Attachments.createStore({ url: fakeUrl() });
+  const a = store.add({});
+  assert.equal(store.has(a.id), true);
+  store.remove(a.id);
+  assert.equal(store.has(a.id), false);
+  assert.equal(store.has("nope"), false);
+});
+
+test("ids() lists every chip at this moment, in order", () => {
+  const store = Attachments.createStore({ url: fakeUrl() });
+  assert.deepEqual(store.ids(), []);
+  const a = store.add({});
+  const b = store.add({});
+  store.remove(a.id);
+  assert.deepEqual(store.ids(), [b.id]);
+});
+
+test("release() drops only the sent chips and keeps (and returns) the rest", () => {
+  const url = fakeUrl();
+  const store = Attachments.createStore({ url });
+  const a = store.add({});
+  const b = store.add({});
+  store.ready(a.id, { path: "/a.png" });
+  const left = store.release([a.id]);
+  assert.deepEqual(url.log.revoked, ["blob:test/1"], "only the sent chip's URL is revoked");
+  assert.deepEqual(left.map((i) => i.id), [b.id]);
+  assert.equal(store.list().length, 1);
+  assert.equal(store.add({}).n, 3, "numbering goes on while a chip survives");
+});
+
+test("release() of every chip restarts the numbering like a clear", () => {
+  const store = Attachments.createStore({ url: fakeUrl() });
+  const a = store.add({});
+  store.ready(a.id, { path: "/a.png" });
+  assert.deepEqual(store.release([a.id]), []);
+  assert.equal(store.add({}).n, 1);
+});
+
+test("release() ignores unknown ids and never revokes twice", () => {
+  const url = fakeUrl();
+  const store = Attachments.createStore({ url });
+  const a = store.add({});
+  store.release([a.id, a.id, "ghost"]);
+  assert.deepEqual(url.log.revoked, ["blob:test/1"]);
+});
+
 /* ---- compose: markers → returned PATH (S3) -------------------------------- */
 
 test("compose() swaps each ready marker for the path the server returned", () => {
@@ -267,11 +316,12 @@ test("app.js sends the COMPOSED text through the destructive guard", () => {
   );
 });
 
-test("a successful send clears the chips; the draft survives a failed one", () => {
+test("a successful send releases ITS chips only; the draft survives a failed one", () => {
   const app = read("app.js");
   const start = app.indexOf("function performComposerSend");
   const end = app.indexOf("Steer (S12, PN-05 S1)", start);
   const body = app.slice(start, end);
-  assert.match(body, /replyInput\.value = "";\s*[\s\S]*?attachmentsUI\.clear\(\)/);
-  assert.equal((body.match(/attachmentsUI\.clear\(\)/g) || []).length, 1);
+  assert.match(body, /replyInput\.value = "";\s*[\s\S]*?attachmentsUI\.release\(sentChips\)/);
+  assert.equal((body.match(/attachmentsUI\.release\(/g) || []).length, 1);
+  assert.equal(/attachmentsUI\.clear\(/.test(body), false, "a send must not wipe chips added while it was in flight");
 });

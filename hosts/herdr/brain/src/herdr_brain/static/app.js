@@ -1756,6 +1756,9 @@
     /* P132-15: the FINAL text — every ready attachment marker swapped for
      * the path the server returned. The guard below reads this exact text. */
     var text = (attachmentsUI ? attachmentsUI.compose(replyInput.value) : replyInput.value).trim();
+    /* The chips that exist when THIS send starts: a confirmed send releases
+     * exactly these, never an attachment added while it is in flight. */
+    var sentChips = attachmentsUI ? attachmentsUI.ids() : [];
     if (!paneId || !text || replySend.disabled) return;
     if (attachmentsUI && attachmentsUI.pending() > 0) {
       showToast(t("attach.wait"), 3000);
@@ -1775,17 +1778,17 @@
         id: "composer:" + paneId,
         match: destructive,
         text: text,
-        onConfirm: function () { performComposerSend(steer, paneId, text); },
+        onConfirm: function () { performComposerSend(steer, paneId, text, sentChips); },
       });
       if (!requested) showToast(t("confirm.not_sent"), 4000);
       return;
     }
-    performComposerSend(steer, paneId, text);
+    performComposerSend(steer, paneId, text, sentChips);
   }
 
   /* The confirmed send itself: unchanged wire shape and painting, it
    * only moved behind the guard's second tap (PN-06). */
-  function performComposerSend(steer, paneId, text) {
+  function performComposerSend(steer, paneId, text, sentChips) {
     replySend.disabled = true;
     if (steer) showToast(t("reply.steering"), 3000);
     var payload = window.Receipts
@@ -1803,9 +1806,10 @@
              * lives in the pane's input line now, and re-sending the
              * composer text would duplicate it. */
             replyInput.value = "";
-            /* P132-15: the markers left with the text; the chips and their
-             * objectURLs go with them. */
-            if (attachmentsUI) attachmentsUI.clear();
+            /* P132-15: the markers left with the text; THIS send's chips and
+             * their objectURLs go with them. A chip added while the send was
+             * in flight stays, marker restored. */
+            if (attachmentsUI) attachmentsUI.release(sentChips);
             /* P132-07: the brain confirmed the send, so its sent log has a
              * new line: the suggestion chips read it again. */
             if (sentUI) sentUI.noteSent(paneId);

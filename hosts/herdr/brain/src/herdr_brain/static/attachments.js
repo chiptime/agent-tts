@@ -165,6 +165,28 @@
       counter = 0;
     }
 
+    function has(id) {
+      return indexOf(id) !== -1;
+    }
+
+    /* The ids of every chip right now: the set a send starts with (a send is
+     * held while any upload runs, so they are all ready). */
+    function ids() {
+      var out = [];
+      for (var i = 0; i < items.length; i++) out.push(items[i].id);
+      return out;
+    }
+
+    /* A confirmed send drops ITS chips only. A chip added while the send was
+     * in flight survives (with its URL); once none is left the numbering
+     * restarts, like a clear. Returns the survivors. */
+    function release(ids) {
+      var list = Array.isArray(ids) ? ids : [];
+      for (var i = 0; i < list.length; i++) remove(list[i]);
+      if (!items.length) counter = 0;
+      return items.slice();
+    }
+
     function pending() {
       var n = 0;
       for (var i = 0; i < items.length; i++) if (items[i].state === "uploading") n += 1;
@@ -190,6 +212,9 @@
       clear: clear,
       pending: pending,
       compose: compose,
+      has: has,
+      ids: ids,
+      release: release,
       list: function () { return items.slice(); },
     };
   }
@@ -352,7 +377,9 @@
             function () { return null; }
           );
           return settle.then(function (body) {
-            if (myEpoch !== epoch) return;
+            /* A chip removed while its upload ran has nothing left to say:
+             * no error line, no toast, no state. */
+            if (myEpoch !== epoch || !store.has(item.id)) return;
             if (resp.ok && store.ready(item.id, body)) {
               render();
               return;
@@ -369,7 +396,7 @@
           });
         })
         .catch(function () {
-          if (myEpoch !== epoch) return;
+          if (myEpoch !== epoch || !store.has(item.id)) return;
           dropFailed(item, t("attach.fail_offline"));
         });
     }
@@ -443,6 +470,26 @@
       clear();
     }
 
+    /* A confirmed send: drop the chips it carried, keep the ones added since
+     * and put THEIR markers back in the (just emptied) box, so a surviving
+     * attachment is still referenced by the next send. In-flight uploads of
+     * the survivors stay valid (no epoch bump). */
+    function release(ids) {
+      var left = store.release(ids);
+      setError("");
+      render();
+      if (!left.length) return;
+      var marks = [];
+      for (var i = 0; i < left.length; i++) {
+        if (input.value.indexOf(left[i].marker) === -1) marks.push(left[i].marker);
+      }
+      if (!marks.length) return;
+      var text = marks.join(" ") + " ";
+      input.value = input.value ? input.value + (/\s$/.test(input.value) ? "" : " ") + text : text;
+      try { input.setSelectionRange(input.value.length, input.value.length); } catch (err) { /* detached */ }
+      fire("input");
+    }
+
     function clear() {
       epoch += 1;
       store.clear();
@@ -455,6 +502,8 @@
     return {
       setPane: setPane,
       clear: clear,
+      release: release,
+      ids: function () { return store.ids(); },
       compose: function (text) { return store.compose(text); },
       pending: function () { return store.pending(); },
       count: function () { return store.list().length; },

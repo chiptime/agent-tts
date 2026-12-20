@@ -288,7 +288,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "fc38ab80b1fb7dc47c7bdcd665e9a18448162b2ad55ef0a533f5ff70fe03f42e",
+    "/app.js": "b23b2a32351b6fc0a17eba0b6c299b15f178155b59ac6b0277f7b85532c0afe3",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "d84d8d3c316f6962d6d8cd5785bad7acc718afebd0eef19f1213b444a6ebae18",
@@ -416,7 +416,7 @@ EXPECTED_DIGESTS = {
     # P132-15: Attachments (paste/camera chips, [Imagen #N] markers, upload + marker→path
     # on send); "/" (chip row, camera in the sent strip, file input, script tag), "/app.js"
     # (compose-before-guard glue) and both i18n (attach.*) re-pinned; /sw.js precaches it.
-    "/attachments.js": "67b89a6c9fe49c511d7dcfb43680e04fb8ad3953a973a476c0fb030cbf7d2d00",
+    "/attachments.js": "a7b6e8a15b5d5a41585dafd160954eec6bbb062ce457d291aeb1544ff3276fa8",
 }
 
 

@@ -495,6 +495,115 @@ def test_s5_a_late_answer_after_the_chip_is_removed_never_resurrects_it(karaoke_
     assert page.evaluate("window.__urls.revoked") == page.evaluate("window.__urls.created")
 
 
+@pytest.mark.parametrize("status", [200, 415, 413, 400])
+def test_s5_an_answer_for_a_removed_chip_is_silent(karaoke_app, status):
+    """Verifier regression: remove the chip DURING the upload; the late 200 or
+    refusal belongs to an attachment that no longer exists, so it paints no
+    error line and no toast."""
+    harness = _app(karaoke_app)
+    page = harness.page
+    uploads = Uploads(page, hold=True, status=status)
+    _paste(page)
+    expect(_chips(page)).to_have_count(1)
+    _chips(page).first.locator(".attach-remove").click()
+    expect(_chips(page)).to_have_count(0)
+    assert page.locator("#toast").evaluate("el => el.classList.contains('hidden')")
+    uploads.release()
+    page.wait_for_timeout(300)
+    expect(page.locator("#attach-error")).to_be_hidden()
+    assert page.locator("#attach-error").inner_text() == ""
+    assert page.locator("#toast").evaluate("el => el.classList.contains('hidden')")
+    assert page.locator("#toast").inner_text() == ""
+    expect(page.locator("#attach-row")).to_be_hidden()
+    assert "[Imagen" not in _value(page)
+
+
+def test_a_removed_chip_does_not_swallow_the_refusal_of_a_live_one(karaoke_app):
+    harness = _app(karaoke_app)
+    page = harness.page
+    uploads = Uploads(page, hold=True, status=415)
+    _paste(page)
+    _paste(page, "two.png")
+    expect(_chips(page)).to_have_count(2)
+    _chips(page).first.locator(".attach-remove").click()
+    uploads.release()
+    # Only the live chip's refusal is shown (one error, not two).
+    expect(page.locator("#attach-error")).to_have_text(f"Adjunto rechazado (415): {REFUSALS[415]}")
+    expect(_chips(page)).to_have_count(0)
+
+
+class HeldReplies:
+    """``POST /pane/reply`` double that keeps the answer until released."""
+
+    def __init__(self, page):
+        self.posts = []
+        self.held = []
+        page.route("**/pane/reply", self._handle)
+
+    def _handle(self, route):
+        self.posts.append(route.request)
+        self.held.append(route)
+
+    def release(self):
+        held, self.held = self.held, []
+        for route in held:
+            route.fulfill(status=200, json={"ok": True})
+
+
+@pytest.mark.parametrize("second_ready", [True, False], ids=["ready", "still-uploading"])
+def test_an_attachment_added_while_a_send_is_in_flight_survives_its_confirmation(karaoke_app, second_ready):
+    """Verifier advisory: the confirmed send takes ITS chips with it, never a
+    chip added after the send started."""
+    harness = _app(karaoke_app)
+    page = harness.page
+    uploads = Uploads(page)
+    replies = HeldReplies(page)
+    _paste(page)
+    expect(_chips(page).first).to_have_attribute("data-state", "ready")
+    page.locator("#pane-reply-send").click()
+    page.wait_for_function("() => document.getElementById('pane-reply-send').disabled")
+    assert len(replies.posts) == 1
+    assert _reply_text(replies.posts[0]) == "/state/uploads/w1p2-up-0.png"
+    # A second image arrives while the first send is still in flight.
+    uploads.hold = not second_ready
+    _paste(page, "two.png")
+    expect(_chips(page)).to_have_count(2)
+    replies.release()
+    page.wait_for_function("() => !document.getElementById('pane-reply-send').disabled")
+    # The sent chip is gone; the new one (and its marker) is still here.
+    expect(_chips(page)).to_have_count(1)
+    expect(_chips(page).first.locator(".attach-label")).to_contain_text("Imagen #2")
+    assert "[Imagen #2]" in _value(page) and "[Imagen #1]" not in _value(page)
+    urls = page.evaluate("window.__urls")
+    assert len(urls["created"]) == 2 and len(urls["revoked"]) == 1  # only the sent chip's
+    if not second_ready:
+        uploads.release()
+    expect(_chips(page).first).to_have_attribute("data-state", "ready")
+    # And it still goes out, as its own path, on the next send.
+    page.locator("#pane-reply-send").click()
+    page.wait_for_function("() => document.getElementById('pane-reply-send').disabled")
+    assert _reply_text(replies.posts[1]) == "/state/uploads/w1p2-up-1.png"
+    replies.release()
+    expect(_chips(page)).to_have_count(0)
+    urls = page.evaluate("window.__urls")
+    assert sorted(urls["created"]) == sorted(urls["revoked"])
+
+
+def test_a_chip_whose_marker_was_deleted_is_dropped_by_the_next_send_not_revived(karaoke_app):
+    harness = _app(karaoke_app)
+    page = harness.page
+    Uploads(page)
+    box = page.locator("#pane-reply-input")
+    _paste(page)
+    expect(_chips(page).first).to_have_attribute("data-state", "ready")
+    box.fill("solo texto")  # the operator erased the marker
+    page.locator("#pane-reply-send").click()
+    page.wait_for_function("() => document.getElementById('pane-reply-input').value === ''")
+    assert _reply_text(_reply_posts(harness)[0]) == "solo texto"
+    expect(_chips(page)).to_have_count(0)
+    assert _value(page) == ""
+
+
 # ----------------------------------------------- module behaviour: epoch / cap
 
 
