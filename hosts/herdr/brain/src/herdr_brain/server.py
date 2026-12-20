@@ -526,6 +526,7 @@ _NO_CACHE_HEADERS = {"Cache-Control": "no-cache"}
 # no-cache headers; the policy never leaks off the index.
 READER_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' blob:; "
     "media-src 'self' blob:; connect-src 'self'; object-src 'none'; "
     "base-uri 'none'"
 )
@@ -583,6 +584,7 @@ _VERSIONED_REFS = (
     ('src="/pathlinks.js"', 'src="/pathlinks.js?v={v}"'),
     ('src="/walky.js"', 'src="/walky.js?v={v}"'),
     ('src="/sent.js"', 'src="/sent.js?v={v}"'),
+    ('src="/attachments.js"', 'src="/attachments.js?v={v}"'),
     # L55: every shell asset must carry the build stamp. A bare ref is
     # cached cache-first by sw.js under a stable URL, so a page still
     # controlled by the previous worker serves the OLD helper next to the
