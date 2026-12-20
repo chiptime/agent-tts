@@ -237,6 +237,19 @@ def test_an_invalid_agent_id_is_a_404_before_anything_is_resolved(
     assert response.status_code == 404
 
 
+@pytest.mark.parametrize("length", [129, 500, 5_000])
+@pytest.mark.parametrize("shape", ["junk", "valid_prefix"])
+def test_a_long_invalid_agent_id_is_a_404_not_a_422(root, client_factory, length, shape):
+    """S1: ANY id off the subagent shape is a 404 — the path-length
+    validation of the framework must not turn it into a 422."""
+    write_session(root, SESSION)
+    client = client_factory([make_agent()])
+    bad = "x" * length if shape == "junk" else "a" + "0" * (length - 1)
+    response = client.get(detail_url(bad))
+    assert response.status_code == 404
+    assert client.resolve_calls == []  # still rejected before the pane is resolved
+
+
 def test_an_invalid_agent_id_never_resolves_the_pane(root, client_factory):
     write_session(root, SESSION)
     client = client_factory([make_agent()])
@@ -445,6 +458,51 @@ def test_every_access_is_audited_without_content(root, client_factory, state_dir
     raw = (state_dir / "audit.log").read_text(encoding="utf-8")
     for content in ("PROMPT-UNICO", "PASO-UNICO", "DESC-UNICA", "sk-ant-", "secreto"):
         assert content not in raw
+
+
+def test_an_unresolved_pane_never_reaches_the_audit_log(root, client_factory, state_dir):
+    """The URL's pane id is attacker/typo text until a real pane matched
+    it: the invalid_id / no_pane events must not carry it (a secret in
+    the path must never reach audit.log); resolved events still do."""
+    session_dir = write_session(root, SESSION)
+    write_agent(session_dir, AID)
+    client = client_factory([make_agent()])
+    hostile = SECRET  # also what a typo'd paste of a credential looks like
+
+    assert client.get(list_url(hostile)).status_code == 404
+    assert client.get(detail_url(AID, pane=hostile)).status_code == 404
+    assert client.get(detail_url("zzz", pane=hostile)).status_code == 404
+    assert client.get(detail_url("zzz", pane="w1:p1")).status_code == 404  # real pane, bad id
+    assert client.get(detail_url("x" * 500, pane=hostile)).status_code == 404
+
+    entries = [e for e in _audit_lines(state_dir) if e["action"].startswith("subagents.")]
+    assert [(e["action"], e["detail"]["outcome"]) for e in entries] == [
+        ("subagents.list", "no_pane"),
+        ("subagents.read", "no_pane"),
+        ("subagents.read", "invalid_id"),
+        ("subagents.read", "invalid_id"),
+        ("subagents.read", "invalid_id"),
+    ]
+    for entry in entries:
+        assert "pane_id" not in entry
+        assert "session_id" not in entry
+        assert "agent_id" not in entry["detail"] or entry["detail"]["outcome"] == "no_pane"
+    assert entries[1]["detail"]["agent_id"] == AID  # a validated id may be kept
+    raw = (state_dir / "audit.log").read_text(encoding="utf-8")
+    assert "sk-ant-" not in raw
+    assert "Zq9" not in raw
+
+
+def test_a_resolved_pane_keeps_its_audit_attribution(root, client_factory, state_dir):
+    session_dir = write_session(root, SESSION)
+    write_agent(session_dir, AID)
+    client = client_factory([make_agent()])
+    client.get(list_url())
+    client.get(detail_url(AID))
+    client.get(detail_url(FOREIGN_AID))  # resolved pane, nothing to read
+    entries = [e for e in _audit_lines(state_dir) if e["action"].startswith("subagents.")]
+    assert [e["detail"]["outcome"] for e in entries] == ["ok", "ok", "not_found"]
+    assert all(e["pane_id"] == "w1:p1" and e["session_id"] == SESSION for e in entries)
 
 
 def test_the_audit_attributes_the_paired_device(root, client_factory, state_dir):

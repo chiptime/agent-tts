@@ -3178,16 +3178,19 @@ def create_app(
     def _audit_subagents(
         request: Request,
         action: str,
-        pane_id: str,
+        pane_id: Optional[str],
         session_id: Optional[str],
         detail: dict,
     ) -> None:
+        """``pane_id`` is only ever a pane herdr resolved (``None`` for
+        an unresolved request: arbitrary URL text never reaches the log)."""
         entry = {
             "action": action,
-            "pane_id": pane_id,
             "device": audit_device(request),
             "detail": detail,
         }
+        if pane_id is not None:
+            entry["pane_id"] = pane_id
         if session_id:
             entry["session_id"] = session_id
         audit_log.record(entry)
@@ -3202,7 +3205,8 @@ def create_app(
         try:
             target, session_dir = _subagent_session_dir(pane_id)
         except HTTPException:
-            _audit_subagents(request, "subagents.list", pane_id, None, {"outcome": "no_pane"})
+            # The pane id is request text no pane matched: never audited.
+            _audit_subagents(request, "subagents.list", None, None, {"outcome": "no_pane"})
             raise
         rows = subagents_module.list_subagents(session_dir) if session_dir else []
         _audit_subagents(
@@ -3215,7 +3219,9 @@ def create_app(
     def history_subagent(
         request: Request,
         pane_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
-        agent_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
+        # No length cap here: ANY string off the subagent id shape is a
+        # 404 (S1), never the framework's 422 for a long one.
+        agent_id: str = PathParam(),
     ) -> dict:
         """One subagent's masked, bounded ``{prompt, steps, report?, status}``.
 
@@ -3224,13 +3230,15 @@ def create_app(
         safely readable) is the same 404.
         """
         if not subagents_module.is_valid_agent_id(agent_id):
-            _audit_subagents(request, "subagents.read", pane_id, None, {"outcome": "invalid_id"})
+            # Neither the pane (unresolved request text) nor the invalid id
+            # is audited.
+            _audit_subagents(request, "subagents.read", None, None, {"outcome": "invalid_id"})
             raise HTTPException(status_code=404, detail="subagent not found")
         try:
             target, session_dir = _subagent_session_dir(pane_id)
         except HTTPException:
             _audit_subagents(
-                request, "subagents.read", pane_id, None,
+                request, "subagents.read", None, None,
                 {"outcome": "no_pane", "agent_id": agent_id},
             )
             raise
