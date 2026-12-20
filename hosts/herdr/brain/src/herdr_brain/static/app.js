@@ -563,6 +563,7 @@
       try { callsOpenBtn.focus({ preventScroll: true }); } catch (err) { /* no focus API */ }
     }
     if (walkyUI && walkyUI.isOpen() && !st.herdrWalkySheet) walkyUI.closeFromHistory();
+    if (sentUI && sentUI.isOpen() && !st.herdrSentSheet) sentUI.closeFromHistory();
     if (CallEngineUI.drawerOpenGet() && !st.herdrDrawer && !st.herdrConvSheet && !st.herdrSettings && !st.herdrCallsSheet) {
       CallEngineUI.drawerOpenSet(false);
       drawer.classList.remove("open");
@@ -652,6 +653,7 @@
      * exits zen. */
     if (event.key !== "Escape") return;
     if (walkyUI && walkyUI.isOpen()) { walkyUI.close(); return; }
+    if (sentUI && sentUI.isOpen()) { sentUI.escape(); return; }
     if (newSheetOpen) { closeNewSheet(); return; }
     if (callsSheetOpen) { closeCallsSheet(); return; }
     if (pendingSheetOpen) { closePendingSheet(); return; }
@@ -1654,6 +1656,9 @@
     if (replyTarget) replyForm.setAttribute("data-pane", replyTarget);
     else replyForm.removeAttribute("data-pane");
     replyForm.classList.toggle("hidden", !replyTarget);
+    /* P132-07: the sent-line chips and sheet follow the composer's pane
+     * (a change closes the sheet and drops the previous pane's chips). */
+    if (sentUI) sentUI.setPane(replyTarget);
     /* The Stop button rides the composer's target (S12): same pane, and
      * disarmed whenever the target moves — an armed stop must never
      * point at a pane the user stopped looking at. A receipt card from
@@ -1790,6 +1795,9 @@
              * lives in the pane's input line now, and re-sending the
              * composer text would duplicate it. */
             replyInput.value = "";
+            /* P132-07: the brain confirmed the send, so its sent log has a
+             * new line: the suggestion chips read it again. */
+            if (sentUI) sentUI.noteSent(paneId);
             var receipt = body && body.receipt;
             if (receipt && window.Receipts) paintReceipt(receipt);
             else hideReceipt();
@@ -2255,6 +2263,33 @@
       writeFetch: writeFetch,
       t: t,
       toast: function (text, durationMs) { showToast(text, durationMs); }
+    })
+    : null;
+
+  /* Sent lines (P132-07): the 🕘 button in the composer opens #sent-sheet
+   * (sent.js) — the composer pane's recorded lines, searchable, with a
+   * forget per row and a confirmed «clear all» — and the chips above the
+   * composer offer them while typing. A row or chip tap only FILLS the
+   * composer (same seam as the dock's fill); sending stays the composer's
+   * verified path. Reads ride readFetch (GET /sent), the two forget
+   * routes ride writeFetch; nothing is fetched at boot. The chips' own
+   * Ajustes switch (settingsPanel.sentSuggest) never touches the server
+   * log. */
+  var sentUI = window.SentUI
+    ? window.SentUI.create({
+      doc: document,
+      readFetch: readFetch,
+      writeFetch: writeFetch,
+      t: t,
+      toast: function (text, durationMs) { showToast(text, durationMs); },
+      input: replyInput,
+      suggestEnabled: function () {
+        return !settingsPanel || settingsPanel.get().sentSuggest !== false;
+      },
+      fill: function (text) {
+        replyInput.value = text;
+        try { replyInput.focus(); } catch (err) { /* detached */ }
+      }
     })
     : null;
 
@@ -6306,6 +6341,7 @@
       paintSupportCard();
       /* P132-03: the walky sheet re-paints its state words and times. */
       if (walkyUI) walkyUI.repaint();
+      if (sentUI) sentUI.repaint();
       refreshState();
       /* Boot registration runs before statusCards exists; the guard
        * covers the initial subscribe call, later switches repaint. */
@@ -6330,14 +6366,19 @@
         zenExit: $("zen-exit-btn"),
         haptics: $("haptics-btn"),
         hapticsRow: $("haptics-row"),
+        sentSuggest: $("sent-suggest-btn"),
         language: $("language-btn"),
       },
       labels: {
         font: function (key) { return t(key); },
         zen: function (key) { return t(key); },
         haptics: function (key) { return t(key); },
+        sentSuggest: function (key) { return t(key); },
         language: function (key) { return t(key); },
       },
+      /* P132-07: only the chips follow this switch; GET/POST/DELETE on
+       * /sent are never called from here. */
+      onSentSuggest: function (on) { if (sentUI) sentUI.setSuggestEnabled(on); },
       postLocale: function (code) {
         readFetch("/call/context", {
           method: "POST",

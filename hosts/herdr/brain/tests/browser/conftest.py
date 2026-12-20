@@ -409,6 +409,11 @@ class KaraokeHarness:
             "themes": [{**doc, "built_in": True} for doc in BUILT_INS],
             "skipped": [],
         })
+        # P132-07 sent-line chips: the on-demand GET /sent the composer
+        # reads at its first focus and again after a confirmed send (never
+        # at boot). Default: an empty log, so every suite that sends a
+        # reply stays inside the fail-closed traffic guard.
+        self.respond("/sent", {"pane_id": None, "entries": []}, query=("pane_id", "limit"))
         # S4 update notice: the boot /build poll the updater runs. The
         # 404 default stands the poller down (an older brain predates
         # the endpoint) — exactly the graceful fallback the page ships.
