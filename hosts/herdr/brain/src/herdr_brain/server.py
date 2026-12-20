@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import glob
 import hmac
 import json
 import logging
@@ -59,6 +60,7 @@ from . import session_launcher
 from . import uploads as uploads_module
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
+from . import subagents as subagents_module
 from . import workspace
 from .audit import AuditLog
 from .config import Settings
@@ -152,7 +154,13 @@ from .tools import (
     CrewTargetRefused,
 )
 from .tools import status_payload as _status_payload
-from .transcripts import DEFAULT_OPENCODE_DB, recent_sessions, resume_target
+from .transcripts import (
+    DEFAULT_OPENCODE_DB,
+    ClaudeTranscript,
+    connector_for,
+    recent_sessions,
+    resume_target,
+)
 from .tts import (
     TTS_BACKEND_MISSING,
     TTS_BACKEND_OK,
@@ -3107,6 +3115,145 @@ def create_app(
                 "has_more": False,
                 "limit": clamp_limit(limit),
             }
+
+    # ── Subagent reads (P132-48b) ─────────────────────────────────────
+    # Discovery + masked detail of the subagents a Claude session spawned
+    # (the pure core is subagents.py). The session folder is derived ONLY
+    # from the pane's own connector — nothing in the request (query,
+    # body, agent id) can name a session or a root — and an agent id that
+    # is not the subagent id shape is a 404 before the pane is even
+    # resolved. Both routes are plain READS behind the ordinary device
+    # gate (never device-exempt) and leave an audit line without content.
+
+    _SESSION_ID_RE = re.compile(r"[0-9a-fA-F-]{16,}")
+
+    def _subagent_session_dir(pane_id: str):
+        """``(target, session_dir)`` of a LOCAL pane; ``session_dir`` is
+        None when the pane's harness keeps no readable subagent store.
+
+        Raises 404 for a pane that is not exactly a local pane: the
+        focused-pane fallback of ``resolve_target`` would hand another
+        pane's subagents to the caller.
+        """
+        try:
+            peer = crew_remote_peer(pane_id)
+        except HTTPException:
+            peer = pane_id  # a host-shaped id that names nothing local
+        if peer is not None:
+            raise HTTPException(status_code=404, detail="pane not found")
+        try:
+            target = tools.resolve_target(pane_id)
+        except Exception:  # noqa: BLE001 — a reading endpoint never 500s
+            target = None
+        if target is None or target.pane_id != pane_id:
+            raise HTTPException(status_code=404, detail="pane not found")
+        session_id = target.session_value or ""
+        if not _SESSION_ID_RE.fullmatch(session_id):
+            return target, None
+        try:
+            reader = connector_for(target.agent, session_id)
+        except Exception:  # noqa: BLE001
+            reader = None
+        if not isinstance(reader, ClaudeTranscript):
+            return target, None
+        try:
+            root_real = os.path.realpath(reader.root)
+            logs = sorted(glob.glob(os.path.join(reader.root, "*", f"{session_id}.jsonl")))
+            if not logs:
+                return target, None
+            session_real = os.path.realpath(
+                os.path.join(os.path.dirname(logs[0]), session_id)
+            )
+        except (OSError, ValueError):
+            return target, None
+        # A session folder that resolves outside the connector's root
+        # (or under another name) is an escape, not a store.
+        if (
+            os.path.basename(session_real) != session_id
+            or os.path.dirname(os.path.dirname(session_real)) != root_real
+        ):
+            return target, None
+        return target, session_real
+
+    def _audit_subagents(
+        request: Request,
+        action: str,
+        pane_id: str,
+        session_id: Optional[str],
+        detail: dict,
+    ) -> None:
+        entry = {
+            "action": action,
+            "pane_id": pane_id,
+            "device": audit_device(request),
+            "detail": detail,
+        }
+        if session_id:
+            entry["session_id"] = session_id
+        audit_log.record(entry)
+
+    @app.get("/history/{pane_id}/subagents")
+    def history_subagents(
+        request: Request,
+        pane_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
+    ) -> dict:
+        """Subagents of one pane's Claude session, newest first (masked,
+        capped). A pane whose harness has no subagent store lists none."""
+        try:
+            target, session_dir = _subagent_session_dir(pane_id)
+        except HTTPException:
+            _audit_subagents(request, "subagents.list", pane_id, None, {"outcome": "no_pane"})
+            raise
+        rows = subagents_module.list_subagents(session_dir) if session_dir else []
+        _audit_subagents(
+            request, "subagents.list", target.pane_id, target.session_value or None,
+            {"outcome": "ok", "count": len(rows)},
+        )
+        return {"pane_id": target.pane_id, "subagents": rows}
+
+    @app.get("/history/{pane_id}/subagent/{agent_id}")
+    def history_subagent(
+        request: Request,
+        pane_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
+        agent_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
+    ) -> dict:
+        """One subagent's masked, bounded ``{prompt, steps, report?, status}``.
+
+        An id off the subagent shape is a 404 BEFORE the pane is resolved
+        or any path exists; an id of another session (or one that is not
+        safely readable) is the same 404.
+        """
+        if not subagents_module.is_valid_agent_id(agent_id):
+            _audit_subagents(request, "subagents.read", pane_id, None, {"outcome": "invalid_id"})
+            raise HTTPException(status_code=404, detail="subagent not found")
+        try:
+            target, session_dir = _subagent_session_dir(pane_id)
+        except HTTPException:
+            _audit_subagents(
+                request, "subagents.read", pane_id, None,
+                {"outcome": "no_pane", "agent_id": agent_id},
+            )
+            raise
+        session_id = target.session_value or None
+        payload = None
+        if session_dir:
+            try:
+                payload = subagents_module.read_subagent(session_dir, agent_id)
+            except subagents_module.SubagentError:
+                payload = None
+            except Exception:  # noqa: BLE001 — a reading endpoint never 500s
+                payload = None
+        if payload is None:
+            _audit_subagents(
+                request, "subagents.read", target.pane_id, session_id,
+                {"outcome": "not_found", "agent_id": agent_id},
+            )
+            raise HTTPException(status_code=404, detail="subagent not found")
+        _audit_subagents(
+            request, "subagents.read", target.pane_id, session_id,
+            {"outcome": "ok", "agent_id": agent_id, "count": len(payload.get("steps") or [])},
+        )
+        return {"pane_id": target.pane_id, **payload}
 
     @app.get("/conversation/{pane_id}/rendered")
     def conversation_rendered(

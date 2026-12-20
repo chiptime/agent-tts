@@ -89,6 +89,11 @@ METADATA_KEYS = frozenset({
     # are metadata like ``outcome``.
     "ext",
     "mime",
+    # P132-48b subagent reads: ``agent_id`` is only ever audited AFTER it
+    # matched the fixed subagent id shape (``^a[0-9a-f]{6,32}$``), so it is
+    # an identifier, not content; an id that failed the shape is never
+    # written at all.
+    "agent_id",
 })
 
 # A constant, never "⟨n chars⟩". An exact length is itself content — a
