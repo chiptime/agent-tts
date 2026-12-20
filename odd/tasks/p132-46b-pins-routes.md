@@ -90,6 +90,18 @@ Design (assumptions, defaults of the brief/research U6):
 - L10: full Unit/API in isolated SANDBOX: 7138 passed, 2 skipped, 0 failed,
   200.94 s. Static files untouched.
 - L11: verifier pending (lead dispatches independent re-verification).
+- L12 (lead, operator-approved): with masking off, preserve the 46a store's
+  raw complete fences and long runs, but always hide incomplete private-key
+  fences. Omit unresolved pane IDs from pin audit events; retain resolved
+  pane and session attribution. Do not alter `item_id` or `ts`.
+- L13: RED: 8 failed, 175 passed. GREEN: focused pins routes, access, pins
+  store, secrets masker and audit tests: 353 passed. Six targeted mutations
+  were each caught. Isolated full Unit/API: 7162 passed, 2 skipped, 1 warning.
+  The 422 echo and `secrets_mask.py` changes remain outside scope. Independent
+  verification of this revision is pending.
+
+`item_id` and `ts` are persisted verbatim under the 46a store contract; only
+the pin text is subject to masking and the pins-only incomplete-fence guard.
 
 ## Per-S# status (self-check, NOT an independent verdict)
 

@@ -16,6 +16,12 @@ routes only expose it. Pinned here, through the public interface:
   masks and truncates — so neither persists nor answers, and the masking
   work an adversarial body can demand is bounded. No claim to detect
   every secret.
+- S3c (masking switch): an incomplete private-key fence is hidden ALWAYS (a
+  fail-closed floor, also with ``HERDR_BRAIN_SECRET_MASKING=off``); the
+  long-run replacement only runs while masking is on, so with the switch off
+  the text is what the masker leaves — raw, like the 46a store.
+- S6b: refusals for a pane that never resolved leave NO ``pane_id`` in the
+  audit trail (the 48b pattern); resolved panes keep ``pane_id`` + session.
 - S6: POST/DELETE ride the write gate (Origin + device), GET the gated
   read, and every mutation leaves one audit line WITHOUT the pin content.
 """
@@ -799,3 +805,193 @@ class TestBoundedWork:
         resp = pin(client, text="x" * 150_000)
         assert resp.status_code == 200
         assert len(resp.json()["pin"]["text"]) == MAX_PIN_CHARS
+
+
+# ── S3c: the masking switch (HERDR_BRAIN_SECRET_MASKING) ─────────────────────
+
+
+@pytest.fixture(params=["on", "off"])
+def masking(request, monkeypatch):
+    if request.param == "off":
+        monkeypatch.setenv(secrets_mask.ENV_VAR, "off")
+    else:
+        monkeypatch.delenv(secrets_mask.ENV_VAR, raising=False)
+    assert secrets_mask.masking_enabled() is (request.param == "on")
+    return request.param
+
+
+@pytest.fixture
+def off(monkeypatch):
+    monkeypatch.setenv(secrets_mask.ENV_VAR, "off")
+    assert secrets_mask.masking_enabled() is False
+
+
+def core_add(tmp_path, text, kind="reply"):
+    """What the 46a store alone keeps for ``text`` (no route, no guard)."""
+    store = pins_store.PinsStore(tmp_path / "core-pins")
+    return store.add_pin("core-session", "core-item", kind, text)["text"]
+
+
+class TestMaskingSwitch:
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            ("see:\n" + fence(end=False), "see:\n" + PH_PEM),
+            (fence("OPENSSH PRIVATE KEY", end=False) + "\nprose after", PH_PEM),
+            ("-----BEGIN PRIVATE KEY\n" + FAKE, PH_PEM),
+            ("-----BEGIN PRIVATE KEY-----\n" + FAKE + "\n-----END CERTIFICATE-----", PH_PEM),
+        ],
+        ids=["open", "openssh-prose", "no-dashes", "mismatched-end"],
+    )
+    def test_s3c_an_incomplete_fence_is_hidden_with_masking_on_or_off(
+        self, client, state, masking, raw, expected
+    ):
+        resp = pin(client, text=raw)
+        assert resp.json()["pin"]["text"] == expected
+        assert FAKE not in resp.text
+        assert FAKE not in everything_the_pin_touched(client, state)
+
+    def test_s3c_a_long_secret_run_is_replaced_only_while_masking_is_on(
+        self, client, masking
+    ):
+        run = "token=" + "Z" * 1100
+        stored = pin(client, text=run).json()["pin"]["text"]
+        if masking == "on":
+            assert stored == PH_RUN
+        else:
+            assert stored == run  # untouched: the masker is off, so is the run rule
+
+    def test_s3c_with_masking_off_the_text_is_what_the_46a_core_keeps(
+        self, tmp_path, monkeypatch, off
+    ):
+        client = TestClient(make_app(tmp_path, monkeypatch), base_url=LOOPBACK)
+        samples = {
+            "provider key": "key " + PROVIDER_KEY + " tail",
+            "assignment": "password=SYNTHETICvalue99 and more",
+            "long secret run": "token=" + "Z" * 1100,
+            "huge secret run": rep("password=", 150_000),
+            "benign": "plain prose, nothing to hide",
+            "complete block": "a " + fence() + " b",
+            "past the cap": "q" * (MAX_PIN_CHARS + 500),
+        }
+        for i, (name, raw) in enumerate(samples.items()):
+            routed = pin(client, f"item-{i}", text=raw).json()["pin"]["text"]
+            assert routed == core_add(tmp_path / name.replace(" ", "-"), raw), name
+
+    def test_s3c_with_masking_off_the_route_differs_from_the_core_only_on_incomplete_fences(
+        self, tmp_path, monkeypatch, off
+    ):
+        client = TestClient(make_app(tmp_path, monkeypatch), base_url=LOOPBACK)
+        raw = "keep " + fence(end=False)
+        core = core_add(tmp_path, raw)
+        routed = pin(client, text=raw).json()["pin"]["text"]
+        assert FAKE in core and FAKE not in routed  # the floor is the ONLY difference
+        assert routed == "keep " + PH_PEM
+
+    def test_s3c_a_complete_block_then_an_open_tail_with_masking_off(self, client, off):
+        raw = "a " + fence() + " mid " + fence(end=False) + " tail"
+        stored = pin(client, text=raw).json()["pin"]["text"]
+        # the complete block is the masker's business (raw while off)...
+        assert stored.startswith("a " + fence() + " mid ")
+        # ...the open one is hidden to the end
+        assert stored.endswith(PH_PEM) and stored.count(FAKE) == 3  # only the complete block's lines
+
+    def test_s3c_the_switch_is_read_at_call_time(self, client, monkeypatch):
+        run = "token=" + "Z" * 1100
+        monkeypatch.setenv(secrets_mask.ENV_VAR, "off")
+        assert pin(client, "a", text=run).json()["pin"]["text"] == run
+        monkeypatch.delenv(secrets_mask.ENV_VAR)
+        assert pin(client, "b", text=run).json()["pin"]["text"] == PH_RUN
+
+    def test_s3c_guard_function_follows_the_same_rules(self, monkeypatch):
+        run = "password=" + "Z" * 1100
+        open_fence = "x " + fence(end=False)
+        monkeypatch.delenv(secrets_mask.ENV_VAR, raising=False)
+        assert server_module.scrub_pin_text(run) == PH_RUN
+        assert server_module.scrub_pin_text(open_fence) == "x " + PH_PEM
+        monkeypatch.setenv(secrets_mask.ENV_VAR, "off")
+        assert server_module.scrub_pin_text(run) == run
+        assert server_module.scrub_pin_text(open_fence) == "x " + PH_PEM
+
+    @pytest.mark.parametrize("name", ["password= repeated", "open fence repeated", "fence header junk"])
+    def test_s3c_adversarial_200k_with_masking_off_stays_fast(self, client, off, name):
+        text = ADVERSARIAL[name](199_000)  # under the 200k request cap for every shape
+        start = time.perf_counter()
+        resp = pin(client, text=text)
+        assert resp.status_code == 200
+        assert time.perf_counter() - start < WORK_BUDGET_S
+        assert FAKE not in resp.text
+
+
+# ── S6b: no unresolved pane id in the audit trail ────────────────────────────
+
+
+class TestUnresolvedPaneAudit:
+    SENTINEL = "SYNTHETICPANESENTINEL"
+    BAD_PANE = "sk-proj-" + SENTINEL + "0123456789ab"
+
+    def test_s6b_an_unknown_pane_never_reaches_the_audit_log(self, client, state):
+        assert pin(client, pane=self.BAD_PANE).status_code == 404
+        assert client.get(f"/pane/{self.BAD_PANE}/pins").status_code == 404
+        assert client.delete(f"/pane/{self.BAD_PANE}/pins/abc").status_code == 404
+        events = pin_events(state)
+        # the refusals ARE audited — as events with no pane
+        assert [(e["action"], e["detail"]["outcome"]) for e in events] == [
+            ("pin.add", "unknown_pane"),
+            ("pin.remove", "unknown_pane"),
+        ]
+        assert all("pane_id" not in e and "session_id" not in e for e in events)
+        assert self.SENTINEL not in (state / "audit.log").read_text("utf-8")
+
+    def test_s6b_a_remote_crew_pane_is_not_audited_by_id_either(
+        self, tmp_path, monkeypatch, state
+    ):
+        client = TestClient(
+            make_app(tmp_path, monkeypatch, crew=RemotePeerGateway()), base_url=LOOPBACK
+        )
+        assert pin(client, pane="other:p1").status_code == 422
+        event = pin_events(state)[0]
+        assert event["detail"]["outcome"] == "remote_pane" and "pane_id" not in event
+
+    def test_s6b_a_resolved_pane_keeps_pane_id_and_session(self, client, state):
+        pid = pin(client).json()["pin"]["id"]
+        client.delete(f"/pane/{PANE}/pins/{pid}")
+        for event in pin_events(state):
+            assert event["pane_id"] == PANE and event["session_id"] == SESSION
+
+    def test_s6b_a_resolved_pane_without_a_session_keeps_pane_id_only(
+        self, tmp_path, monkeypatch, state
+    ):
+        client = TestClient(make_app(tmp_path, monkeypatch, panes={PANE: None}), base_url=LOOPBACK)
+        assert pin(client).status_code == 409
+        event = pin_events(state)[0]
+        assert event["detail"]["outcome"] == "no_session"
+        assert event["pane_id"] == PANE and "session_id" not in event
+
+    def test_s6b_a_limit_refusal_on_a_resolved_pane_keeps_both(self, client, state):
+        for i in range(MAX_PINS):
+            pin(client, f"turn-{i}")
+        pin(client, "turn-extra")
+        event = pin_events(state)[-1]
+        assert event["detail"]["outcome"] == "limit"
+        assert event["pane_id"] == PANE and event["session_id"] == SESSION
+
+
+# ── item_id / ts contract (documented, not altered) ──────────────────────────
+
+
+class TestItemIdAndTsAreVerbatim:
+    def test_item_id_and_ts_are_kept_as_the_store_contract_says_the_text_is_masked(
+        self, client, state
+    ):
+        """46a contract: ``item_id`` / ``ts`` are stored as given (the reader's
+        turn id and an ISO time); only the pin ``text`` is masked."""
+        item = "turn-" + PROVIDER_KEY
+        resp = client.post(
+            f"/pane/{PANE}/pins",
+            json={"item_id": item, "kind": "reply", "text": "key " + PROVIDER_KEY, "ts": "2026-12-20T10:00:00Z"},
+        )
+        body = resp.json()["pin"]
+        assert body["item_id"] == item and body["ts"] == "2026-12-20T10:00:00Z"
+        assert PROVIDER_KEY not in body["text"] and "sk-proj-…[masked]" in body["text"]
+        assert PROVIDER_KEY not in (state / "audit.log").read_text("utf-8")  # never audited

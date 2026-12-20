@@ -95,7 +95,7 @@ from .pairing import (
 )
 from .reader import ReaderCache, turn_id
 from .sdk import register_sdk_surface
-from .secrets_mask import mask_text
+from .secrets_mask import mask_text, masking_enabled
 from .send_tracking import TRACKED_OUTCOMES, SendTracker
 from .send_receipts import SendReceiptStore
 from .sent_log import ID_PATTERN, SentLog, SentLogError
@@ -779,6 +779,17 @@ PIN_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 #
 # The run delimiters and the secret words mirror the masker's
 # ``_VALUE_RE`` class and key names; tests fail if they drift apart.
+#
+# The operator's masking switch (``HERDR_BRAIN_SECRET_MASKING=off``) is
+# honoured, with ONE floor: an INCOMPLETE private-key fence is hidden
+# even with masking off (operator-authorised, fail-closed). Everything
+# else follows the masker: with the switch off a complete block and a
+# long run are left exactly as the 46a store keeps them (raw). The switch
+# is read per call, like the masker's own.
+#
+# ``item_id`` and ``ts`` are NOT guarded: the 46a store keeps them as
+# given (the reader's turn id and an ISO time) and only the pin ``text``
+# is masked; the route does not validate their shape either.
 
 #: Longest delimiter-free run kept when it names a secret.
 PIN_RUN_MAX = 1024
@@ -805,7 +816,10 @@ _PIN_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY")
 _PIN_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
 
 
-def _scrub_pin_pem(text: str) -> str:
+def _scrub_pin_pem(text: str, hide_complete: bool) -> str:
+    """Hides incomplete fences always; complete blocks only when
+    ``hide_complete`` (masking on) — otherwise they stay as the masker
+    leaves them."""
     if "-----BEGIN " not in text:
         return text
     out: List[str] = []
@@ -816,10 +830,11 @@ def _scrub_pin_pem(text: str) -> str:
             out.append(text[pos:])
             break
         out.append(text[pos:begin.start()])
-        out.append(PIN_PEM_PLACEHOLDER)
         end = _PIN_PEM_END.search(text, begin.end())
         if end is None:
-            break  # incomplete: everything from the fence on is hidden
+            out.append(PIN_PEM_PLACEHOLDER)  # incomplete: hidden to the end
+            break
+        out.append(PIN_PEM_PLACEHOLDER if hide_complete else text[begin.start():end.end()])
         pos = end.end()
     return "".join(out)
 
@@ -832,9 +847,12 @@ def _redact_pin_long_runs(text: str) -> str:
 
 
 def scrub_pin_text(text: str) -> str:
-    """The pins guard: incomplete/complete private-key fences, then long
-    secret-bearing runs. Pure, linear, idempotent."""
-    return _redact_pin_long_runs(_scrub_pin_pem(text))
+    """The pins guard. Masking on: private-key fences (complete and
+    incomplete), then long secret-bearing runs. Masking off: only the
+    incomplete-fence floor. Pure, linear, idempotent per mode."""
+    enabled = masking_enabled()
+    text = _scrub_pin_pem(text, hide_complete=enabled)
+    return _redact_pin_long_runs(text) if enabled else text
 
 
 class PinCreateRequest(BaseModel):
@@ -4920,6 +4938,11 @@ def create_app(
             )
         return session_id
 
+    #: Refusals raised before the pane resolved to a local herdr pane: the
+    #: id is whatever the client typed, so the trail omits it (the 48b
+    #: pattern, d55b6efb). Resolved panes keep pane_id and session_id.
+    unresolved_pin_outcomes = ("unknown_pane", "remote_pane")
+
     def _pin_audit(
         action: str,
         pane_id: str,
@@ -4927,9 +4950,10 @@ def create_app(
         detail: dict,
         session_id: Optional[str] = None,
     ) -> None:
+        resolved = detail.get("outcome") not in unresolved_pin_outcomes
         audit_log.record({
             "action": action,
-            "pane_id": pane_id,
+            "pane_id": pane_id if resolved else None,
             "session_id": session_id,
             "device": device,
             "detail": detail,
