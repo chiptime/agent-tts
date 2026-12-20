@@ -175,3 +175,18 @@ def test_msg_hold_exits_follow_the_write_matrix():
     assert access.check_access({"host": "node.tail1234.ts.net"}, level, cfg) == (
         access.ORIGIN_REQUIRED
     )
+
+
+def test_sent_entry_delete_follows_the_write_matrix():
+    """P132-06: forgetting ONE sent-log entry mutates the log exactly like
+    the wipe — write gate, device gate, never device-exempt. The wipe and
+    the reads keep their classification."""
+    assert access.classify("DELETE", "/sent/entry") == "write"
+    assert access.classify("DELETE", "/sent") == "write"
+    assert access.classify("GET", "/sent") == "read"
+    assert access.classify("DELETE", "/sent/entry/extra") == "read"
+    assert access.is_device_exempt("DELETE", "/sent/entry") is False
+    cfg = gate_settings()
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net"}, "write", cfg
+    ) == access.ORIGIN_REQUIRED
