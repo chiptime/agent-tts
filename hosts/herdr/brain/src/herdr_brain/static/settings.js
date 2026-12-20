@@ -31,7 +31,9 @@
   };
 
   function defaults() {
-    return { font: "normal", zen: false, haptics: true };
+    /* sentSuggest (P132-07): the composer's sent-line chips. Only the
+     * chips: the server keeps recording the log whatever this says. */
+    return { font: "normal", zen: false, haptics: true, sentSuggest: true };
   }
 
   function loadSettings(storage) {
@@ -44,6 +46,7 @@
         if (FONT_STEPS.indexOf(parsed.font) !== -1) merged.font = parsed.font;
         if (typeof parsed.zen === "boolean") merged.zen = parsed.zen;
         if (typeof parsed.haptics === "boolean") merged.haptics = parsed.haptics;
+        if (typeof parsed.sentSuggest === "boolean") merged.sentSuggest = parsed.sentSuggest;
       }
     } catch (err) { /* corrupt payload: the defaults above hold */ }
     return merged;
@@ -138,6 +141,12 @@
         : "haptics";
     }
 
+    function applySentSuggest() {
+      if (!rows.sentSuggest) return;
+      var key = settings.sentSuggest ? "settings.sent_suggest_on" : "settings.sent_suggest_off";
+      rows.sentSuggest.textContent = labels.sentSuggest ? labels.sentSuggest(key) : key;
+    }
+
     function applyLanguage() {
       if (!rows.language || !i18n) return;
       var code = i18n.getLocale();
@@ -180,6 +189,14 @@
         applyHaptics();
       });
     }
+    if (rows.sentSuggest && rows.sentSuggest.addEventListener) {
+      rows.sentSuggest.addEventListener("click", function () {
+        settings.sentSuggest = !settings.sentSuggest;
+        persist();
+        applySentSuggest();
+        if (typeof deps.onSentSuggest === "function") deps.onSentSuggest(settings.sentSuggest);
+      });
+    }
     if (rows.language && rows.language.addEventListener && i18n) {
       rows.language.addEventListener("click", function () {
         var order = i18n.locales ? i18n.locales() : [i18n.getLocale()];
@@ -189,11 +206,13 @@
       });
       if (i18n.subscribe) i18n.subscribe(applyLanguage);
     }
+    if (i18n && i18n.subscribe && rows.sentSuggest) i18n.subscribe(applySentSuggest);
 
     /* Initial paint. */
     applyFont();
     applyZen();
     applyHaptics();
+    applySentSuggest();
     applyLanguage();
 
     return {

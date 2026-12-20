@@ -200,7 +200,7 @@ EXPECTED_DIGESTS = {
     # P132-44 re-pin ("/", /cockpit.js, both i18n): the terminal FindBar
     # (⌕ toggle, #terminal-find-bar markup + CSS, cockpit.js find wiring,
     # terminal.find* labels).
-    "/": "0c5742e3a7722771c935ed0590954edcce5074f8a3c163d70459f6f3fb171352",
+    "/": "8006acf5d83fa65007a466f08b0845e52bc02d4f29863c2e023ea3ed7f86dc74",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -288,7 +288,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "bf0f33ca014f2df8ea12f6fd14d5dad934cf766494e15a2f974de8db7af0280c",
+    "/app.js": "ce60bb10aa809eab80ae9336443627d79fa8c5ae11a346a52ca8d01b8ccc89eb",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "d84d8d3c316f6962d6d8cd5785bad7acc718afebd0eef19f1213b444a6ebae18",
@@ -371,14 +371,14 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "1761f6ad99c2fd2a364e3f93661a5df4fe2c6db36436d975399d6fb87c1dbe5d",
-    "/i18n/es.js": "a8c68dcd253ab06cd01ae920efb6ff4c8f0432c32557f17b15c7247476b71f60",
+    "/i18n/en.js": "9322f692ad26a2ac2ec8603fe85a9770d0550183ed4170bf43e5264108e7236c",
+    "/i18n/es.js": "4adfd1e3c5e649234ba6b98cc8fc7119a33b56731aa1e356a3df70d684ba6fab",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
     # and the ≥1280px 2-column layout; sw.js untouched (no new shell
     # asset), zero new boot fetches (the filter is DOM/localStorage).
-    "/settings.js": "3cadd1ba11c3f1e38d453eb7b33767d06bf6a81e65490b4c2ffc84ab1fd08e92",
+    "/settings.js": "e425ded17a11f9905b0239771ae6ab1973d0c9d30b541ee4ec2b7a4ac1472983",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",
     # On-demand static assets (not fetched at boot, pinned so any byte edit
@@ -408,6 +408,11 @@ EXPECTED_DIGESTS = {
     # both i18n above re-pinned for the header ✉ button, #walky-sheet, the dead
     # #pane-msg* removal and the walky.* keys; /sw.js precaches it (unpinned by design).
     "/walky.js": "e1e49cb30068cba0128f159a1411a958d1f64a00b05cd27ca9f00d74049414d8",
+    # P132-07: SentUI (sent-line sheet, suggestion chips, Ajustes toggle); "/" (the
+    # floating strip + #sent-sheet + settings row), "/app.js" (the composer/Escape/back/
+    # confirmed-send glue), "/settings.js" (the sentSuggest switch) and both i18n (sent.*
+    # + settings.sent_suggest*) re-pinned; /sw.js precaches it (unpinned by design).
+    "/sent.js": "444f902b45c1e88854c056799702bdecc2d3b10621bc4982467f707f98387f7c",
 }
 
 

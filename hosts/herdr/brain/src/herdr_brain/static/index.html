@@ -4512,6 +4512,263 @@
       #walky-sheet, #walky-sheet.open,
       #walky-backdrop, #walky-backdrop.open { transition: none; }
     }
+
+    /* ── SENT SHEET + SUGGESTION CHIPS (P132-07) ─────────
+     * One strip — the 🕘 button and, beside it, the chips (a horizontally
+     * scrolling run that only fills while there is something to offer).
+     * It FLOATS (position: fixed, placed by sent.js) just BELOW the
+     * cockpit tab row instead of taking part in the layout, and exists
+     * only while the composer has the focus (:focus-within also covers a
+     * tap on the 🕘 or a chip, which move focus inside the form). Both
+     * load-bearing: the idle composer keeps the height the compact-zone
+     * budgets pin, and showing or hiding the strip can never shift Stop /
+     * Send under a finger mid-tap. It never overlaps a control: it sits
+     * over the transcript's top edge, not over the tabs, find, fullscreen,
+     * Stop, Send or the call button. With no chips only the 🕘 takes
+     * taps (the rest of the strip is click-through and unpainted). The
+     * sheet sits on the same band as the walky sheet (backdrop 19 /
+     * sheet 20, confirmation card 27). Every control is a ≥44px target;
+     * a line's text is only ever a text node. */
+    #sent-bar {
+      position: fixed;
+      top: 0; left: 0; width: 100%;
+      z-index: 12;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      box-sizing: border-box;
+      padding: 4px var(--sp-3);
+      pointer-events: none;
+    }
+    #sent-bar > * { pointer-events: auto; }
+    #sent-bar.has-chips {
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+      box-shadow: 0 6px 14px #0003;
+      pointer-events: auto;
+    }
+    #pane-reply:focus-within #sent-bar { display: flex; }
+    #pane-reply #sent-open {
+      flex: 0 0 44px;
+      min-width: 44px; min-height: 44px;
+      padding: 0;
+      font-size: 18px;
+      line-height: 1;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    #sent-chips {
+      flex: 0 1 auto;
+      display: flex;
+      gap: 8px;
+      min-width: 0;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+    #sent-chips.hidden { display: none; }
+    #sent-chips .sent-chip {
+      flex: 0 0 auto;
+      min-width: 44px; min-height: 44px;
+      max-width: 70%;
+      padding: 8px 14px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: var(--fs-sm);
+      font-weight: 600;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+    }
+    #sent-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 19;
+      background: rgba(9, 12, 18, 0.5);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.28s ease, visibility 0s 0.28s;
+    }
+    #sent-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 0.28s ease;
+    }
+    #sent-sheet {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      margin-inline: auto;
+      width: 100%;
+      max-width: 560px;
+      height: 85dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 18px 18px 0 0;
+      box-shadow: 0 -12px 40px #0006;
+      z-index: 20;
+      overflow: hidden;
+      transform: translateY(calc(100% + 32px));
+      visibility: hidden;
+      transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.28s;
+    }
+    #sent-sheet.open {
+      transform: translateY(0);
+      visibility: visible;
+      transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    @media (max-width: 480px) {
+      #sent-sheet { height: 100dvh; border: 0; border-radius: 0; }
+    }
+    #sent-close {
+      flex: 0 0 auto;
+      width: 48px; height: 48px;
+      font-size: 16px; font-weight: 700;
+      background: var(--chip-bg);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    #sent-tools {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 8px 14px;
+    }
+    #sent-search {
+      width: 100%;
+      min-height: 48px;
+      padding: 10px 12px;
+      font: inherit;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    #sent-scope { display: flex; gap: 8px; }
+    #sent-scope button {
+      flex: 1 1 0;
+      min-width: 44px; min-height: 44px;
+      padding: 8px 12px;
+      font-weight: 700;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    #sent-scope button[aria-pressed="true"] {
+      color: var(--panel);
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    #sent-hint {
+      font-size: var(--fs-xs);
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    #sent-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 4px 14px 10px;
+    }
+    .sent-note {
+      padding: var(--sp-3);
+      font-size: var(--fs-sm);
+      color: var(--muted);
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+    .sent-note.sent-error { color: var(--danger); }
+    .sent-row {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: stretch;
+      gap: 6px;
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--chip-bg);
+    }
+    .sent-row .sent-use {
+      flex: 1 1 auto;
+      min-width: 0;
+      min-height: 44px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px 12px;
+      text-align: left;
+      color: var(--text);
+      background: transparent;
+      border: 0;
+      border-radius: 12px;
+    }
+    .sent-line {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: var(--fs-sm);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .sent-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 8px;
+      font-size: var(--fs-xs);
+      color: var(--muted);
+    }
+    .sent-count { font-weight: 800; color: var(--text); }
+    .sent-row .sent-forget {
+      flex: 0 0 auto;
+      min-width: 44px; min-height: 44px;
+      padding: 0 8px;
+      font-size: 16px;
+      background: transparent;
+      border: 0;
+      border-left: 1px solid var(--line);
+      border-radius: 0 12px 12px 0;
+    }
+    .sent-row .sent-forget:disabled { opacity: 0.55; cursor: default; }
+    #sent-strip {
+      flex: 0 0 auto;
+      padding: 8px 14px;
+      font-size: var(--fs-sm);
+      border-top: 1px solid var(--line);
+      color: var(--text);
+      background: var(--chip-bg);
+      overflow-wrap: anywhere;
+    }
+    #sent-strip.hidden { display: none; }
+    #sent-strip.sent-strip-err { color: var(--danger); }
+    #sent-foot {
+      flex: 0 0 auto;
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+      border-top: 1px solid var(--line);
+    }
+    #sent-clear {
+      width: 100%;
+      min-height: 48px;
+      padding: 8px 14px;
+      font-weight: 700;
+      color: var(--danger);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #sent-sheet, #sent-sheet.open,
+      #sent-backdrop, #sent-backdrop.open { transition: none; }
+    }
   </style>
 </head>
 <body>
@@ -4551,6 +4808,12 @@
     <div id="cmd-palette-backdrop" class="hidden"></div>
     <div id="cmd-palette" class="hidden" role="listbox" data-i18n-aria-label="palette.aria"></div>
     <form id="pane-reply" class="hidden">
+      <!-- P132-07: sent-line suggestion chips (sent.js). Hidden until the
+           first focus reads the pane's log and there is a line to offer. -->
+      <div id="sent-bar">
+        <button id="sent-open" type="button" aria-haspopup="dialog" title="Líneas enviadas" aria-label="Líneas enviadas" data-i18n-title="sent.open_title" data-i18n-aria-label="sent.open_aria"><span aria-hidden="true">🕘</span></button>
+        <div id="sent-chips" class="hidden" role="group" aria-label="Sugerencias de líneas enviadas" data-i18n-aria-label="sent.chips_aria"></div>
+      </div>
       <input id="pane-reply-input" type="text" placeholder="Responde al agente…" autocomplete="off" aria-label="Respuesta al agente" data-i18n-placeholder="reply.placeholder" data-i18n-aria-label="reply.aria">
       <!-- Stop (S12): interrupt the running turn. Contextual in composer. Double-tap arming:
            the first tap arms for ~3 s, the second sends POST /pane/stop. -->
@@ -4890,6 +5153,10 @@
         <span class="s-label" data-i18n="settings.haptics">Háptica</span>
         <button id="haptics-btn" type="button">Háptica: Sí</button>
       </div>
+      <div class="s-row" data-settings-keywords="historial lineas enviadas chips sugerencias suggestions history">
+        <span class="s-label" data-i18n="settings.sent_suggest">Sugerencias de envíos</span>
+        <button id="sent-suggest-btn" type="button">Sugerencias de envíos: Sí</button>
+      </div>
       <div class="s-row">
         <span class="s-label" data-i18n="settings.pending">Pendientes</span>
         <button id="pending-open" type="button" title="Ver los avisos pendientes" data-i18n-title="settings.pending_open_aria">🔔 Pendientes (<span id="pending-menu-count">0</span>)</button>
@@ -5034,6 +5301,31 @@
     </form>
   </section>
 
+  <!-- Sent sheet (P132-07): the pane's sent-line history, opened ONLY by the
+       🕘 button in the composer. window.SentUI (sent.js) paints every line
+       with textContent only; a row tap fills the reply box and never sends.
+       ✕ / backdrop / Escape / Android back all close it. -->
+  <div id="sent-backdrop" aria-hidden="true"></div>
+  <section id="sent-sheet" role="dialog" aria-modal="true" aria-label="Líneas enviadas" data-i18n-aria-label="sent.aria" inert>
+    <div class="cs-head">
+      <span class="cs-title" data-i18n="sent.title">Enviados</span>
+      <button id="sent-close" type="button" title="Cerrar" data-i18n-title="sent.close">✕</button>
+    </div>
+    <div id="sent-tools">
+      <input id="sent-search" type="search" autocomplete="off" placeholder="Buscar en lo enviado…" aria-label="Buscar en las líneas enviadas" data-i18n-placeholder="sent.search_placeholder" data-i18n-aria-label="sent.search_aria">
+      <div id="sent-scope" role="group" aria-label="Alcance de la búsqueda" data-i18n-aria-label="sent.scope_aria">
+        <button id="sent-scope-pane" type="button" aria-pressed="true" data-i18n="sent.scope_pane">Este pane</button>
+        <button id="sent-scope-all" type="button" aria-pressed="false" data-i18n="sent.scope_all">Todos</button>
+      </div>
+      <span id="sent-hint" data-i18n="sent.hint">Toca una línea para ponerla en el cuadro de respuesta; no se envía.</span>
+    </div>
+    <div id="sent-list" role="list" aria-busy="false"></div>
+    <div id="sent-strip" class="hidden" role="status" aria-live="polite"></div>
+    <div id="sent-foot">
+      <button id="sent-clear" type="button" data-i18n="sent.clear">Borrar todo</button>
+    </div>
+  </section>
+
   <div id="version-footer">v<span id="app-version">dev</span></div>
 
   <section id="diag-panel" class="hidden">
@@ -5123,6 +5415,7 @@
     <script src="/herd-sheet.js"></script>
     <script src="/stream-uplink.js"></script>
     <script src="/walky.js"></script>
+    <script src="/sent.js"></script>
     <script src="/app.js"></script>
 </body>
 </html>
