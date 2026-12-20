@@ -26,9 +26,9 @@ Brief extras (Goal 1-7) folded into the specs above: multipart field `file` + fo
 
 ## Tasks
 
-- [x] T1 (S1,S2,S3,S5) route + tests · route: inline · RED observed (29 failed/5 passed: route 405) -> GREEN (34 passed) · commit: see below
-- [x] T2 (S4) `access.py` rule + `test_access.py` cases · route: inline · commit: same unit as T1/T3
-- [x] T3 (S6) sweep wiring + tests · route: inline · commit: same unit as T1/T2
+- [x] T1 (S1,S2,S3,S5) route + tests · route: inline · RED observed (29 failed/5 passed: route 405) -> GREEN (34 passed) · commit: 38684d81
+- [x] T2 (S4) `access.py` rule + `test_access.py` cases · route: inline · commit: 38684d81
+- [x] T3 (S6) sweep wiring + tests · route: inline · commit: 38684d81
 - [x] T4 verification · inline: focused 34 route + access + audit green; Unit/API full 6886 passed / 2 skipped; differential vs `main` @ 55f628b4 (reply, keys, stop, receipts, GET/DELETE /sent, /transcribe) byte-identical
 
 Route declaration: all inline (no Writer trigger: one unit, ~700 lines incl. tests, no parallel units). Verifier: pending (independent verifier worker to be dispatched by the lead). Risk: item 2 (security: new write route behind device+Origin gate), item 1 (persisted files in state dir).
