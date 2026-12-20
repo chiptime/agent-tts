@@ -1659,6 +1659,8 @@
     /* P132-07: the sent-line chips and sheet follow the composer's pane
      * (a change closes the sheet and drops the previous pane's chips). */
     if (sentUI) sentUI.setPane(replyTarget);
+    /* P132-15: the draft's attachments follow the composer's pane too. */
+    if (attachmentsUI) attachmentsUI.setPane(replyTarget);
     /* The Stop button rides the composer's target (S12): same pane, and
      * disarmed whenever the target moves — an armed stop must never
      * point at a pane the user stopped looking at. A receipt card from
@@ -1751,8 +1753,14 @@
    * card with Submit/Discard instead of pretending it was sent. */
   function sendComposerReply(steer) {
     var paneId = replyForm.getAttribute("data-pane");
-    var text = replyInput.value.trim();
+    /* P132-15: the FINAL text — every ready attachment marker swapped for
+     * the path the server returned. The guard below reads this exact text. */
+    var text = (attachmentsUI ? attachmentsUI.compose(replyInput.value) : replyInput.value).trim();
     if (!paneId || !text || replySend.disabled) return;
+    if (attachmentsUI && attachmentsUI.pending() > 0) {
+      showToast(t("attach.wait"), 3000);
+      return;
+    }
     /* Destructive-command guard: the reply types into a
      * real terminal, so a matching send needs a second, explicit tap. It
      * runs on the final composer text, so typed and dictated text alike.
@@ -1795,6 +1803,9 @@
              * lives in the pane's input line now, and re-sending the
              * composer text would duplicate it. */
             replyInput.value = "";
+            /* P132-15: the markers left with the text; the chips and their
+             * objectURLs go with them. */
+            if (attachmentsUI) attachmentsUI.clear();
             /* P132-07: the brain confirmed the send, so its sent log has a
              * new line: the suggestion chips read it again. */
             if (sentUI) sentUI.noteSent(paneId);
@@ -2290,6 +2301,28 @@
         replyInput.value = text;
         try { replyInput.focus(); } catch (err) { /* detached */ }
       }
+    })
+    : null;
+
+  /* Attachments (P132-15): paste or the camera button turns an image into a
+   * chip with a preview and an `[Imagen #N]` marker at the caret; the file
+   * is uploaded (POST /pane/upload, through writeFetch so the device bearer
+   * and the pairing recovery apply) on that gesture — never at boot. The
+   * composer composes the final text (markers → returned paths) BEFORE the
+   * destructive guard reads it. */
+  var attachmentsUI = window.Attachments && $("attach-chips")
+    ? window.Attachments.create({
+      doc: document,
+      input: replyInput,
+      chips: $("attach-chips"),
+      row: $("attach-row"),
+      errorEl: $("attach-error"),
+      camera: $("attach-camera"),
+      fileInput: $("attach-file"),
+      writeFetch: writeFetch,
+      t: t,
+      toast: function (text, durationMs) { showToast(text, durationMs); },
+      getPane: function () { return replyForm.getAttribute("data-pane"); }
     })
     : null;
 
