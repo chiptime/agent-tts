@@ -89,6 +89,11 @@ METADATA_KEYS = frozenset({
     # are metadata like ``outcome``.
     "ext",
     "mime",
+    # P132-46b pin events: ``kind`` is the closed pin-kind enum and
+    # ``pin_id`` the store's minted opaque id — parameters, never the
+    # pinned text (which no pin line carries at all).
+    "kind",
+    "pin_id",
 })
 
 # A constant, never "⟨n chars⟩". An exact length is itself content — a

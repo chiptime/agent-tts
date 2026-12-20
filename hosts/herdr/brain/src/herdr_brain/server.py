@@ -56,6 +56,7 @@ from .approval_lexicon import (
 )
 from . import access as access_module
 from . import session_launcher
+from . import pins_store as pins_store_module
 from . import uploads as uploads_module
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -742,6 +743,35 @@ class WorkspaceExistRequest(BaseModel):
     ``MAX_EXIST_PATHS`` is refused with HTTP 400 by the route."""
 
     paths: List[str]
+
+
+#: Longest pin text the route will even read (the store keeps 20,000 of
+#: it, masked first). Anything above is a request-size refusal — the
+#: masking pass must not run over an unbounded body.
+MAX_PIN_REQUEST_CHARS = 200_000
+
+#: A pin id the route accepts in its path: the store's minted ids are
+#: url-safe base64, so nothing else can name a pin (and nothing but
+#: that shape ever reaches the audit line).
+PIN_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+
+
+class PinCreateRequest(BaseModel):
+    """POST /pane/{pane_id}/pins body (P132-46b): a COPY of one block of
+    the conversation. ``item_id`` is the reader's stable turn id; the
+    text is masked and truncated by the store, not here."""
+
+    item_id: str = Field(min_length=1, max_length=256)
+    kind: str
+    text: str = Field(max_length=MAX_PIN_REQUEST_CHARS)
+    ts: Optional[str] = Field(default=None, max_length=64)
+
+    @field_validator("kind")
+    @classmethod
+    def _known_kind(cls, value: str) -> str:
+        if value not in pins_store_module.VALID_PIN_KINDS:
+            raise ValueError("not a pin kind")
+        return value
 
 
 class PaneReplyRequest(BaseModel):
@@ -1747,6 +1777,10 @@ def create_app(
     # lines to panes, masked before persisting (C1), 7-day retention,
     # its own wipe. Lazy like the audit log: boot touches no disk.
     sent_log = SentLog(cfg.state_dir / "sent.jsonl")
+
+    # P132-46b: the persistent per-session pins (pins_store.py), bound to
+    # THIS app's state dir. Lazy: nothing is read or created at boot.
+    pin_store = pins_store_module.PinsStore(cfg.state_dir / "pins")
 
     # The verbal dialog tools share the same trail (T3/S3): the voice
     # answer_dialog records its own line per verified-live-dialog call.
@@ -4757,6 +4791,168 @@ def create_app(
             "sha256_prefix": saved.sha256_prefix,
             "created_at": saved.created_at,
         }
+
+    # ── /pane/{pane_id}/pins (P132-46b) ──────────────────────────────────
+    # The HTTP wiring of pins_store.py. The store keys pins on the SESSION
+    # (they outlive the pane, a restart and the journal's paging), so every
+    # verb first resolves the pane to its session; the store decides what
+    # a pin is (mask → truncate → cap) and this layer maps its typed
+    # refusals onto honest statuses and audits each mutation with
+    # metadata only — never the pinned text, never the item id.
+    app.state.pins_store = pin_store
+
+    class _PinRefusal(Exception):
+        """A refusal with its audit outcome: (status, outcome, detail)."""
+
+        def __init__(self, status: int, outcome: str, detail: str) -> None:
+            super().__init__(outcome)
+            self.status = status
+            self.outcome = outcome
+            self.detail = detail
+
+    def _pin_session_key(pane_id: str) -> str:
+        """The session key a local pane's pins live under, or a typed
+        refusal. Blocking (pane lookup): callers are sync handlers."""
+        try:
+            peer = crew_remote_peer(pane_id)
+        except HTTPException as exc:
+            raise _PinRefusal(exc.status_code, "unknown_pane", str(exc.detail)) from None
+        if peer is not None:
+            raise _PinRefusal(
+                422,
+                "remote_pane",
+                "Los pins de paneles de otro host del crew no están soportados.",
+            )
+        pane_lookup = getattr(tools, "pane_info", None)
+        known = pane_lookup(pane_id) if pane_lookup else None
+        if known is None:
+            raise _PinRefusal(404, "unknown_pane", "Panel no encontrado.")
+        session_id = known.get("session_id")
+        if (
+            not isinstance(session_id, str)
+            or pins_store_module.SESSION_KEY_RE.fullmatch(session_id) is None
+        ):
+            raise _PinRefusal(
+                409,
+                "no_session",
+                "El panel no tiene una sesión identificada; no se puede fijar.",
+            )
+        return session_id
+
+    def _pin_audit(
+        action: str,
+        pane_id: str,
+        device: Optional[str],
+        detail: dict,
+        session_id: Optional[str] = None,
+    ) -> None:
+        audit_log.record({
+            "action": action,
+            "pane_id": pane_id,
+            "session_id": session_id,
+            "device": device,
+            "detail": detail,
+        })
+
+    @app.get("/pane/{pane_id}/pins")
+    def pane_pins_list(
+        pane_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
+    ) -> dict:
+        """The pane's SESSION pins, newest first (already masked on
+        disk). A READ behind the ordinary device gate; a corrupt pins
+        file lists as empty and is not touched."""
+        try:
+            session_key = _pin_session_key(pane_id)
+        except _PinRefusal as refusal:
+            raise HTTPException(status_code=refusal.status, detail=refusal.detail) from None
+        return {
+            "pins": pin_store.list_pins(session_key),
+            "max_pins": pins_store_module.MAX_PINS,
+        }
+
+    @app.post("/pane/{pane_id}/pins")
+    def pane_pin_add(
+        body: PinCreateRequest,
+        request: Request,
+        pane_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
+    ) -> dict:
+        """Keeps a COPY of one block under the pane's session. Pinning an
+        already-pinned item answers the existing pin; the 101st pin is a
+        409 refusal (never a silent drop); a failed write is a 500 with
+        memory untouched. Every attempt leaves one ``pin.add`` line with
+        the kind and outcome only."""
+        device = audit_device(request)
+        detail: dict = {"kind": body.kind}
+        session_key: Optional[str] = None
+        try:
+            session_key = _pin_session_key(pane_id)
+            already = any(
+                pin["item_id"] == body.item_id for pin in pin_store.list_pins(session_key)
+            )
+            try:
+                pin = pin_store.add_pin(
+                    session_key, body.item_id, body.kind, body.text, ts=body.ts
+                )
+            except pins_store_module.PinStoreLimitError:
+                raise _PinRefusal(
+                    409,
+                    "limit",
+                    f"Esta sesión ya tiene el máximo de pins ({pins_store_module.MAX_PINS}); "
+                    "desfija alguno antes.",
+                ) from None
+            except pins_store_module.PinStoreWriteError:
+                raise _PinRefusal(500, "error", "No se pudo guardar el pin.") from None
+            except pins_store_module.PinStoreError:
+                raise _PinRefusal(422, "invalid", "Pin no válido.") from None
+        except _PinRefusal as refusal:
+            _pin_audit(
+                "pin.add", pane_id, device, {"outcome": refusal.outcome, **detail}, session_key
+            )
+            raise HTTPException(status_code=refusal.status, detail=refusal.detail) from None
+        _pin_audit(
+            "pin.add",
+            pane_id,
+            device,
+            {"outcome": "exists" if already else "added", **detail, "pin_id": pin["id"]},
+            session_key,
+        )
+        return {"pin": pin}
+
+    @app.delete("/pane/{pane_id}/pins/{pin_id}")
+    def pane_pin_remove(
+        request: Request,
+        pane_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
+        pin_id: str = PathParam(pattern=PIN_ID_PATTERN),
+    ) -> dict:
+        """Unpins one pin of the pane's session. Idempotent: an absent
+        pin answers 200 ``removed: false``. One ``pin.remove`` line."""
+        device = audit_device(request)
+        session_key: Optional[str] = None
+        try:
+            session_key = _pin_session_key(pane_id)
+            try:
+                removed = pin_store.delete_pin(session_key, pin_id)
+            except pins_store_module.PinStoreWriteError:
+                raise _PinRefusal(500, "error", "No se pudo quitar el pin.") from None
+            except pins_store_module.PinStoreError:
+                raise _PinRefusal(422, "invalid", "Pin no válido.") from None
+        except _PinRefusal as refusal:
+            _pin_audit(
+                "pin.remove",
+                pane_id,
+                device,
+                {"outcome": refusal.outcome, "pin_id": pin_id},
+                session_key,
+            )
+            raise HTTPException(status_code=refusal.status, detail=refusal.detail) from None
+        _pin_audit(
+            "pin.remove",
+            pane_id,
+            device,
+            {"outcome": "removed" if removed else "absent", "pin_id": pin_id},
+            session_key,
+        )
+        return {"ok": True, "removed": removed}
 
     @app.post("/pane/keys")
     def pane_keys(request: Request, body: PaneKeysRequest) -> dict:
