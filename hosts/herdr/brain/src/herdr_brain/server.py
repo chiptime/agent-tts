@@ -756,6 +756,87 @@ MAX_PIN_REQUEST_CHARS = 200_000
 PIN_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 
 
+# ── pins text guard (P132-46b) ───────────────────────────────────────────────
+# An OVER-REDACTION scoped to pins by operator decision, run on the
+# request text BEFORE the store masks and truncates it (mask-before-
+# truncate and the 20,000-char cap are the store's and stay as they are).
+# It does two things the shared masker (secrets_mask.py, not edited here)
+# does not do for a pin:
+#
+# 1. An INCOMPLETE private-key fence is hidden from the fence to the end
+#    of the text, prose included. The masker only masks a fence it can
+#    close, so a BEGIN without a matching END would otherwise be stored
+#    and answered raw. Complete blocks become the masker's own
+#    ``[masked:private-key]``; the scan is linear (no lazy ``[\s\S]*?``
+#    retried per BEGIN, which is what made repeated fences quadratic).
+# 2. A delimiter-free run longer than ``PIN_RUN_MAX`` that names a secret
+#    is replaced whole. The masker re-reads such a run once per key it
+#    finds inside it (quadratic: 200k of ``password=`` took 16 s); with
+#    runs capped at ``PIN_RUN_MAX`` the work per run is bounded, so it is
+#    bounded in total. This bounds the SHAPES measured in
+#    tests/test_pins_routes.py, not every possible input, and it claims
+#    no completeness: it is not a secret detector.
+#
+# The run delimiters and the secret words mirror the masker's
+# ``_VALUE_RE`` class and key names; tests fail if they drift apart.
+
+#: Longest delimiter-free run kept when it names a secret.
+PIN_RUN_MAX = 1024
+PIN_PEM_PLACEHOLDER = "[masked:private-key]"
+PIN_RUN_PLACEHOLDER = "[masked:long-token]"
+
+#: A character of an unquoted value run: the masker's own ``_VALUE_RE``.
+_PIN_RUN_CLASS = r"[^\s" + '"' + "'(){}" + r"\[\];,<>&|]"
+#: Run start (previous char is a delimiter or the start) + more than
+#: PIN_RUN_MAX run characters. Anchoring the start keeps the scan linear.
+_PIN_LONG_RUN = re.compile(
+    rf"(?<!{_PIN_RUN_CLASS}){_PIN_RUN_CLASS}{{{PIN_RUN_MAX + 1},}}"
+)
+#: Over-approximation of the key names the masker treats as secrets
+#: (``_SECRET_KEY_SEGMENTS`` and ``_SECRET_KEY_COMPOUNDS``).
+_PIN_SECRET_WORD = re.compile(
+    r"pass(?:word|wd)|secret|token"
+    r"|api[^A-Za-z0-9]*key|private[^A-Za-z0-9]*key|access[^A-Za-z0-9]*key",
+    re.IGNORECASE,
+)
+#: Any private-key BEGIN fence, loosely (no closing dashes needed), and
+#: the exact END fence the masker needs to close a block.
+_PIN_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY")
+_PIN_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+
+
+def _scrub_pin_pem(text: str) -> str:
+    if "-----BEGIN " not in text:
+        return text
+    out: List[str] = []
+    pos = 0
+    while True:
+        begin = _PIN_PEM_BEGIN.search(text, pos)
+        if begin is None:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:begin.start()])
+        out.append(PIN_PEM_PLACEHOLDER)
+        end = _PIN_PEM_END.search(text, begin.end())
+        if end is None:
+            break  # incomplete: everything from the fence on is hidden
+        pos = end.end()
+    return "".join(out)
+
+
+def _redact_pin_long_runs(text: str) -> str:
+    return _PIN_LONG_RUN.sub(
+        lambda m: PIN_RUN_PLACEHOLDER if _PIN_SECRET_WORD.search(m.group()) else m.group(),
+        text,
+    )
+
+
+def scrub_pin_text(text: str) -> str:
+    """The pins guard: incomplete/complete private-key fences, then long
+    secret-bearing runs. Pure, linear, idempotent."""
+    return _redact_pin_long_runs(_scrub_pin_pem(text))
+
+
 class PinCreateRequest(BaseModel):
     """POST /pane/{pane_id}/pins body (P132-46b): a COPY of one block of
     the conversation. ``item_id`` is the reader's stable turn id; the
@@ -4891,7 +4972,13 @@ def create_app(
             )
             try:
                 pin = pin_store.add_pin(
-                    session_key, body.item_id, body.kind, body.text, ts=body.ts
+                    session_key,
+                    body.item_id,
+                    body.kind,
+                    # Over-redaction BEFORE the store's mask → truncate,
+                    # and before its lock (bounded work, no raw fence).
+                    scrub_pin_text(body.text),
+                    ts=body.ts,
                 )
             except pins_store_module.PinStoreLimitError:
                 raise _PinRefusal(

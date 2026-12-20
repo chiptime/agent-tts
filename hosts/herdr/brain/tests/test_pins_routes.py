@@ -10,6 +10,12 @@ routes only expose it. Pinned here, through the public interface:
   saved, and what the route answers is the stored (masked) text.
 - S4: a corrupt pins file lists as empty and is not touched by the read.
 - S5: ``<state_dir>/pins`` is 0700 and each file 0600.
+- S3b (operator-authorised over-redaction, pins only): an INCOMPLETE private-key
+  fence is hidden from the fence to the end of the text, and delimiter-free
+  runs over 1024 chars that name a secret are replaced, BEFORE the store
+  masks and truncates — so neither persists nor answers, and the masking
+  work an adversarial body can demand is bounded. No claim to detect
+  every secret.
 - S6: POST/DELETE ride the write gate (Origin + device), GET the gated
   read, and every mutation leaves one audit line WITHOUT the pin content.
 """
@@ -18,7 +24,11 @@ from __future__ import annotations
 
 import json
 import os
+import random
+import re
 import stat
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -26,6 +36,7 @@ from fastapi.testclient import TestClient
 
 from herdr_brain import pairing
 from herdr_brain import pins_store
+from herdr_brain import secrets_mask
 from herdr_brain import server as server_module
 from herdr_brain.config import Settings
 from herdr_brain.pins_store import MAX_PIN_CHARS, MAX_PINS
@@ -490,3 +501,301 @@ class TestNeighbours:
     def test_pane_reply_still_delivers(self, client):
         resp = client.post("/pane/reply", json={"pane_id": PANE, "text": "hi"})
         assert resp.status_code == 200
+
+
+# ── S3b: the local pins guard (incomplete PEM + bounded masking work) ────────
+#
+# Everything below is SYNTHETIC: fence lines wrapped around obviously fake
+# filler. The guard is an over-redaction by operator decision, scoped to
+# pins; it does not claim to find every secret.
+
+FAKE = "NOT-A-REAL-KEY-LINE"
+PH_PEM = "[masked:private-key]"
+PH_RUN = "[masked:long-token]"
+
+
+def fence(kind="PRIVATE KEY", *, end=True, lines=3) -> str:
+    out = f"-----BEGIN {kind}-----\n"
+    out += "".join(f"{FAKE}-{i}-AAAA\n" for i in range(lines))
+    return out + (f"-----END {kind}-----" if end else "")
+
+
+def everything_the_pin_touched(client, state) -> str:
+    """Every byte a pin can reach: its file, the list answer, the audit."""
+    disk = pins_file(state).read_text("utf-8") if pins_file(state).exists() else ""
+    audit = (state / "audit.log").read_text("utf-8") if (state / "audit.log").exists() else ""
+    return disk + client.get(f"/pane/{PANE}/pins").text + audit
+
+
+class TestIncompletePem:
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            ("see:\n" + fence(end=False), "see:\n" + PH_PEM),
+            (fence("OPENSSH PRIVATE KEY", end=False), PH_PEM),
+            (fence("RSA PRIVATE KEY", end=False) + "\n(the rest was cut off)", PH_PEM),
+            (fence("ENCRYPTED PRIVATE KEY", end=False), PH_PEM),
+            (fence("PGP PRIVATE KEY BLOCK", end=False), PH_PEM),
+            ("-----BEGIN PRIVATE KEY\n" + FAKE + "-1\n", PH_PEM),
+            ("-----BEGIN PRIVATE KEY-----\n" + FAKE + "\n-----END CERTIFICATE-----", PH_PEM),
+            ("-----END PRIVATE KEY-----\n" + fence(end=False), "-----END PRIVATE KEY-----\n" + PH_PEM),
+        ],
+        ids=[
+            "prefix-then-open", "openssh", "rsa-with-prose", "encrypted", "pgp-block",
+            "no-closing-dashes", "mismatched-end", "end-before-begin",
+        ],
+    )
+    def test_s3b_an_incomplete_fence_is_hidden_to_the_end_and_never_persists(
+        self, client, state, raw, expected
+    ):
+        resp = pin(client, text=raw)
+        assert resp.status_code == 200
+        pin_body = resp.json()["pin"]
+        assert pin_body["text"] == expected
+        assert pin_body["anchor"] == expected[:80]
+        assert FAKE not in resp.text
+        assert FAKE not in everything_the_pin_touched(client, state)
+
+    def test_s3b_a_complete_block_keeps_the_text_around_it(self, client, state):
+        raw = "before " + fence() + " after"
+        resp = pin(client, text=raw)
+        assert resp.json()["pin"]["text"] == "before " + PH_PEM + " after"
+        # the same bytes the masker alone answers (the guard adds nothing here)
+        assert resp.json()["pin"]["text"] == secrets_mask.mask_text(raw)
+        assert FAKE not in everything_the_pin_touched(client, state)
+
+    def test_s3b_complete_blocks_then_an_open_tail(self, client, state):
+        raw = fence() + "\nmid\n" + fence("RSA PRIVATE KEY") + "\nmid2\n" + fence(end=False) + "\ntail"
+        text = pin(client, text=raw).json()["pin"]["text"]
+        assert text == PH_PEM + "\nmid\n" + PH_PEM + "\nmid2\n" + PH_PEM
+        assert FAKE not in everything_the_pin_touched(client, state)
+
+    def test_s3b_public_fences_are_untouched(self, client):
+        raw = "-----BEGIN CERTIFICATE-----\nAAAA\n-----BEGIN PUBLIC KEY-----\nBBBB"
+        assert pin(client, text=raw).json()["pin"]["text"] == raw
+
+    def test_s3b_an_open_fence_straddling_the_cap_is_hidden_before_truncation(
+        self, client, state
+    ):
+        raw = "w" * 19_900 + fence(end=False, lines=40)
+        assert len(raw) > MAX_PIN_CHARS
+        text = pin(client, text=raw).json()["pin"]["text"]
+        assert text == "w" * 19_900 + PH_PEM  # mask first, THEN the cap
+        assert FAKE not in everything_the_pin_touched(client, state)
+
+    def test_s3b_a_complete_block_straddling_the_cap_still_masks_whole(
+        self, client, state
+    ):
+        raw = "w" * 19_900 + fence(lines=40) + "tail" * 200
+        text = pin(client, text=raw).json()["pin"]["text"]
+        assert text == secrets_mask.mask_text(raw)[:MAX_PIN_CHARS]
+        assert PH_PEM in text and FAKE not in everything_the_pin_touched(client, state)
+
+    def test_s3b_item_id_and_ts_are_never_rewritten(self, client):
+        weird = "-----BEGIN PRIVATE KEY-----" + "t" * 200  # fence-like, near the id cap
+        resp = client.post(
+            f"/pane/{PANE}/pins",
+            json={"item_id": weird, "kind": "reply", "text": "plain", "ts": weird[:60]},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["pin"]["item_id"] == weird
+        assert resp.json()["pin"]["ts"] == weird[:60]
+
+
+class TestGuardFunction:
+    """The guard on its own: bounds, delimiters, words, drift against the
+    masker whose behaviour it must stay in step with."""
+
+    def guard(self, text):
+        return server_module.scrub_pin_text(text)
+
+    @pytest.mark.parametrize("length", [1023, 1024, 1025])
+    def test_run_length_boundary_1023_1024_1025(self, length):
+        run = "token=" + "A" * (length - 6)
+        assert len(run) == length
+        out = self.guard(run)
+        if length <= server_module.PIN_RUN_MAX:
+            assert out == run  # left to the masker
+        else:
+            assert out == PH_RUN
+
+    @pytest.mark.parametrize("length", [1023, 1024, 1025])
+    def test_run_boundary_holds_with_the_word_in_the_middle_and_at_the_end(self, length):
+        for build in (
+            lambda n: "A" * (n // 2) + "password" + "A" * (n - n // 2 - 8),
+            lambda n: "A" * (n - 6) + "secret",
+        ):
+            run = build(length)
+            assert len(run) == length
+            out = self.guard(run)
+            assert (out == run) if length <= 1024 else (out == PH_RUN)
+
+    def test_a_long_run_without_a_secret_word_is_untouched(self):
+        for length in (1025, 5_000, 100_000):
+            run = "x" * length
+            assert self.guard(run) == run
+
+    def test_only_the_run_is_replaced_not_its_neighbours(self):
+        run = "token=" + "A" * 1100
+        assert self.guard(f"keep this {run} and this") == f"keep this {PH_RUN} and this"
+
+    @pytest.mark.parametrize("delim", [" ", "\t", "\n", '"', "'", "(", ")", "{", "}", "[", "]", ";", ",", "<", ">", "&", "|"])
+    def test_every_masker_delimiter_ends_a_run(self, delim):
+        text = "A" * 600 + "token" + delim + "A" * 600
+        assert self.guard(text) == text  # two runs under the bound
+
+    @pytest.mark.parametrize("joiner", [".", "-", "_", "/", ":", "=", "\\", "%", "@", "+", "~", "!", "#", "$", "*", "?"])
+    def test_every_non_delimiter_keeps_one_run(self, joiner):
+        text = "A" * 600 + "token" + joiner + "A" * 600
+        assert self.guard(text) == PH_RUN
+
+    def test_delimiter_class_is_the_maskers_value_class(self):
+        """Drift guard: the run delimiters are the masker's own unquoted
+        value class — if secrets_mask changes it, this fails and the
+        guard must be re-derived."""
+        assert server_module._PIN_RUN_CLASS + "{6,}" in secrets_mask._VALUE_RE.pattern
+
+    def test_secret_words_cover_every_masker_key_name(self):
+        """Drift guard: every key shape the masker treats as secret-bearing
+        contains a word the guard looks for."""
+        names = set(secrets_mask._SECRET_KEY_SEGMENTS)
+        for compound in secrets_mask._SECRET_KEY_COMPOUNDS:
+            for sep in ("_", "-", ".", "__", "--"):
+                names.add(compound.replace("_", sep))
+        for name in sorted(names):
+            for variant in (name, name.upper(), name.title()):
+                assert server_module._PIN_SECRET_WORD.search("x" + variant + "x"), variant
+
+    def test_a_long_run_matching_the_maskers_own_assignment_shapes_is_replaced(self):
+        for key in ("password", "PASSWD", "a.secret", "api-key", "API_KEY", "private_key", "access--key", "client_secret", "apikey"):
+            run = key + "=" + "Z" * 1100
+            assert self.guard(run) == PH_RUN, key
+
+    def test_benign_text_is_returned_unchanged(self):
+        samples = [
+            "plain prose with a token of appreciation. " * 50,
+            "def f(x):\n    return x + 1\n" * 200,
+            json_blob(2_000),
+            "https://example.test/a/b?token=abc&x=1 " * 30,
+            "A" * 5_000,
+            "ünïcödé — ✓ " * 300,
+            "",
+        ]
+        for text in samples:
+            assert self.guard(text) == text
+
+    def test_the_guard_is_idempotent_and_leaves_no_open_fence(self):
+        rnd = random.Random(132)
+        atoms = [
+            "password=", "token: ", "a=", "x" * 30, " ", "\n", "eyJ", "sk-",
+            "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----",
+            "-----BEGIN ", "PRIVATE KEY", FAKE, '"', "'", "Authorization: Bearer ",
+            "api-key=", "-----END RSA PRIVATE KEY-----",
+        ]
+        for _ in range(1500):
+            text = "".join(rnd.choice(atoms) for _ in range(rnd.randint(1, 300)))
+            out = self.guard(text)
+            assert self.guard(out) == out
+            assert re.search(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY", out) is None
+            runs = re.findall(r"[^\s\"'(){}\[\];,<>&|]+", out)
+            assert not any(
+                len(r) > server_module.PIN_RUN_MAX and server_module._PIN_SECRET_WORD.search(r)
+                for r in runs
+            )
+            # with no END anywhere, the first fence hides everything after it
+            if "-----BEGIN PRIVATE KEY-----" in text and "-----END" not in text:
+                assert out.endswith(PH_PEM)
+
+
+def json_blob(n: int) -> str:
+    return ",".join('{"id":%d,"token_count":%d,"name":"item-%d"}' % (i, i * 3, i) for i in range(n))
+
+
+def rep(unit: str, n: int) -> str:
+    return (unit * (n // len(unit) + 1))[:n]
+
+
+# Adversarial shapes MEASURED against the masker (see the task log). They
+# are evidence for these shapes only — NOT a general bound.
+ADVERSARIAL = {
+    "password= repeated": lambda n: rep("password=", n),
+    "open fence repeated": lambda n: rep("-----BEGIN PRIVATE KEY-----\n", n),
+    "loose fence repeated": lambda n: rep("-----BEGIN PRIVATE KEY ", n),
+    "fence header junk": lambda n: "-----BEGIN " + "A " * (n // 2),
+    "a= repeated": lambda n: rep("a=", n),
+    "a_token= repeated": lambda n: rep("a_token=", n),
+    "password=value spaced": lambda n: rep("password=abcdefgh1 ", n),
+    "run of 1024 full of password=": lambda n: rep(rep("password=", 1024) + " ", n),
+    "run of 1025 full of password=": lambda n: rep(rep("password=", 1025) + " ", n),
+    "run of 1023 full of password=": lambda n: rep(rep("password=", 1023) + " ", n),
+    "token= then one long run": lambda n: "token=" + "A" * (n - 6),
+    "unclosed double quotes": lambda n: rep('password="', n),
+    "unclosed single quotes": lambda n: rep("password='", n),
+    "alternating quotes": lambda n: rep("password=\"x password='y ", n),
+    "password= newline separated": lambda n: rep("password=\n", n),
+    "password= x50 per line": lambda n: rep("password=" * 50 + "\n", n),
+    "api-key= repeated": lambda n: rep("api-key=", n),
+    "authorization spaces": lambda n: rep("authorization:" + " " * 60, n),
+    "bearer repeated": lambda n: rep("Authorization: Bearer ", n),
+    "eyJ repeated": lambda n: rep("eyJ", n),
+    "sk- repeated": lambda n: rep("sk-", n),
+    "url credentials": lambda n: rep("http://u:p@h ", n),
+    "minified json": lambda n: rep('{"token":"abcdefghij","password":"hunter2hunter2","n":1},', n),
+    "x only": lambda n: "x" * n,
+    "key of 60 chars": lambda n: rep("k" * 60 + "_password=", n),
+    "open then closed fences": lambda n: rep(fence() + "\n" + fence(end=False) + "\n", n),
+    "end fences only": lambda n: rep("-----END PRIVATE KEY-----", n),
+}
+
+#: Generous: the slowest shape measured ~0.3 s after the guard; the
+#: unguarded masker needed 16 s. A margin this wide only fails on a real
+#: regression of the bound, not on a loaded CI box.
+WORK_BUDGET_S = 3.0
+
+
+class TestBoundedWork:
+    @pytest.mark.parametrize("scale", [100_000, 200_000])
+    @pytest.mark.parametrize("name", sorted(ADVERSARIAL))
+    def test_guard_then_masker_stays_within_budget(self, name, scale):
+        text = ADVERSARIAL[name](scale)
+        start = time.perf_counter()
+        guarded = server_module.scrub_pin_text(text)
+        guard_s = time.perf_counter() - start
+        secrets_mask.mask_text(guarded)
+        total_s = time.perf_counter() - start
+        assert guard_s < 1.0, f"guard alone: {guard_s:.2f}s"
+        assert total_s < WORK_BUDGET_S, f"{name}@{scale}: {total_s:.2f}s"
+
+    @pytest.mark.parametrize("name", ["password= repeated", "open fence repeated", "run of 1024 full of password="])
+    def test_route_answers_adversarial_200k_inside_the_budget(self, client, name):
+        start = time.perf_counter()
+        resp = pin(client, text=ADVERSARIAL[name](200_000))
+        assert resp.status_code == 200
+        assert time.perf_counter() - start < WORK_BUDGET_S
+
+    def test_another_session_is_not_held_behind_an_adversarial_pin(
+        self, tmp_path, monkeypatch
+    ):
+        app = make_app(tmp_path, monkeypatch, panes={"w1:p1": "ses_slow", "w2:p1": "ses_other"})
+        c_slow = TestClient(app, base_url=LOOPBACK)
+        c_other = TestClient(app, base_url=LOOPBACK)
+        pin(c_other, "o1", text="other", pane="w2:p1")
+        worst = {"s": 0.0}
+
+        def slow():
+            pin(c_slow, "x", text=ADVERSARIAL["password= repeated"](200_000), pane="w1:p1")
+
+        thread = threading.Thread(target=slow)
+        thread.start()
+        while thread.is_alive():
+            t0 = time.perf_counter()
+            assert c_other.get("/pane/w2:p1/pins").status_code == 200
+            worst["s"] = max(worst["s"], time.perf_counter() - t0)
+        thread.join()
+        assert worst["s"] < WORK_BUDGET_S
+
+    def test_the_request_cap_and_the_20k_truncation_are_unchanged(self, client):
+        assert pin(client, text="x" * 200_001).status_code == 422
+        resp = pin(client, text="x" * 150_000)
+        assert resp.status_code == 200
+        assert len(resp.json()["pin"]["text"]) == MAX_PIN_CHARS

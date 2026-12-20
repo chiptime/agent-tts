@@ -18,6 +18,11 @@ Allowed edit surface: `server.py`, `access.py`, `audit.py`,
 - **S4:** fichero corrupto → lista vacía, sin tocar el archivo.
 - **S5:** permisos 0600/0700.
 - **S6:** device-auth owner-only + audit sin contenido.
+- **S7 (lead L6, operator-authorised over-redaction, pins only):** ocultar desde
+  encabezado reconocible de clave incompleto hasta el fin aunque oculte prosa; no
+  prometer detectar todos los secretos; sin editar `secrets_mask.py`; acotar el
+  trabajo adversarial antes del lock/event loop; conservar mask-before-truncate,
+  S3, `item_id`/`ts` y los errores existentes.
 
 Design (assumptions, defaults of the brief/research U6):
 - A pane resolves to its session through `tools.pane_info(pane_id)["session_id"]`
@@ -56,7 +61,35 @@ Design (assumptions, defaults of the brief/research U6):
   --ignore=tests/e2e --ignore=tests/test_mux_*_live.py`): 7019 passed, 2
   skipped, 0 failed, 200.30 s. No static files touched (no digest re-pin, no
   browser/JS run needed).
-- L5: verifier pending (lead dispatches independent verification).
+- L5: first delivery @ 318dbdc3; independent verifier passed S1-S6 but flagged
+  two risks.
+- L6 (lead, 2026-12-20): both risks reproduced through the routes (200k
+  `password=` x22k: POST 15-19 s, pin-store lock blocks every session ~15 s;
+  `-----BEGIN PRIVATE KEY-----` x7k: ~5 s in one regex call, event loop stalled
+  4.9 s; BEGIN without END stored/answered raw). Operator authorised
+  conservative over-redaction in pins only (S7).
+- L7: guard `scrub_pin_text` added to `server.py` (no `secrets_mask.py` edit),
+  run in the handler BEFORE the store's mask -> truncate and before its lock:
+  (1) private-key fences, linear scan, complete block -> `[masked:private-key]`,
+  incomplete (no END) -> from the fence to the end of text hidden; (2) a
+  delimiter-free run > `PIN_RUN_MAX` (1024) containing a secret word ->
+  `[masked:long-token]`. Delimiters/words mirror the masker's `_VALUE_RE` class
+  and key names; drift-guard tests fail if they diverge. No new rejection: the
+  only 422 stays >200k chars.
+- L8: RED first (57 failed over the new tests: leaks + missing guard), then
+  GREEN. Focused `test_pins_routes` + `test_access` + `test_pins_store` +
+  `test_secrets_mask`: 310 passed. Mutation checks (guard disabled; max
+  1024->1023/2048; word `token` dropped; `api[^A-Za-z0-9]*key` -> `?`; END-less
+  fence kept) each make a test fail; dropping the run-start lookbehind is NOT
+  caught (performance-only optimisation; measured family budget still holds).
+- L9: evidence through a real uvicorn server at 200k (loop heartbeat + other
+  session list + /health during the POST), after the guard:
+  `password=` x22k POST 0.01 s, loop lag 0.6 ms, other session <= 4 ms;
+  `BEGIN` x7k POST <0.01 s, lag 1.9 ms, other <= 2.1 ms; open fence + 199k
+  filler -> `[masked:private-key]`, lag 0.8 ms (before: 15-19 s / 4.9 s).
+- L10: full Unit/API in isolated SANDBOX: 7138 passed, 2 skipped, 0 failed,
+  200.94 s. Static files untouched.
+- L11: verifier pending (lead dispatches independent re-verification).
 
 ## Per-S# status (self-check, NOT an independent verdict)
 
@@ -77,7 +110,23 @@ Design (assumptions, defaults of the brief/research U6):
   `pin.add`/`pin.remove` lines carry kind/outcome/pin_id only — pin text,
   secret and item id absent, including `audit_content=none`.
 
+- S3b/S7 PASS (self-check) - incomplete fences (private key, OPENSSH, RSA,
+  ENCRYPTED, PGP BLOCK, no closing dashes, mismatched END, END-before-BEGIN,
+  straddling the 20k cap) never reach disk, POST/GET answer, `anchor` or audit;
+  complete blocks keep the text around them and equal the masker's output;
+  public fences untouched; `item_id`/`ts` never rewritten. Run bound tested at
+  1023/1024/1025 (word at start/middle/end), every masker delimiter ends a run,
+  every non-delimiter keeps it; 27 adversarial shapes x 100k/200k each stay
+  under a 3 s budget (slowest ~0.3 s; unguarded 16 s). This is evidence for
+  those shapes, NOT a general bound or a completeness claim.
+
+Observable contract (over-redaction by design): text after an incomplete
+private-key fence is dropped (the pin ends in `[masked:private-key]`); a long
+secret-bearing token is replaced whole by `[masked:long-token]`. A key pasted
+without its BEGIN line is not detectable. The masker's baseline cost on
+`'x' * 200k` (~0.3 s, lock held) remains: fixing it needs `secrets_mask.py`.
+
 Risk: item 2 (auth gate classification) and item 1 (persisted pins data) are
-touched additively — new write rules only; existing routes' classification is
+touched additively — new write rules plus a pins-only text guard that can only redact MORE; existing routes' classification is
 pinned by characterization tests (`/pane/upload`, `/pane/reply`, deep-link
 exemption) and the full suite is green. Independent verifier recommended.
