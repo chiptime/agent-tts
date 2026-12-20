@@ -766,6 +766,75 @@
       color: #ffffff;
       font-weight: 700;
     }
+    /* P132-15: attachments. The camera trigger lives in the floating
+     * #sent-bar strip beside the 🕘 (a >=44px target that exists while the
+     * composer has the focus), NOT in the input row: with Stop showing, the
+     * 390px row already leaves the input ~147px and a third button would
+     * squeeze it to ~95px. The chip row exists only while there is a chip
+     * or a refusal to show, so the idle composer keeps the height the
+     * compact-zone budgets pin. Every label and error is a text node. */
+    #pane-reply #attach-camera {
+      flex: 0 0 44px;
+      min-width: 44px; min-height: 44px;
+      padding: 0;
+      font-size: 18px;
+      line-height: 1;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    #attach-row {
+      flex: 1 1 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+    #attach-row.hidden { display: none; }
+    #attach-chips {
+      display: flex;
+      gap: 8px;
+      min-width: 0;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+    #attach-chips .attach-chip {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 4px 2px 4px 6px;
+      font-size: var(--fs-sm);
+      font-weight: 600;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+    }
+    #attach-chips .attach-chip[data-state="uploading"] { opacity: 0.65; }
+    #attach-chips .attach-thumb {
+      flex: 0 0 auto;
+      width: 36px; height: 36px;
+      object-fit: cover;
+      border-radius: 8px;
+    }
+    #attach-chips .attach-label { white-space: nowrap; }
+    #pane-reply #attach-chips .attach-remove {
+      min-width: 44px; min-height: 44px;
+      padding: 0;
+      font-size: 20px;
+      line-height: 1;
+      background: transparent;
+      border-radius: 999px;
+    }
+    #attach-error {
+      font-size: var(--fs-sm);
+      line-height: 1.3;
+      color: var(--danger);
+      overflow-wrap: anywhere;
+    }
+    #attach-error.hidden { display: none; }
     /* Verified send (S12): the receipt card tells what the terminal did.
      * Text nodes only — the label and detail are never markup. The
      * Submit/Discard pair appears ONLY for a typed_not_submitted draft. */
@@ -4812,7 +4881,14 @@
            first focus reads the pane's log and there is a line to offer. -->
       <div id="sent-bar">
         <button id="sent-open" type="button" aria-haspopup="dialog" title="Líneas enviadas" aria-label="Líneas enviadas" data-i18n-title="sent.open_title" data-i18n-aria-label="sent.open_aria"><span aria-hidden="true">🕘</span></button>
+        <button id="attach-camera" type="button" title="Adjuntar foto" aria-label="Adjuntar foto" data-i18n-title="attach.camera_title" data-i18n-aria-label="attach.camera_aria"><span aria-hidden="true">📷</span></button>
         <div id="sent-chips" class="hidden" role="group" aria-label="Sugerencias de líneas enviadas" data-i18n-aria-label="sent.chips_aria"></div>
+      </div>
+      <!-- P132-15: attachment chips (attachments.js) and the visible refusal
+           line. Hidden until there is a chip or an error to show. -->
+      <div id="attach-row" class="hidden">
+        <div id="attach-chips" role="group" aria-label="Adjuntos" data-i18n-aria-label="attach.chips_aria"></div>
+        <div id="attach-error" class="hidden" role="alert"></div>
       </div>
       <input id="pane-reply-input" type="text" placeholder="Responde al agente…" autocomplete="off" aria-label="Respuesta al agente" data-i18n-placeholder="reply.placeholder" data-i18n-aria-label="reply.aria">
       <!-- Stop (S12): interrupt the running turn. Contextual in composer. Double-tap arming:
@@ -4823,6 +4899,11 @@
            the composer names it, in the page language, under the send row. -->
       <span id="steer-hint" data-i18n="reply.steer_hint">Mantén pulsado Enviar para dirigir el turno en curso</span>
     </form>
+    <!-- P132-15: the camera / gallery picker, outside the form on purpose
+         (the composer's `#pane-reply input` styling must not reach it).
+         `capture` opens the rear camera on a phone; the server decides what
+         the bytes really are. -->
+    <input id="attach-file" type="file" accept="image/*" capture="environment" hidden tabindex="-1" aria-hidden="true">
     <!-- Verified send receipt (S12): what the terminal actually did with
          the reply. Submit/Discard only while a draft sits typed and
          unsubmitted; app.js paints it with text nodes only. -->
@@ -5416,6 +5497,7 @@
     <script src="/stream-uplink.js"></script>
     <script src="/walky.js"></script>
     <script src="/sent.js"></script>
+    <script src="/attachments.js"></script>
     <script src="/app.js"></script>
 </body>
 </html>

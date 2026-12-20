@@ -200,7 +200,7 @@ EXPECTED_DIGESTS = {
     # P132-44 re-pin ("/", /cockpit.js, both i18n): the terminal FindBar
     # (⌕ toggle, #terminal-find-bar markup + CSS, cockpit.js find wiring,
     # terminal.find* labels).
-    "/": "8006acf5d83fa65007a466f08b0845e52bc02d4f29863c2e023ea3ed7f86dc74",
+    "/": "e9ef815cd969ba137c544645fe518ba7da5ed09e6869b2f0d61c04c352be6264",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -288,7 +288,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "ce60bb10aa809eab80ae9336443627d79fa8c5ae11a346a52ca8d01b8ccc89eb",
+    "/app.js": "b23b2a32351b6fc0a17eba0b6c299b15f178155b59ac6b0277f7b85532c0afe3",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "d84d8d3c316f6962d6d8cd5785bad7acc718afebd0eef19f1213b444a6ebae18",
@@ -371,8 +371,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "9322f692ad26a2ac2ec8603fe85a9770d0550183ed4170bf43e5264108e7236c",
-    "/i18n/es.js": "4adfd1e3c5e649234ba6b98cc8fc7119a33b56731aa1e356a3df70d684ba6fab",
+    "/i18n/en.js": "037022dab1ed31a1ad5f28c305ebbd73ff76353fa215d8d2545fc17b11b11da9",
+    "/i18n/es.js": "27fc3d0a30363f6da335d9039a736a546d5a7a74599dfccf739cdcebf015b41b",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
@@ -413,6 +413,10 @@ EXPECTED_DIGESTS = {
     # confirmed-send glue), "/settings.js" (the sentSuggest switch) and both i18n (sent.*
     # + settings.sent_suggest*) re-pinned; /sw.js precaches it (unpinned by design).
     "/sent.js": "444f902b45c1e88854c056799702bdecc2d3b10621bc4982467f707f98387f7c",
+    # P132-15: Attachments (paste/camera chips, [Imagen #N] markers, upload + marker→path
+    # on send); "/" (chip row, camera in the sent strip, file input, script tag), "/app.js"
+    # (compose-before-guard glue) and both i18n (attach.*) re-pinned; /sw.js precaches it.
+    "/attachments.js": "a7b6e8a15b5d5a41585dafd160954eec6bbb062ce457d291aeb1544ff3276fa8",
 }
 
 

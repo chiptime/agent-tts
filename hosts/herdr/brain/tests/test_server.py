@@ -1218,6 +1218,16 @@ class TestStatic:
         )
         assert html.index('src="/palette.js') < html.index('src="/app.js')
 
+    def test_index_stamps_attachments_module_before_app(self, settings, audio_dir):
+        """P132-15: attachments.js is stamped through _VERSIONED_REFS (L55) and
+        loads BEFORE app.js, which creates the composer attachments with it."""
+        cfg = Settings(**{**settings.__dict__, "audio_dir": str(audio_dir)})
+        client = TestClient(create_app(settings=cfg, version="abc1234",
+                                       llm_factory=lambda c, t: FakeLLM()))
+        html = client.get("/").text
+        assert 'src="/attachments.js?v=abc1234"' in html
+        assert html.index('src="/attachments.js') < html.index('src="/app.js')
+
     def test_index_loads_herd_group_module_before_app(self, settings, audio_dir):
         """The sheet grouping module must be in the page BEFORE app.js
         consumes window.HerdGroup (same order contract as announce.js).
@@ -1849,6 +1859,7 @@ class TestReaderCsp:
 
     PINNED_CSP = (
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' blob:; "
         "media-src 'self' blob:; connect-src 'self'; object-src 'none'; "
         "base-uri 'none'"
     )
