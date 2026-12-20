@@ -56,6 +56,9 @@ from .approval_lexicon import (
 )
 from . import access as access_module
 from . import session_launcher
+from . import uploads as uploads_module
+from starlette.datastructures import UploadFile as StarletteUploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 from . import workspace
 from .audit import AuditLog
 from .config import Settings
@@ -186,6 +189,8 @@ MAX_SESSION_ID_CHARS = 128
 # Serving cap for GET /call-history: the PWA boot repaint only needs the
 # recent transcript, not the whole persisted call.
 CALL_HISTORY_TURNS = 200
+# How often the watcher cycle re-sweeps expired uploads (P132-14b).
+UPLOADS_SWEEP_INTERVAL_S = 3600.0
 
 # Deterministic approval closer (PRD-action-approval-gate §7): appended
 # server-side to the spoken answer whenever a gate opens — the question
@@ -2248,6 +2253,42 @@ def create_app(
     app.state.speech_jobs = speech_jobs
     app.state.sse_heartbeat_s = sse_heartbeat_s
     app.state.sse_stream_limit = sse_stream_limit
+
+    # P132-14b: TTL sweep of <state_dir>/uploads (48 h, uploads.py owns
+    # the rule). One pass at boot plus a throttled job on the watcher's
+    # existing serial cycle — no scheduler of its own. A failing sweep is
+    # logged and swallowed: housekeeping must never take the server down.
+    # The clock is read at call time so tests can inject it.
+    app.state.uploads_clock = time.time
+    uploads_sweep_last: dict = {"at": None}
+
+    def run_uploads_sweep() -> int:
+        try:
+            return uploads_module.sweep_expired_uploads(
+                uploads_module.uploads_dir(cfg.state_dir),
+                now=app.state.uploads_clock(),
+            )
+        except Exception as exc:  # noqa: BLE001 — housekeeping never raises
+            logger.warning("uploads sweep failed: %s", type(exc).__name__)
+            return 0
+
+    def uploads_sweep_job() -> None:
+        try:
+            now = app.state.uploads_clock()
+            last = uploads_sweep_last["at"]
+            if last is not None and now - last < UPLOADS_SWEEP_INTERVAL_S:
+                return
+            uploads_sweep_last["at"] = now
+        except Exception as exc:  # noqa: BLE001 — a broken clock skips the turn
+            logger.warning("uploads sweep skipped: %s", type(exc).__name__)
+            return
+        run_uploads_sweep()
+
+    app.state.uploads_sweep = run_uploads_sweep
+    app.state.uploads_sweep_job = uploads_sweep_job
+    if hasattr(watcher, "attach_cycle_job"):
+        watcher.attach_cycle_job(uploads_sweep_job)
+    run_uploads_sweep()
 
     # The peer→lead event relay (PN-11b S1/S3): on a crew PEER, the
     # watcher's announced transitions are relayed to the lead over the
@@ -4542,6 +4583,180 @@ def create_app(
             status_code=502,
             detail=result.get("detail") or "No se pudo detener el agente.",
         )
+
+    # ── POST /pane/upload (P132-14b) ─────────────────────────────────────
+    # The HTTP wiring of uploads.py: that module decides what a file IS
+    # and where it lives; this route only reads the wire, maps the typed
+    # refusals onto honest statuses and audits the attempt.
+
+    def _upload_refusal(exc: uploads_module.UploadError, cap: int) -> tuple:
+        """``(status, outcome, detail)`` for a typed refusal. The detail is
+        FIXED text: the module's own messages may carry the client's
+        filename, so they never reach the response or the trail."""
+        if isinstance(exc, uploads_module.UploadTooLargeError):
+            return (
+                413,
+                "too_large",
+                f"El archivo supera el máximo permitido ({cap // (1024 * 1024)} MB).",
+            )
+        if isinstance(exc, uploads_module.UploadUnsupportedMediaError):
+            return 415, "unsupported_type", "Tipo de archivo no permitido."
+        if isinstance(exc, uploads_module.UploadInvalidError):
+            return 400, "invalid", "Archivo vacío o inválido."
+        return exc.http_status, "invalid", "Subida rechazada."
+
+    @app.post("/pane/upload")
+    async def pane_upload(request: Request) -> dict:
+        """Saves one attachment for an exact pane and answers its path.
+
+        Multipart: field ``file`` (the bytes) and ``pane_id``. The handler
+        declares no ``File(...)`` parameter on purpose — FastAPI would
+        spool the whole body before this code ran. Instead the declared
+        ``Content-Length`` is checked FIRST (413, body never read), and
+        the body is streamed through the multipart parser under a byte
+        cap (file cap + framing slack), so a body with no or a lying
+        length is abandoned the moment it crosses it. The blocking part
+        (pane lookup, sniff, atomic write) runs in a worker thread.
+
+        The saved name is built by the server; the response carries the
+        absolute path the agent will read. Refusals use fixed texts (no
+        echo of the client's filename, the content or a server path) and
+        every attempt leaves an ``upload`` audit line with metadata only.
+        """
+        device = audit_device(request)
+        cap = uploads_module.max_upload_bytes()
+
+        def refuse(
+            status: int,
+            outcome: str,
+            detail: str,
+            pane_id: Optional[str] = None,
+            size: Optional[int] = None,
+        ):
+            fields: dict = {"outcome": outcome}
+            if size is not None:
+                fields["bytes"] = size
+            audit_log.record({
+                "action": "upload",
+                "pane_id": pane_id,
+                "device": device,
+                "detail": fields,
+            })
+            return HTTPException(status_code=status, detail=detail)
+
+        try:
+            uploads_module.check_content_length(
+                request.headers.get("content-length"),
+                cap,
+                overhead_bytes=uploads_module.MULTIPART_OVERHEAD_BYTES,
+            )
+        except uploads_module.UploadError as exc:
+            status, outcome, detail = _upload_refusal(exc, cap)
+            raise refuse(status, outcome, detail) from None
+        if not request.headers.get("content-type", "").lower().startswith(
+            "multipart/form-data"
+        ):
+            raise refuse(
+                415, "unsupported_type", "Se espera una subida multipart/form-data."
+            )
+
+        wire_cap = cap + uploads_module.MULTIPART_OVERHEAD_BYTES
+
+        async def capped_stream():
+            total = 0
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > wire_cap:
+                    raise uploads_module.UploadTooLargeError("body over the wire cap")
+                yield chunk
+
+        form = None
+        try:
+            form = await MultiPartParser(
+                request.headers,
+                capped_stream(),
+                max_files=1,
+                max_fields=4,
+                max_part_size=4096,
+            ).parse()
+            upload = form.get("file")
+            pane_id = form.get("pane_id")
+            if not isinstance(upload, StarletteUploadFile):
+                raise refuse(422, "invalid", "Falta el archivo (campo «file»).")
+            if (
+                not isinstance(pane_id, str)
+                or not pane_id
+                or len(pane_id) > MAX_SESSION_ID_CHARS
+            ):
+                raise refuse(422, "invalid", "Falta el pane_id.")
+            data = await upload.read()
+            filename = upload.filename or ""
+            content_type = upload.content_type
+        except uploads_module.UploadError as exc:
+            status, outcome, detail = _upload_refusal(exc, cap)
+            raise refuse(status, outcome, detail) from None
+        except MultiPartException:
+            raise refuse(422, "invalid", "Formulario de subida inválido.") from None
+        finally:
+            if form is not None:
+                await form.close()
+
+        try:
+            peer = await asyncio.to_thread(crew_remote_peer, pane_id)
+        except HTTPException as exc:
+            raise refuse(exc.status_code, "unknown_pane", str(exc.detail), pane_id) from None
+        if peer is not None:
+            raise refuse(
+                422,
+                "remote_pane",
+                "Las subidas a paneles de otro host del crew no están soportadas.",
+                pane_id,
+            )
+        pane_lookup = getattr(tools, "pane_info", None)
+        known = await asyncio.to_thread(pane_lookup, pane_id) if pane_lookup else None
+        if known is None:
+            raise refuse(404, "unknown_pane", "Panel no encontrado.", pane_id)
+
+        try:
+            saved = await asyncio.to_thread(
+                uploads_module.save_upload,
+                state_dir=Path(os.path.abspath(cfg.state_dir)),
+                pane_id=pane_id,
+                filename=filename,
+                content_type=content_type,
+                content=data,
+                max_bytes=cap,
+            )
+        except uploads_module.UploadError as exc:
+            status, outcome, detail = _upload_refusal(exc, cap)
+            raise refuse(status, outcome, detail, pane_id, len(data)) from None
+        except Exception as exc:  # noqa: BLE001 — disk/IO: generic, never echoed
+            logger.warning("upload save failed: %s", type(exc).__name__)
+            raise refuse(
+                500, "error", "No se pudo guardar el archivo.", pane_id, len(data)
+            ) from None
+
+        audit_log.record({
+            "action": "upload",
+            "pane_id": pane_id,
+            "device": device,
+            "detail": {
+                "outcome": "saved",
+                "bytes": saved.size_bytes,
+                "ext": saved.path.suffix.lstrip("."),
+                "mime": saved.mime,
+            },
+        })
+        return {
+            "ok": True,
+            "pane_id": pane_id,
+            "path": str(saved.path),
+            "filename": saved.filename,
+            "mime": saved.mime,
+            "size_bytes": saved.size_bytes,
+            "sha256_prefix": saved.sha256_prefix,
+            "created_at": saved.created_at,
+        }
 
     @app.post("/pane/keys")
     def pane_keys(request: Request, body: PaneKeysRequest) -> dict:

@@ -237,6 +237,10 @@ _WRITE_RULES = (
     # a read (device-gated once pairing is enforced, never exempt).
     ("POST", re.compile(r"^/pane/stop$")),
     ("POST", re.compile(r"^/pane/receipt/[^/]+/(submit|discard)$")),
+    # P132-14b: a pane attachment writes a file into the brain's state
+    # dir for an agent to read — a persisted write behind the same
+    # Origin + device gate and audit line as the replies it accompanies.
+    ("POST", re.compile(r"^/pane/upload$")),
     ("POST", re.compile(r"^/approval/[^/]+/(approve|reject|resolve)$")),
     ("PATCH", re.compile(r"^/approval/[^/]+$")),
     ("POST", re.compile(r"^/devices/revoke$")),
