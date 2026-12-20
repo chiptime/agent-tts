@@ -84,6 +84,11 @@ METADATA_KEYS = frozenset({
     "via",
     "peer",
     "op",
+    # P132-14b upload events: ``ext`` / ``mime`` come from the closed
+    # allow-list in uploads.py (never the client's filename), so they
+    # are metadata like ``outcome``.
+    "ext",
+    "mime",
 })
 
 # A constant, never "⟨n chars⟩". An exact length is itself content — a

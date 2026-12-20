@@ -190,3 +190,27 @@ def test_sent_entry_delete_follows_the_write_matrix():
     assert access.check_access(
         {"host": "node.tail1234.ts.net"}, "write", cfg
     ) == access.ORIGIN_REQUIRED
+
+
+def test_pane_upload_follows_the_write_matrix():
+    """P132-14b: a pane attachment persists a file for an agent to read —
+    write gate (Origin + device), never device-exempt; only POST on the
+    exact path, so look-alikes and reads keep their classification."""
+    assert access.classify("POST", "/pane/upload") == "write"
+    assert access.classify("GET", "/pane/upload") == "read"
+    assert access.classify("POST", "/pane/upload/extra") == "read"
+    assert access.classify("POST", "/pane/uploads") == "read"
+    assert access.is_device_exempt("POST", "/pane/upload") is False
+    cfg = gate_settings()
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net"}, "write", cfg
+    ) == access.ORIGIN_REQUIRED
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net", "origin": "https://node.tail1234.ts.net"},
+        "write",
+        cfg,
+    ) is None
+    # the neighbours the new rule must not disturb
+    assert access.classify("POST", "/pane/reply") == "write"
+    assert access.classify("POST", "/pane/keys") == "write"
+    assert access.classify("GET", "/pane/receipts") == "read"
