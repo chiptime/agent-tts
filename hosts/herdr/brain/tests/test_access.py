@@ -214,3 +214,45 @@ def test_pane_upload_follows_the_write_matrix():
     assert access.classify("POST", "/pane/reply") == "write"
     assert access.classify("POST", "/pane/keys") == "write"
     assert access.classify("GET", "/pane/receipts") == "read"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/history/w1:p1/subagents",
+        "/history/w1:p1/subagent/a1b2c3d4e5f60718",
+        # look-alikes that must never earn a shell/static exemption
+        "/history/x.js/subagents",
+        "/history/w1:p1/subagent/a1b2c3d4e5f60718.js",
+        "/history/w1:p1/subagent/..",
+    ],
+)
+def test_subagent_routes_are_device_gated_reads(path):
+    """P132-48b S5: the subagent reads are plain reads — never writes,
+    never device-exempt — so once pairing is enforced they demand the
+    device credential, and without enforcement they stay open."""
+    assert access.classify("GET", path) == "read"
+    assert access.is_device_exempt("GET", path) is False
+    cfg = gate_settings()
+
+    class EnforcedStore:
+        def enforced(self):
+            return True
+
+        def resolve_status(self, token):
+            return "invalid", None
+
+        def peek(self, token):
+            return None
+
+        def resolve(self, token):
+            return None
+
+    label, refusal = access.guard({"host": "127.0.0.1"}, "GET", path, cfg, EnforcedStore())
+    assert label is None
+    assert refusal == "dispositivo no emparejado"
+
+
+def test_the_plain_history_read_keeps_its_classification():
+    assert access.classify("GET", "/history") == "read"
+    assert access.is_device_exempt("GET", "/history") is False
