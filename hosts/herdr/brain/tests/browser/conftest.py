@@ -322,6 +322,9 @@ class KaraokeHarness:
         self.page_errors = []
         self.blocker_errors = []
         self.static_responses = {}
+        # Extra response headers per served static path (e.g. {"/": {...}}),
+        # so a suite can serve the shell under the real index policy (CSP).
+        self.static_headers = {}
         self.tts_replies = []
         self.api = {}
         self.static = static_routes()
@@ -497,7 +500,11 @@ class KaraokeHarness:
                             ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json",
                             # PN-05 S6: the PNG icons are served statics too.
                             ".png": "image/png"}[Path(name).suffix]
-            return route.fulfill(body=(STATIC / name).read_bytes(), content_type=content_type)
+            return route.fulfill(
+                body=(STATIC / name).read_bytes(),
+                content_type=content_type,
+                headers=self.static_headers.get(path),
+            )
         if (method, path) in self.api:
             payload, status, allowed_query = self.api[(method, path)]
             if query <= allowed_query:
