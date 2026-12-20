@@ -182,6 +182,7 @@
     };
     if (!doc || !readFetch || !writeFetch || !input) return null;
 
+    var bar = doc.getElementById("sent-bar");
     var el = {
       open: doc.getElementById("sent-open"),
       chips: doc.getElementById("sent-chips"),
@@ -234,6 +235,25 @@
 
     /* ---- chips ------------------------------------------------------ */
 
+    /* The strip floats (position: fixed, set here) just BELOW the cockpit
+     * tab row, or below the composer when there is no tab row: it can sit
+     * over the transcript's top edge but never over the tabs, find,
+     * fullscreen, Stop, Send or the call button, so it cannot swallow a
+     * tap meant for them. Recomputed on focus, typing and resize. */
+    function placeBar() {
+      if (!bar || !bar.parentNode || !bar.parentNode.getBoundingClientRect) return;
+      var form = bar.parentNode.getBoundingClientRect();
+      var tabs = doc.getElementById("agent-tabs");
+      var top = form.bottom;
+      if (tabs && tabs.getClientRects && tabs.getClientRects().length) {
+        var tr = tabs.getBoundingClientRect();
+        if (tr.bottom > top) top = tr.bottom;
+      }
+      bar.style.top = Math.round(top) + "px";
+      bar.style.left = Math.round(form.left) + "px";
+      bar.style.width = Math.round(form.width) + "px";
+    }
+
     function paintChips() {
       var offered = pane && suggestEnabled() && chipsFor === pane
         ? suggest(chipGroups, input.value, SUGGEST_LIMIT)
@@ -248,6 +268,10 @@
         el.chips.appendChild(chip);
       }
       el.chips.classList.toggle("hidden", offered.length === 0);
+      /* Only a strip that carries chips gets a panel; alone, the 🕘 is
+       * the only thing that takes taps. */
+      if (bar) bar.classList.toggle("has-chips", offered.length > 0);
+      placeBar();
     }
 
     function loadChips() {
@@ -278,6 +302,7 @@
     }
 
     function onFocus() {
+      placeBar();
       if (!pane || !suggestEnabled()) return;
       if (chipsFor !== pane) loadChips();
       else paintChips();
@@ -285,6 +310,9 @@
 
     input.addEventListener("focus", onFocus);
     input.addEventListener("input", paintChips);
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("resize", placeBar);
+    }
 
     el.chips.addEventListener("click", function (event) {
       var node = event.target;

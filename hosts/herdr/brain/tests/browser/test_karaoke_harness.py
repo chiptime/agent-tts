@@ -200,7 +200,7 @@ EXPECTED_DIGESTS = {
     # P132-44 re-pin ("/", /cockpit.js, both i18n): the terminal FindBar
     # (⌕ toggle, #terminal-find-bar markup + CSS, cockpit.js find wiring,
     # terminal.find* labels).
-    "/": "579c499abd7eca05338e6ed8f8e463603381e330928f23b84dfe82046f54530d",
+    "/": "8006acf5d83fa65007a466f08b0845e52bc02d4f29863c2e023ea3ed7f86dc74",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -412,7 +412,7 @@ EXPECTED_DIGESTS = {
     # floating strip + #sent-sheet + settings row), "/app.js" (the composer/Escape/back/
     # confirmed-send glue), "/settings.js" (the sentSuggest switch) and both i18n (sent.*
     # + settings.sent_suggest*) re-pinned; /sw.js precaches it (unpinned by design).
-    "/sent.js": "774f325d5a5db8c89522ce431c00fbb3a55e6662fc2a9f1d21503ec4524d45c7",
+    "/sent.js": "444f902b45c1e88854c056799702bdecc2d3b10621bc4982467f707f98387f7c",
 }
 
 

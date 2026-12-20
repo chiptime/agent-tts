@@ -4516,31 +4516,37 @@
     /* ── SENT SHEET + SUGGESTION CHIPS (P132-07) ─────────
      * One strip — the 🕘 button and, beside it, the chips (a horizontally
      * scrolling run that only fills while there is something to offer).
-     * It FLOATS just under the composer row like an autocomplete
-     * dropdown instead of taking part in the layout, and exists only
-     * while the composer has the focus (:focus-within also covers a tap
-     * on the 🕘 or a chip, which move focus inside the form). Two reasons,
-     * both load-bearing: the idle composer keeps the height the
-     * compact-zone budgets pin, and showing or hiding the strip can never
-     * shift Stop / Send under a finger mid-tap (a layout change on focus
-     * swallowed those clicks). It is opaque: while it shows it covers the
-     * tab row, and blurring the composer brings the tabs back. The sheet
-     * sits on the same band as the walky sheet (backdrop 19 / sheet 20,
-     * confirmation card 27). Every control is a ≥44px target; a line's
-     * text is only ever a text node. */
-    #pane-reply { position: relative; }
+     * It FLOATS (position: fixed, placed by sent.js) just BELOW the
+     * cockpit tab row instead of taking part in the layout, and exists
+     * only while the composer has the focus (:focus-within also covers a
+     * tap on the 🕘 or a chip, which move focus inside the form). Both
+     * load-bearing: the idle composer keeps the height the compact-zone
+     * budgets pin, and showing or hiding the strip can never shift Stop /
+     * Send under a finger mid-tap. It never overlaps a control: it sits
+     * over the transcript's top edge, not over the tabs, find, fullscreen,
+     * Stop, Send or the call button. With no chips only the 🕘 takes
+     * taps (the rest of the strip is click-through and unpainted). The
+     * sheet sits on the same band as the walky sheet (backdrop 19 /
+     * sheet 20, confirmation card 27). Every control is a ≥44px target;
+     * a line's text is only ever a text node. */
     #sent-bar {
-      position: absolute;
-      top: 100%; left: 0; right: 0;
+      position: fixed;
+      top: 0; left: 0; width: 100%;
       z-index: 12;
       display: none;
       align-items: center;
       gap: 8px;
       min-width: 0;
+      box-sizing: border-box;
       padding: 4px var(--sp-3);
+      pointer-events: none;
+    }
+    #sent-bar > * { pointer-events: auto; }
+    #sent-bar.has-chips {
       background: var(--panel);
       border-bottom: 1px solid var(--line);
       box-shadow: 0 6px 14px #0003;
+      pointer-events: auto;
     }
     #pane-reply:focus-within #sent-bar { display: flex; }
     #pane-reply #sent-open {

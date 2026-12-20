@@ -83,6 +83,9 @@ def _app(karaoke_app, entries=(), *, viewport=None, locale=None, storage=None, s
     else:
         harness.api.pop(("GET", "/sent"))  # drop the conftest default: the log is unreachable
     harness.respond("/pane/reply", {"ok": True}, method="POST")
+    harness.respond("/pane/w1%3Ap2/mirror", {
+        "pane_id": PANE, "agent": "opencode", "status": "working",
+        "runs": [[{"t": "$ pytest -q\n"}]], "text": "$ pytest -q\n"}, query=("lines",))
     harness.load()
     return harness
 
@@ -673,12 +676,59 @@ def test_the_strip_floats_so_focusing_the_composer_shifts_nothing(karaoke_app, v
     page.locator("#pane-reply-input").blur()
     expect(page.locator("#sent-bar")).to_be_hidden()
     assert rects() == before
-    # The strip sits right under the composer row, inside the viewport.
+    # The strip sits below the tab row (never over it), inside the viewport.
     page.locator("#pane-reply-input").focus()
     bar = page.locator("#sent-bar").bounding_box()
-    composer = before["#pane-reply"]
-    assert abs(bar["y"] - (composer["y"] + composer["height"])) <= 1
+    tabs = before["#agent-tabs"]
+    assert bar["y"] >= tabs["y"] + tabs["height"] - 1, (bar, tabs)
     assert bar["x"] >= -0.5 and bar["x"] + bar["width"] <= viewport["width"] + 0.5
+
+
+CONTROLS = ("#tab-agent", "#tab-terminal", "#tab-files", ".tab-tool-btn", "#pane-stop",
+            "#pane-reply-send", "#pane-reply-input", "#call-btn", "#settings-btn", "#walky-btn")
+
+
+@pytest.mark.parametrize("chips", [True, False], ids=["chips-on", "chips-off"])
+@pytest.mark.parametrize("viewport", [MOBILE, DESKTOP], ids=["mobile-390x844", "desktop-1280x800"])
+def test_the_focused_strip_never_covers_a_control(karaoke_app, viewport, chips):
+    harness = _app(karaoke_app, [entry(1, "git status"), entry(2, "pytest -q")],
+                   viewport=viewport, chips=chips)
+    page = harness.page
+    page.locator("#pane-reply-input").focus()
+    expect(page.locator("#sent-open")).to_be_visible()
+    if chips:
+        expect(page.locator("#sent-chips .sent-chip")).to_have_count(2)
+    # No control's centre is under the strip (call-btn is only measured, never tapped).
+    hits = page.evaluate("""(selectors) => {
+        const bar = document.getElementById('sent-bar');
+        const out = [];
+        for (const sel of selectors) {
+          for (const el of document.querySelectorAll(sel)) {
+            const r = el.getBoundingClientRect();
+            if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') continue;
+            const x = r.left + r.width / 2, y = r.top + r.height / 2;
+            const top = document.elementFromPoint(x, y);
+            if (top && bar.contains(top)) out.push(sel);
+          }
+        }
+        return out;
+    }""", list(CONTROLS))
+    assert hits == [], hits
+    # And the tap the strip used to swallow lands: Terminal tab with the composer focused.
+    page.locator("#tab-terminal").click()
+    expect(page.locator("#tab-terminal")).to_have_attribute("aria-selected", "true")
+    page.locator("#tab-agent").click()
+    expect(page.locator("#tab-agent")).to_have_attribute("aria-selected", "true")
+
+
+def test_alone_the_strip_is_unpainted_and_click_through(karaoke_app):
+    harness = _app(karaoke_app, [entry(1, "git status")], chips=False)
+    page = harness.page
+    page.locator("#pane-reply-input").focus()
+    expect(page.locator("#sent-open")).to_be_visible()
+    expect(page.locator("#sent-chips .sent-chip")).to_have_count(0)
+    assert page.evaluate("getComputedStyle(document.getElementById('sent-bar')).pointerEvents") == "none"
+    assert page.evaluate("getComputedStyle(document.getElementById('sent-bar')).backgroundColor") == "rgba(0, 0, 0, 0)"
 
 
 def test_tapping_stop_or_send_from_an_idle_composer_still_lands(karaoke_app):
