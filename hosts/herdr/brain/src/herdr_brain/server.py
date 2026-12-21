@@ -64,6 +64,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from . import subagents as subagents_module
 from . import workspace
+from . import worktree_service
 from .audit import AuditLog
 from .config import Settings
 from .consult import ConsultService
@@ -6563,6 +6564,246 @@ def create_app(
             return folder_store_module.browse_folders(path, roots)
         except folder_store_module.UnknownPathError:
             raise HTTPException(status_code=404, detail="unknown-path") from None
+
+    # ── Hardened git worktrees (P132-33b, Q18) ────────────────────────
+
+    @app.get("/session/worktree/plan")
+    def session_worktree_plan(
+        cwd: str = Query(default=""),
+        branch: str = Query(default=""),
+        base: Optional[str] = Query(default=None),
+        parent: Optional[str] = Query(default=None),
+        folder: Optional[str] = Query(default=None),
+    ) -> dict:
+        """Strictly read-only Q18 worktree plan preview (device-gated read).
+
+        Never creates directories, branches, or git state; always answers
+        HTTP 200 with the structured plan or typed refusal payload."""
+        p_clean = (parent or "").strip() or None
+        f_clean = (folder or "").strip() or None
+        if p_clean is not None and f_clean is not None and p_clean != f_clean:
+            return {
+                "ok": False,
+                "reason": worktree_service.FOLDER_INVALID,
+                "detail": "specify either parent or folder, not both",
+            }
+        effective_parent = p_clean if p_clean is not None else f_clean
+        roots = [r.path for r in operator_config.roots()]
+        return worktree_service.plan_worktree(
+            cwd,
+            branch,
+            base=base or None,
+            parent=effective_parent,
+            roots=roots,
+        )
+
+    @app.post("/session/worktree")
+    async def session_worktree_create(request: Request) -> dict:
+        """Create a Q18-bounded git worktree and optionally launch an agent.
+
+        Body is validated manually so 422 refusals never echo raw client
+        values/secrets (C5). Preflight gates (roots, harness, workspace)
+        run BEFORE touching disk. When ``request_id`` is provided, the
+        whole operation is wrapped in ``launch_receipts.launch_once``
+        under the ``worktree:<id>`` namespace so it cannot collide with
+        ``/session/new`` receipts and failures remain retryable."""
+        device = audit_device(request)
+
+        def _audit(
+            outcome: str,
+            *,
+            existed: Optional[bool] = None,
+            harness_name: Optional[str] = None,
+            pane_id: Optional[str] = None,
+            chars: Optional[dict] = None,
+        ) -> None:
+            detail: dict = {"outcome": outcome}
+            if existed is not None:
+                detail["existed"] = bool(existed)
+            if harness_name is not None:
+                detail["harness"] = harness_name
+            if chars is not None:
+                detail["chars"] = chars
+            entry: dict = {
+                "action": "session.worktree",
+                "device": device,
+                "detail": detail,
+            }
+            if pane_id is not None:
+                entry["pane_id"] = pane_id
+            audit_log.record(entry)
+
+        allowed_keys = {
+            "cwd",
+            "branch",
+            "base",
+            "parent",
+            "folder",
+            "request_id",
+            "harness",
+            "title",
+            "task",
+            "workspace_id",
+        }
+        optional_str_keys = allowed_keys - {"cwd", "branch"}
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            _audit("invalid_body")
+            raise HTTPException(status_code=422, detail="invalid_body") from None
+        if (
+            not isinstance(payload, dict)
+            or not set(payload).issubset(allowed_keys)
+            or not isinstance(payload.get("cwd"), str)
+            or not isinstance(payload.get("branch"), str)
+        ):
+            _audit("invalid_body")
+            raise HTTPException(status_code=422, detail="invalid_body")
+        for key in optional_str_keys:
+            if key in payload and payload[key] is not None and not isinstance(payload[key], str):
+                _audit("invalid_body")
+                raise HTTPException(status_code=422, detail="invalid_body")
+
+        raw_cwd: str = payload["cwd"]
+        raw_branch: str = payload["branch"]
+        raw_parent = payload.get("parent")
+        raw_folder = payload.get("folder")
+        p_clean = raw_parent.strip() if isinstance(raw_parent, str) and raw_parent.strip() else None
+        f_clean = raw_folder.strip() if isinstance(raw_folder, str) and raw_folder.strip() else None
+        if p_clean is not None and f_clean is not None and p_clean != f_clean:
+            _audit("invalid_body")
+            raise HTTPException(status_code=422, detail="invalid_body")
+        effective_parent = p_clean if p_clean is not None else f_clean
+
+        raw_base = payload.get("base")
+        base_arg = raw_base.strip() if isinstance(raw_base, str) and raw_base.strip() else None
+        raw_request_id = payload.get("request_id")
+        request_id = (
+            raw_request_id.strip()
+            if isinstance(raw_request_id, str) and raw_request_id.strip()
+            else None
+        )
+        raw_harness = payload.get("harness")
+        harness_in = (
+            raw_harness.strip()
+            if isinstance(raw_harness, str) and raw_harness.strip()
+            else None
+        )
+        raw_title = payload.get("title")
+        title_in = raw_title.strip() if isinstance(raw_title, str) else ""
+        raw_task = payload.get("task")
+        task_in = raw_task.strip() if isinstance(raw_task, str) else ""
+        raw_workspace_id = payload.get("workspace_id")
+        workspace_id = (
+            raw_workspace_id.strip()
+            if isinstance(raw_workspace_id, str) and raw_workspace_id.strip()
+            else None
+        )
+
+        # Preflight gates BEFORE creating anything on disk.
+        roots = operator_config.roots()
+        if not roots:
+            _audit("roots_unconfigured", chars={"branch": len(raw_branch)})
+            raise HTTPException(status_code=422, detail="roots_unconfigured")
+
+        harness: Optional[str] = None
+        if harness_in is not None:
+            harness = session_launcher.resolve_launch_harness(harness_in)
+            if harness is None:
+                _audit("unknown_harness", chars={"branch": len(raw_branch)})
+                raise HTTPException(status_code=422, detail="unknown_harness")
+
+        if workspace_id is not None and not await asyncio.to_thread(
+            _known_workspace, tools, workspace_id
+        ):
+            _audit("unknown_workspace", harness_name=harness, chars={"branch": len(raw_branch)})
+            raise HTTPException(status_code=422, detail="unknown_workspace")
+
+        root_paths = [r.path for r in roots]
+
+        def do_worktree() -> dict:
+            created = worktree_service.create_worktree(
+                raw_cwd,
+                raw_branch,
+                base=base_arg,
+                parent=effective_parent,
+                roots=root_paths,
+            )
+            if not created.get("ok"):
+                reason = str(created.get("reason") or worktree_service.CREATE_FAILED)
+                if reason == worktree_service.TARGET_EXISTS:
+                    status = 409
+                elif reason == worktree_service.CREATE_FAILED:
+                    status = 502
+                else:
+                    status = 422
+                _audit(
+                    reason,
+                    existed=False,
+                    harness_name=harness,
+                    chars={"branch": len(raw_branch)},
+                )
+                raise HTTPException(status_code=status, detail=reason)
+
+            existed = bool(created.get("existed"))
+            target = created["target"]
+            branch_name = created["branch"]
+            pane_id: Optional[str] = None
+            result: Optional[str] = None
+
+            if harness is not None:
+                title = title_in or f"{harness} · {Path(target).name}"
+                if workspace_id:
+                    result = tools.create_session(
+                        harness, title, task_in, target, workspace_id=workspace_id
+                    )
+                else:
+                    result = tools.create_session(harness, title, task_in, target)
+                created_agent = getattr(tools, "last_created", None)
+                created_agent = created_agent() if callable(created_agent) else None
+                pane_id = created_agent.pane_id if created_agent is not None else None
+                outcome = (
+                    "error"
+                    if isinstance(result, str) and result.startswith("error")
+                    else "executed"
+                )
+                _audit(
+                    outcome,
+                    existed=existed,
+                    harness_name=harness,
+                    pane_id=pane_id,
+                    chars={
+                        "branch": len(branch_name),
+                        "title": len(title),
+                        "task": len(task_in),
+                    },
+                )
+                if outcome == "executed":
+                    sent_log.record("session", pane_id, device, task_in or title)
+                else:
+                    raise HTTPException(status_code=502, detail=result)
+            else:
+                _audit(
+                    "executed",
+                    existed=existed,
+                    chars={"branch": len(branch_name)},
+                )
+
+            return {
+                "ok": True,
+                "target": target,
+                "branch": branch_name,
+                "existed": existed,
+                "pane_id": pane_id,
+                "result": result,
+            }
+
+        if request_id is None:
+            return await asyncio.to_thread(do_worktree)
+        return await asyncio.to_thread(
+            launch_receipts.launch_once, f"worktree:{request_id}", do_worktree
+        )
 
     @app.post("/session/new")
     def session_new(request: Request, body: SessionNewRequest) -> dict:

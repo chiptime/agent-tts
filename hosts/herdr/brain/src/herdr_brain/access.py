@@ -287,6 +287,11 @@ _WRITE_RULES = (
     # (/session/roots, /session/folders, /complete, /browse) stay reads
     # and are never device-exempt.
     ("POST", re.compile(r"^/session/folders/star$")),
+    # P132-33b: creating a git worktree (and optionally launching an
+    # agent inside it) mutates disk and git state — write behind the
+    # Origin + device gate and audited as session.worktree. GET
+    # /session/worktree/plan stays a read and is never device-exempt.
+    ("POST", re.compile(r"^/session/worktree$")),
     # parity-f7f S4: focusing a herdr workspace changes the operator's
     # REAL active workspace — a write behind the device gate and the
     # audit log, exactly like the launches whose workspace targeting it

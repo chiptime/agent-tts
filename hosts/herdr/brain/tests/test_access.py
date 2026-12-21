@@ -398,3 +398,52 @@ def test_folder_routes_follow_the_write_and_read_matrix():
         )
         assert label is None
         assert refusal == access.DEVICE_NOT_PAIRED
+
+
+def test_worktree_routes_follow_the_write_and_read_matrix():
+    """P132-33b S1/S5: POST /session/worktree creates git worktrees and
+    optionally launches an agent — write gate (Origin + device), never
+    device-exempt. GET /session/worktree/plan stays a device-gated read."""
+    assert access.classify("POST", "/session/worktree") == "write"
+    assert access.is_device_exempt("POST", "/session/worktree") is False
+    # method and path confusion must not inherit the write rule
+    assert access.classify("GET", "/session/worktree") == "read"
+    assert access.classify("DELETE", "/session/worktree") == "read"
+    assert access.classify("POST", "/session/worktree/plan") == "read"
+    assert access.classify("POST", "/session/worktree/extra") == "read"
+
+    assert access.classify("GET", "/session/worktree/plan") == "read"
+    assert access.is_device_exempt("GET", "/session/worktree/plan") is False
+
+    cfg = gate_settings()
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net"}, "write", cfg
+    ) == access.ORIGIN_REQUIRED
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net", "origin": "https://node.tail1234.ts.net"},
+        "write",
+        cfg,
+    ) is None
+
+    class EnforcedStore:
+        def enforced(self):
+            return True
+
+        def resolve_status(self, token):
+            return "invalid", None
+
+        def peek(self, token):
+            return None
+
+        def resolve(self, token):
+            return None
+
+    for method, path in (
+        ("GET", "/session/worktree/plan"),
+        ("POST", "/session/worktree"),
+    ):
+        label, refusal = access.guard(
+            {"host": "127.0.0.1"}, method, path, cfg, EnforcedStore()
+        )
+        assert label is None
+        assert refusal == access.DEVICE_NOT_PAIRED
