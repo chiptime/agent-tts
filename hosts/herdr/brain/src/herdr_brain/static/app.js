@@ -5524,12 +5524,152 @@
       return false;
     }
 
+    /* P132-34: pure helpers for Worktree UI inside #new-sheet. */
+    function worktreePlanUrl(cwd, branch, base, parent) {
+      var url = "/session/worktree/plan?cwd=" + encodeURIComponent(cwd || "") +
+        "&branch=" + encodeURIComponent(branch || "");
+      var b = typeof base === "string" ? base.trim() : "";
+      var p = typeof parent === "string" ? parent.trim() : "";
+      if (b) url += "&base=" + encodeURIComponent(b);
+      if (p) url += "&parent=" + encodeURIComponent(p);
+      return url;
+    }
+
+    function worktreeParentChoices(roots, favourites) {
+      var out = [];
+      var seen = {};
+      var rootList = Array.isArray(roots) ? roots : [];
+      for (var i = 0; i < rootList.length; i++) {
+        var r = rootList[i];
+        if (!r || typeof r.path !== "string") continue;
+        var norm = trimFolderSlash(r.path);
+        if (!norm || seen[norm]) continue;
+        seen[norm] = true;
+        var label = typeof r.label === "string" && r.label.trim()
+          ? r.label.trim() : folderBasename(norm);
+        out.push({ path: norm, label: label });
+      }
+      var favList = Array.isArray(favourites) ? favourites : [];
+      for (var j = 0; j < favList.length; j++) {
+        var f = favList[j];
+        if (typeof f !== "string") continue;
+        var fNorm = trimFolderSlash(f);
+        if (!fNorm || seen[fNorm]) continue;
+        seen[fNorm] = true;
+        out.push({ path: fNorm, label: folderBasename(fNorm) });
+      }
+      return out;
+    }
+
+    function parseWorktreePlan(status, body) {
+      if (status === 200 && body && body.ok === true &&
+          typeof body.target === "string" && body.target) {
+        return {
+          ok: true,
+          target: body.target,
+          reason: null,
+          detail: null,
+          defaultBranch: typeof body.default_branch === "string" ? body.default_branch : "",
+          currentBranch: typeof body.current_branch === "string" ? body.current_branch : "",
+          policy: typeof body.policy === "string" ? body.policy : "sibling",
+          existed: body.existed === true,
+        };
+      }
+      var reason = "";
+      var detail = "";
+      if (body && typeof body.reason === "string") reason = body.reason;
+      else if (body && typeof body.detail === "string") reason = body.detail;
+      if (body && typeof body.detail === "string") detail = body.detail;
+      return {
+        ok: false,
+        target: body && typeof body.target === "string" ? body.target : "",
+        reason: reason,
+        detail: detail,
+      };
+    }
+
+    function worktreeFormState(state) {
+      var base = formState(state);
+      if (!state || state.wtEnabled !== true) return base;
+      var branch = typeof state.wtBranch === "string" ? state.wtBranch.trim() : "";
+      var planOk = !!(state.wtPlan && state.wtPlan.ok === true);
+      return {
+        launchable: base.launchable && !!branch && !state.wtPlanPending && planOk,
+      };
+    }
+
+    function sameWorktreeForm(a, b) {
+      var keys = ["harness", "cwd", "branch", "base", "parent", "workspace_id", "title", "task"];
+      for (var i = 0; i < keys.length; i++) {
+        if ((a && a[keys[i]]) !== (b && b[keys[i]])) return false;
+      }
+      return true;
+    }
+
+    function worktreeRequestId(retry, form, uuidFn, nowMs, random) {
+      if (retry && form && sameWorktreeForm(retry.form, form) &&
+          typeof retry.request_id === "string" && retry.request_id) {
+        return { request_id: retry.request_id, retry: retry, reused: true };
+      }
+      var id = mintRequestId(uuidFn, nowMs, random);
+      return {
+        request_id: id,
+        retry: { form: form, request_id: id },
+        reused: false,
+      };
+    }
+
+    function parseWorktreeOutcome(status, body) {
+      var detail = body && typeof body.detail === "string" ? body.detail : "";
+      if (status === 409 || detail === "worktree.target_exists") {
+        return { code: "worktree.target_exists", i18nKey: "newsession.wt_err_exists", detail: detail };
+      }
+      if (detail === "worktree.invalid_branch") {
+        return { code: detail, i18nKey: "newsession.wt_err_branch", detail: detail };
+      }
+      if (detail === "worktree.invalid_base") {
+        return { code: detail, i18nKey: "newsession.wt_err_base", detail: detail };
+      }
+      if (detail === "worktree.repo_unavailable") {
+        return { code: detail, i18nKey: "newsession.wt_err_repo", detail: detail };
+      }
+      if (detail === "worktree.folder_outside_roots") {
+        return { code: detail, i18nKey: "newsession.wt_err_outside_roots", detail: detail };
+      }
+      if (detail === "worktree.folder_tmp") {
+        return { code: detail, i18nKey: "newsession.wt_err_tmp", detail: detail };
+      }
+      if (detail === "worktree.folder_in_repo") {
+        return { code: detail, i18nKey: "newsession.wt_err_in_repo", detail: detail };
+      }
+      if (detail === "worktree.folder_link" || detail === "worktree.folder_missing" ||
+          detail === "worktree.folder_hidden" || detail === "worktree.folder_invalid") {
+        return { code: detail, i18nKey: "newsession.wt_err_folder", detail: detail };
+      }
+      if (detail === "roots_unconfigured") {
+        return { code: detail, i18nKey: "newsession.roots_empty", detail: detail };
+      }
+      if (detail === "unknown_harness") {
+        return { code: detail, i18nKey: "newsession.err_harness", detail: detail };
+      }
+      if (detail === "unknown_workspace") {
+        return { code: detail, i18nKey: "newsession.err_resume_workspace", detail: detail };
+      }
+      return { code: detail || "worktree.create_failed", i18nKey: "newsession.wt_err_create", detail: detail };
+    }
+
     return {
       folderChoices: folderChoices,
       folderSections: folderSections,
       parseStarOutcome: parseStarOutcome,
       completeRows: completeRows,
       isCwdStillOffered: isCwdStillOffered,
+      worktreePlanUrl: worktreePlanUrl,
+      worktreeParentChoices: worktreeParentChoices,
+      parseWorktreePlan: parseWorktreePlan,
+      worktreeFormState: worktreeFormState,
+      worktreeRequestId: worktreeRequestId,
+      parseWorktreeOutcome: parseWorktreeOutcome,
       spaceRows: spaceRows,
       formState: formState,
       taskGuard: taskGuard,
@@ -5555,9 +5695,18 @@
   var newRootsEmptyEl = $("new-roots-empty");
   var newResumeHarnessSel = $("new-resume-harness");
   var newResumeListEl = $("new-resume-list");
+  var newWtToggleBtn = $("new-wt-toggle");
+  var newWtToggleStateEl = $("new-wt-toggle-state");
+  var newWtPanelEl = $("new-wt-panel");
+  var newWtBranchInput = $("new-wt-branch");
+  var newWtBaseInput = $("new-wt-base");
+  var newWtParentSel = $("new-wt-parent");
+  var newWtTargetEl = $("new-wt-target");
+  var newWtErrorEl = $("new-wt-error");
   var newSheetOpen = false;
   var newSessionState = {
     harness: "", cwd: "", workspaceId: "", rootsConfigured: false, resumeHarness: "",
+    wtEnabled: false, wtBranch: "", wtBase: "", wtParent: "", wtPlanPending: false, wtPlan: null,
   };
   /* S4: the held { session_id, request_id } of the last UNFINISHED
    * resume attempt. A same-operation retry (lost response, re-tap in
@@ -5569,9 +5718,13 @@
    * launch inputs). A same-launch retry rides its id; a confirmed
    * answer — success or refusal — or a sheet close retires it. */
   var newLaunchRetry = null;
+  var newWorktreeRetry = null;
   var newArmedLaunchers = {};
   var NEW_ARM_TIMEOUT_MS = 3000;
   var COMPLETE_DEBOUNCE_MS = 180;
+  var WT_PLAN_DEBOUNCE_MS = 280;
+  var newWtPlanTimer = null;
+  var newWtPlanEpoch = 0;
   var nsModel = newSessionModel();
   /* P132-36: cached offer so star/unstar responses re-render cleanly
    * without extra fetches or corrupting UI state on error. Epoch guards
@@ -5632,8 +5785,10 @@
      * hold retires the same way (PN-17 S1): starting over mints fresh. */
     newResumeRetry = null;
     newLaunchRetry = null;
+    newWorktreeRetry = null;
     newRefreshEpoch += 1;
     cancelFolderComplete();
+    resetWorktreeUI();
     if (newFolderInputEl) newFolderInputEl.value = "";
     /* PN-06, fail-closed: a closed sheet retires a pending launch
      * confirmation with it — the task context it showed is gone. */
@@ -5649,7 +5804,193 @@
   newBackdropEl.addEventListener("click", closeNewSheet);
 
   function updateNewLaunchGate() {
-    newLaunchBtn.disabled = !nsModel.formState(newSessionState).launchable;
+    newLaunchBtn.disabled = !nsModel.worktreeFormState(newSessionState).launchable;
+  }
+
+  /* ---------------- Worktree UI inside #new-sheet (P132-34) ----------------
+   * Zero boot fetches and zero fetches on sheet open: GET /session/worktree/plan
+   * fires ONLY when the switch is ON, a cwd is selected, and branch is non-empty.
+   * All rendered paths/branches/reasons use textContent only. */
+
+  function clearWorktreeError() {
+    if (newWtErrorEl) {
+      newWtErrorEl.textContent = "";
+      newWtErrorEl.classList.add("hidden");
+    }
+  }
+
+  function showWorktreeError(msg) {
+    if (newWtErrorEl) {
+      newWtErrorEl.textContent = msg;
+      newWtErrorEl.classList.remove("hidden");
+    }
+  }
+
+  function cancelWorktreePlan() {
+    if (newWtPlanTimer) {
+      clearTimeout(newWtPlanTimer);
+      newWtPlanTimer = null;
+    }
+    newWtPlanEpoch += 1;
+    newSessionState.wtPlanPending = false;
+  }
+
+  function renderWorktreeParents() {
+    if (!newWtParentSel) return;
+    var prev = newSessionState.wtParent || "";
+    while (newWtParentSel.firstChild) newWtParentSel.removeChild(newWtParentSel.firstChild);
+    var siblingOpt = document.createElement("option");
+    siblingOpt.value = "";
+    siblingOpt.textContent = t("newsession.wt_parent_sibling");
+    newWtParentSel.appendChild(siblingOpt);
+    var choices = nsModel.worktreeParentChoices(newLastOffer.roots, newLastOffer.favourites);
+    var still = prev === "";
+    for (var i = 0; i < choices.length; i++) {
+      var opt = document.createElement("option");
+      opt.value = choices[i].path;
+      opt.textContent = choices[i].label + " (" + choices[i].path + ")";
+      newWtParentSel.appendChild(opt);
+      if (choices[i].path === prev) still = true;
+    }
+    if (!still) newSessionState.wtParent = "";
+    newWtParentSel.value = newSessionState.wtParent || "";
+  }
+
+  function syncWorktreeToggleState() {
+    if (!newWtToggleBtn) return;
+    var hasCwd = typeof newSessionState.cwd === "string" && !!newSessionState.cwd;
+    newWtToggleBtn.disabled = !hasCwd;
+    if (!hasCwd && newSessionState.wtEnabled) {
+      newSessionState.wtEnabled = false;
+      cancelWorktreePlan();
+      newSessionState.wtPlan = null;
+      clearWorktreeError();
+    }
+    var on = newSessionState.wtEnabled === true;
+    newWtToggleBtn.setAttribute("aria-checked", on ? "true" : "false");
+    if (newWtToggleStateEl) newWtToggleStateEl.textContent = on ? "ON" : "OFF";
+    if (newWtPanelEl) newWtPanelEl.classList.toggle("hidden", !on);
+  }
+
+  function resetWorktreeUI() {
+    cancelWorktreePlan();
+    newSessionState.wtEnabled = false;
+    newSessionState.wtBranch = "";
+    newSessionState.wtBase = "";
+    newSessionState.wtParent = "";
+    newSessionState.wtPlan = null;
+    if (newWtBranchInput) newWtBranchInput.value = "";
+    if (newWtBaseInput) {
+      newWtBaseInput.value = "";
+      newWtBaseInput.placeholder = t("newsession.wt_base_placeholder");
+    }
+    if (newWtParentSel) newWtParentSel.value = "";
+    if (newWtTargetEl) {
+      newWtTargetEl.textContent = "";
+      newWtTargetEl.removeAttribute("data-state");
+    }
+    clearWorktreeError();
+    syncWorktreeToggleState();
+  }
+
+  function setWorktreeTargetMessage(msg, state) {
+    if (!newWtTargetEl) return;
+    newWtTargetEl.textContent = msg;
+    if (state) newWtTargetEl.setAttribute("data-state", state);
+    else newWtTargetEl.removeAttribute("data-state");
+  }
+
+  function scheduleWorktreePlan() {
+    cancelWorktreePlan();
+    newSessionState.wtPlan = null;
+    clearWorktreeError();
+    if (!newSheetOpen || !newSessionState.wtEnabled) {
+      updateNewLaunchGate();
+      return;
+    }
+    var cwd = (newSessionState.cwd || "").trim();
+    var branch = (newSessionState.wtBranch || "").trim();
+    if (!cwd || !branch) {
+      setWorktreeTargetMessage(t("newsession.wt_target_hint"), "");
+      updateNewLaunchGate();
+      return;
+    }
+    var base = (newSessionState.wtBase || "").trim();
+    var parent = (newSessionState.wtParent || "").trim();
+    var epoch = newWtPlanEpoch;
+    newSessionState.wtPlanPending = true;
+    setWorktreeTargetMessage(t("newsession.wt_planning"), "pending");
+    updateNewLaunchGate();
+    newWtPlanTimer = setTimeout(function () {
+      newWtPlanTimer = null;
+      if (epoch !== newWtPlanEpoch || !newSheetOpen || !newSessionState.wtEnabled) return;
+      readFetch(nsModel.worktreePlanUrl(cwd, branch, base, parent))
+        .then(function (resp) {
+          return resp.json().catch(function () { return null; }).then(function (body) {
+            return { status: resp.status, body: body };
+          });
+        })
+        .then(function (res) {
+          if (epoch !== newWtPlanEpoch || !newSheetOpen || !newSessionState.wtEnabled) return;
+          newSessionState.wtPlanPending = false;
+          var parsed = nsModel.parseWorktreePlan(res.status, res.body);
+          newSessionState.wtPlan = parsed;
+          if (parsed.ok) {
+            var line = parsed.target;
+            if (parsed.existed) line += " · " + t("newsession.wt_exists_reuse");
+            setWorktreeTargetMessage(line, "ok");
+            if (newWtBaseInput && !newWtBaseInput.value && parsed.defaultBranch) {
+              newWtBaseInput.placeholder = parsed.defaultBranch;
+            }
+          } else {
+            var errMsg = parsed.detail || parsed.reason || t("newsession.wt_plan_failed");
+            setWorktreeTargetMessage(errMsg, "error");
+          }
+          updateNewLaunchGate();
+        })
+        .catch(function () {
+          if (epoch !== newWtPlanEpoch || !newSheetOpen || !newSessionState.wtEnabled) return;
+          newSessionState.wtPlanPending = false;
+          newSessionState.wtPlan = { ok: false, reason: "network", detail: t("newsession.wt_plan_failed") };
+          setWorktreeTargetMessage(t("newsession.wt_plan_failed"), "error");
+          updateNewLaunchGate();
+        });
+    }, WT_PLAN_DEBOUNCE_MS);
+  }
+
+  if (newWtToggleBtn) {
+    newWtToggleBtn.addEventListener("click", function () {
+      if (newWtToggleBtn.disabled) return;
+      newSessionState.wtEnabled = !newSessionState.wtEnabled;
+      syncWorktreeToggleState();
+      if (newSessionState.wtEnabled) {
+        renderWorktreeParents();
+        scheduleWorktreePlan();
+      } else {
+        cancelWorktreePlan();
+        newSessionState.wtPlan = null;
+        clearWorktreeError();
+        updateNewLaunchGate();
+      }
+    });
+  }
+  if (newWtBranchInput) {
+    newWtBranchInput.addEventListener("input", function () {
+      newSessionState.wtBranch = newWtBranchInput.value || "";
+      scheduleWorktreePlan();
+    });
+  }
+  if (newWtBaseInput) {
+    newWtBaseInput.addEventListener("input", function () {
+      newSessionState.wtBase = newWtBaseInput.value || "";
+      scheduleWorktreePlan();
+    });
+  }
+  if (newWtParentSel) {
+    newWtParentSel.addEventListener("change", function () {
+      newSessionState.wtParent = newWtParentSel.value || "";
+      scheduleWorktreePlan();
+    });
   }
 
   function showNewRootsEmpty(show) {
@@ -5771,6 +6112,8 @@
       newSessionState.cwd = offeredCwd;
       newSessionState.workspaceId = isSpace ? entry.workspace_id : "";
       syncFolderPressedState();
+      syncWorktreeToggleState();
+      if (newSessionState.wtEnabled) scheduleWorktreePlan();
       updateNewLaunchGate();
     });
     return btn;
@@ -5887,6 +6230,8 @@
     if (newSessionState.cwd && !nsModel.isCwdStillOffered(newSessionState.cwd, sections, spaceList)) {
       newSessionState.cwd = "";
     }
+    syncWorktreeToggleState();
+    renderWorktreeParents();
     /* The workspace targeting is stricter than the cwd: the picked
      * space itself must still be offered WITH this cwd — the space
      * vanishing (or its pane moving) drops the targeting and keeps
@@ -5953,6 +6298,8 @@
     newSessionState.workspaceId = "";
     syncFolderPressedState();
     cancelFolderComplete();
+    syncWorktreeToggleState();
+    if (newSessionState.wtEnabled) scheduleWorktreePlan();
     updateNewLaunchGate();
   }
 
@@ -6345,6 +6692,10 @@
    * request-id hold included), moved behind the guard's second tap
    * (PN-06). */
   function launchNewSession(taskText) {
+    if (newSessionState.wtEnabled) {
+      launchWorktreeSession(taskText);
+      return;
+    }
     var title = (newTitleInput.value || "").trim();
     newLaunchBtn.disabled = true;
     /* PN-17 S1: the SAME launch rides the SAME request id until the
@@ -6419,6 +6770,92 @@
         refreshHerd();  /* the new pane joins the conversation list */
       })
       .catch(function () { showToast(t("newsession.launch_failed"), 4000); })
+      .then(function () { if (newSheetOpen) updateNewLaunchGate(); });
+  }
+
+  function launchWorktreeSession(taskText) {
+    if (!nsModel.worktreeFormState(newSessionState).launchable) {
+      updateNewLaunchGate();
+      return;
+    }
+    var title = (newTitleInput.value || "").trim();
+    var branch = (newSessionState.wtBranch || "").trim();
+    var base = (newSessionState.wtBase || "").trim();
+    var parent = (newSessionState.wtParent || "").trim();
+    var wtForm = {
+      harness: newSessionState.harness,
+      cwd: newSessionState.cwd,
+      branch: branch,
+      base: base,
+      parent: parent,
+      workspace_id: newSessionState.workspaceId || "",
+      title: title || "",
+      task: taskText || "",
+    };
+    var op = nsModel.worktreeRequestId(
+      newWorktreeRetry,
+      wtForm,
+      function () {
+        return window.crypto && window.crypto.randomUUID
+          ? window.crypto.randomUUID() : null;
+      },
+      Date.now(),
+      Math.random()
+    );
+    newWorktreeRetry = op.retry;
+    clearWorktreeError();
+    newLaunchBtn.disabled = true;
+    var payload = {
+      cwd: wtForm.cwd,
+      branch: wtForm.branch,
+      harness: wtForm.harness,
+      request_id: op.request_id,
+    };
+    if (wtForm.base) payload.base = wtForm.base;
+    if (wtForm.parent) payload.parent = wtForm.parent;
+    if (wtForm.workspace_id) payload.workspace_id = wtForm.workspace_id;
+    if (wtForm.title) payload.title = wtForm.title;
+    if (wtForm.task) payload.task = wtForm.task;
+    fetch("/session/worktree", withDeviceAuth({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }))
+      .then(function (resp) {
+        if (resp.status === 200) return resp.json();
+        maybeOfferPairing(resp);
+        return resp.json().then(function (body) {
+          /* Keep retry receipt on 502 (upstream/create error); retire on 409/422. */
+          if (resp.status === 409 || resp.status === 422) {
+            newWorktreeRetry = null;
+          }
+          var outcome = nsModel.parseWorktreeOutcome(resp.status, body);
+          var msg = t(outcome.i18nKey);
+          showWorktreeError(msg);
+          showToast(msg, 4000);
+          return null;
+        }, function () {
+          var fallback = t("newsession.wt_err_create");
+          showWorktreeError(fallback);
+          showToast(fallback, 4000);
+          return null;
+        });
+      })
+      .then(function (body) {
+        if (!body) return;
+        newWorktreeRetry = null;
+        var paneId = body && typeof body.pane_id === "string" && body.pane_id
+          ? body.pane_id : "";
+        showToast(t("newsession.wt_created"), 4000);
+        closeNewSheet();
+        refreshHerd();
+        if (paneId) selectAgent(paneId);
+      })
+      .catch(function () {
+        var errMsg = t("newsession.wt_err_create");
+        showWorktreeError(errMsg);
+        showToast(errMsg, 4000);
+      })
       .then(function () { if (newSheetOpen) updateNewLaunchGate(); });
   }
 
