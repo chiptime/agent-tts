@@ -36,4 +36,8 @@
 - **L3 (2026-12-21):** RED observed on `tests/js/pane-actions.test.js` (0/7 passing before implementation).
 - **L4 (2026-12-21):** Implemented `pane-actions.js` and wired `index.html`, `herd-sheet.js`, `app.js`, `i18n/{es,en}.js`, `sw.js`, `pwa_static.py`, `test_karaoke_harness.py`. Fixed whitespace-only validation ordering (`"empty"` before `"invalid_chars"`) and omitted empty `tab_id` from `spacesSwitchModel().section` rows to preserve existing `spaces-switch.test.js` contract.
 - **L5 (2026-12-21):** Isolated Playwright run: `test_pane_actions_ui.py` 8/8 passed (`11.90s`); `test_karaoke_harness.py`, `test_pwa_shell.py`, `test_conv_sheet_spaces_layout.py` 39/39 passed in prior combined run (`task-86`, zero changes to production files since). Verifier pending.
-- **L6 (2026-12-21):** Pending Lane B (`server.py`, currently occupied by `P132-17b`): add `('src="/pane-actions.js"', 'src="/pane-actions.js?v={v}"')` to `_VERSIONED_REFS`.
+- **L6 (2026-12-21):** Lane B (`server.py`) released for the single `_VERSIONED_REFS` entry. Observed RED on `test_index_stamps_every_local_ref_from_source` (`['src="/pane-actions.js"']`), added `('src="/pane-actions.js"', 'src="/pane-actions.js?v={v}"'),`, then verified GREEN:
+  - `tests/test_server.py -q -k "test_index_stamps_every_local_ref_from_source"` → 1 passed, 115 deselected (`1.18s`).
+  - `node --test tests/js/` → 1402 passed, 0 failed (`3.10s`).
+  - Focused Playwright (`test_pane_actions_ui.py`, `test_karaoke_harness.py`, `test_pwa_shell.py`, `test_conv_sheet_spaces_layout.py`) → 47 passed, 0 failed (`38.48s`).
+  - Verifier pending.

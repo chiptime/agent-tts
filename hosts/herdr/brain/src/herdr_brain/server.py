@@ -589,6 +589,7 @@ _VERSIONED_REFS = (
     # L55 mixed-shell failure consult.js and dock.js are stamped against.
     ('src="/call-engine.js"', 'src="/call-engine.js?v={v}"'),
     ('src="/cockpit.js"', 'src="/cockpit.js?v={v}"'),
+    ('src="/pane-actions.js"', 'src="/pane-actions.js?v={v}"'),
     ('src="/herd-sheet.js"', 'src="/herd-sheet.js?v={v}"'),
     ('src="/mermaid.min.js"', 'src="/mermaid.min.js?v={v}"'),
     ('src="/mermaid-viewer.js"', 'src="/mermaid-viewer.js?v={v}"'),
