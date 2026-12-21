@@ -32,6 +32,7 @@ from herdr_brain import loadmon
 from herdr_brain import pairing
 from herdr_brain import server as server_module
 from herdr_brain.config import Settings
+from herdr_brain.secrets_mask import mask_text
 from tests.conftest import SETTINGS_KWARGS
 from tests.test_pairing_api import LOOPBACK, TSNET, FakeTools
 
@@ -42,6 +43,10 @@ MIXED = (
     '[[alerts]]\nmetric = "disk"\nthreshold = 90\npath = "/data"\n'
     '[[alerts]]\nmetric = "ram"\nthreshold = 90\nsurprise = true\n'
 )
+
+# Synthetic, secret-shaped (never a real credential).
+SECRET_BODY = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"
+SECRET = "sk-ant-api03-" + SECRET_BODY
 
 CPU = {"metric": "cpu", "threshold": 90}
 DISK = {"metric": "disk", "threshold": 85, "path": "/data", "reannounce_s": 120}
@@ -241,6 +246,84 @@ class TestRejectedPut:
         resp = client.put("/load/alerts", json=payload)
         assert resp.status_code == 422
         assert sha(alerts_file) == before
+
+    # C5: a 422 must never echo a client value. Pydantic's default error
+    # detail carries ``input`` (the raw body part), so the envelope is
+    # validated by hand and only fixed messages / masked validator issues
+    # may leave.
+    @pytest.mark.parametrize(
+        "make_request",
+        [
+            pytest.param(
+                lambda c: c.put("/load/alerts", json={"rows": [], "unknown": SECRET}),
+                id="unknown-field",
+            ),
+            pytest.param(
+                lambda c: c.put("/load/alerts", json={"rows": SECRET}),
+                id="rows-as-string",
+            ),
+            pytest.param(
+                lambda c: c.put(
+                    "/load/alerts",
+                    json={
+                        "rows": [
+                            {"metric": "disk", "threshold": 1, "path": f"/{SECRET}"}
+                            for _ in range(101)
+                        ]
+                    },
+                ),
+                id="too-many-rows",
+            ),
+            pytest.param(
+                lambda c: c.put("/load/alerts", json={SECRET: 1, "rows": []}),
+                id="secret-as-key",
+            ),
+            pytest.param(
+                lambda c: c.put("/load/alerts", json=[SECRET]),
+                id="body-is-a-list",
+            ),
+            pytest.param(
+                lambda c: c.put(
+                    "/load/alerts",
+                    content=f'{{"rows": [], "k": "{SECRET}"'.encode(),
+                    headers={"content-type": "application/json"},
+                ),
+                id="malformed-json",
+            ),
+        ],
+    )
+    def test_c5_malformed_envelope_422_never_echoes_client_input(
+        self, client, alerts_file, state, make_request
+    ):
+        assert mask_text(SECRET) != SECRET  # the fixture is a detected secret
+        alerts_file.write_text(MIXED, encoding="utf-8")
+        before = sha(alerts_file)
+        resp = make_request(client)
+        assert resp.status_code == 422
+        assert SECRET not in resp.text
+        assert SECRET_BODY not in resp.text
+        detail = resp.json()["detail"]
+        assert "input" not in json.dumps(detail)
+        assert "ctx" not in json.dumps(detail)
+        assert sha(alerts_file) == before
+        assert audit_events(state) == [] or SECRET not in json.dumps(audit_events(state))
+
+    def test_c5_validator_issue_reasons_are_masked_in_the_422(
+        self, client, alerts_file
+    ):
+        resp = put(client, [{"metric": "cpu", "threshold": 90, SECRET: 1}])
+        assert resp.status_code == 422
+        issues = resp.json()["detail"]["issues"]
+        assert issues and issues[0]["row"] == 1
+        assert SECRET not in resp.text
+
+    def test_c5_a_valid_envelope_with_an_invalid_row_keeps_the_verbatim_issue(
+        self, client, alerts_file
+    ):
+        resp = put(client, [{"metric": "bogus", "threshold": 1}])
+        assert resp.status_code == 422
+        (issue,) = resp.json()["detail"]["issues"]
+        assert issue["reason"].startswith("metric must be one of")
 
     def test_s2_rejection_is_audited_without_content(self, client, alerts_file, state):
         resp = put(client, [{"metric": "bogus-SECRETISH", "threshold": 1}])

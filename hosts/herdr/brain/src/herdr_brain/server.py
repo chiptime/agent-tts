@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Callable, List, Literal, Optional
 from urllib.parse import parse_qs, unquote_plus
 
-from fastapi import BackgroundTasks, Body, FastAPI, File, HTTPException, Path as PathParam, Query, Request, UploadFile, WebSocket
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Path as PathParam, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -744,15 +744,38 @@ class ResolveRequest(BaseModel):
 MAX_LOAD_ALERT_ROWS = 100
 
 
-class LoadAlertsWriteRequest(BaseModel):
-    """PUT /load/alerts body (P132-08b). ``rows`` is deliberately untyped
-    here: ``loadmon.validate_alerts`` is the one judge of a row, so its
-    findings reach the client verbatim instead of a generic 422. An
-    unknown top-level key is refused, never silently ignored."""
+async def load_alerts_rows(request: Request) -> list:
+    """PUT /load/alerts body (P132-08b): ``{"rows": [...]}``.
 
-    model_config = ConfigDict(extra="forbid")
-
-    rows: list = Field(max_length=MAX_LOAD_ALERT_ROWS)
+    Validated by hand, not by a Pydantic model: FastAPI's default 422
+    echoes the offending client value in ``input`` (and ``ctx``), which
+    would put an unmasked secret on an outbound surface (C5). Every
+    envelope refusal here is a fixed message that carries no client
+    value. ``rows`` stays untyped: ``loadmon.validate_alerts`` is the one
+    judge of a row, so its findings reach the client verbatim (masked by
+    the route). An unknown top-level key is refused, never ignored."""
+    refusal = HTTPException(
+        status_code=422,
+        detail={
+            "message": (
+                'cuerpo invalido: se espera {"rows": [...]} con a lo sumo '
+                f"{MAX_LOAD_ALERT_ROWS} filas y ninguna otra clave"
+            ),
+            "issues": [],
+        },
+    )
+    try:
+        payload = await request.json()
+    except ValueError:  # JSONDecodeError and UnicodeDecodeError
+        raise refusal from None
+    if (
+        not isinstance(payload, dict)
+        or set(payload) != {"rows"}
+        or not isinstance(payload["rows"], list)
+        or len(payload["rows"]) > MAX_LOAD_ALERT_ROWS
+    ):
+        raise refusal
+    return payload["rows"]
 
 
 class ApprovalPatchRequest(BaseModel):
@@ -2582,7 +2605,7 @@ def create_app(
 
     @app.put("/load/alerts", include_in_schema=False)
     def load_alerts_write(
-        request: Request, body: LoadAlertsWriteRequest
+        request: Request, rows: list = Depends(load_alerts_rows)
     ) -> dict:
         """Replaces the ``[[alerts]]`` table with ``rows`` (S2-S4).
 
@@ -2594,7 +2617,7 @@ def create_app(
         ``load.alerts.write`` with the outcome and counts only — never
         the row content or the path."""
         path = _alerts_file()
-        count = len(body.rows)
+        count = len(rows)
         device = audit_device(request)
 
         def _audit(outcome: str, issues: int) -> None:
@@ -2605,7 +2628,7 @@ def create_app(
             })
 
         try:
-            write_alert_rows(path, body.rows)
+            write_alert_rows(path, rows)
         except (AlertConfigError, OverflowError) as exc:
             issues = (
                 exc.issues
