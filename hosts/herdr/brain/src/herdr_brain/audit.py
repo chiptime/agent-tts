@@ -99,6 +99,9 @@ METADATA_KEYS = frozenset({
     # pinned text (which no pin line carries at all).
     "kind",
     "pin_id",
+    # P132-33b worktree events: ``harness`` is a closed canonical
+    # registry name (never free text).
+    "harness",
 })
 
 # A constant, never "⟨n chars⟩". An exact length is itself content — a
