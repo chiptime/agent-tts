@@ -916,7 +916,40 @@
     "calls.detail_error": "Failed to load transcript",
     "calls.load_more": "Load more",
     "calls.role_user": "You",
-    "calls.role_assistant": "Brain"
+    "calls.role_assistant": "Brain",
+
+    /* ---- pane/tab actions sheet (P132-32) ---- */
+    "paneActions.aria": "Pane or tab actions",
+    "paneActions.open_pane": "Actions for {name}",
+    "paneActions.open_tab": "Tab actions for {name}",
+    "paneActions.title_pane": "Pane actions",
+    "paneActions.title_tab": "Tab actions",
+    "paneActions.close_sheet": "Close",
+    "paneActions.none_available": "This multiplexer does not declare rename or close actions for this item.",
+    "paneActions.rename_label": "Name",
+    "paneActions.rename_save": "Save",
+    "paneActions.rename_clear": "Clear",
+    "paneActions.renamed": "Name updated",
+    "paneActions.renamed_cleared": "Label cleared",
+    "paneActions.close_pane": "Close pane",
+    "paneActions.close_tab": "Close tab",
+    "paneActions.close_confirm": "Confirm close",
+    "paneActions.close_arm_pane": "Close pane “{name}”? Tap confirm to close it.",
+    "paneActions.close_arm_tab": "Close tab “{name}”? Tap confirm to close it.",
+    "paneActions.close_arm_tab_count": "Close tab “{name}” ({n} panes)? Tap confirm to close it.",
+    "paneActions.closed_pane": "Pane closed",
+    "paneActions.closed_tab": "Tab closed",
+    "paneActions.err_empty_tab": "Tab name cannot be empty.",
+    "paneActions.err_too_long": "Maximum 200 characters.",
+    "paneActions.err_invalid_chars": "The name contains invalid characters.",
+    "paneActions.err_not_found": "This item no longer exists.",
+    "paneActions.err_invalid": "Invalid request.",
+    "paneActions.err_unsupported": "The active multiplexer does not support this action.",
+    "paneActions.err_clear_unsupported": "This multiplexer does not allow clearing the label.",
+    "paneActions.err_mux": "The multiplexer returned an error.",
+    "paneActions.err_auth": "Pair this device to run actions.",
+    "paneActions.err_network": "No connection to the brain.",
+    "paneActions.err_generic": "Could not complete the action."
   };
 
   if (typeof module !== "undefined" && module.exports) {
