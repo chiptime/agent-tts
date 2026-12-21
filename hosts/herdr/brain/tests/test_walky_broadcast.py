@@ -407,6 +407,28 @@ class TestSoloBroadcast:
         assert '"input"' not in resp.text
         assert mux.typed == []
 
+    def test_s4_unexpected_keys_return_422_without_echo_or_send(self, tmp_path):
+        state = tmp_path / "state"
+        mux = FakeMux([pane("w1:p1", "ses-1", status="idle")])
+        svc = WalkyService(state, mux=mux, clock=Clock(), id_factory=ids())
+        client = _make_client(state, svc)
+        token = _pair_device(state)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        for payload, forbidden in (
+            ({"body": "hello", "unexpected": "secret"}, ("unexpected", "secret")),
+            (
+                {"body": "hello", "target": "all", "sk-key-123": "sk-" + "R" * 40},
+                ("sk-key-123", "R" * 40),
+            ),
+        ):
+            resp = client.post("/msg/broadcast", json=payload, headers=headers)
+            assert resp.status_code == 422
+            for token_str in (*forbidden, '"input"'):
+                assert token_str not in resp.text
+        assert mux.typed == []
+        assert _read_audit(state) == []
+
     def test_s5_write_gate_and_to_thread_offload(self, tmp_path, monkeypatch):
         state = tmp_path / "state"
         mux = FakeMux([pane("w1:p1", "ses-1", status="idle")])
@@ -499,6 +521,25 @@ class TestFederatedBroadcast:
         assert len(muxes["beta"].typed) == 1
         assert len(muxes["alpha"].typed) == 0
         assert len(muxes["gamma"].typed) == 0
+
+    def test_s3_remote_sender_rate_limit_refused_verbatim(self, fleet):
+        svc, muxes, _, _, _, _, _ = fleet
+        muxes["beta"].panes = [
+            pane(f"w1:p{i}", f"beta-{i}", status="working")
+            for i in range(SENDER_MAX + 1)
+        ]
+        for i in range(SENDER_MAX):
+            svc["alpha"].operator_send("phone", f"beta:w1:p{i}#beta-{i}", f"msg {i}")
+
+        typed_before = len(muxes["beta"].typed)
+        with pytest.raises(WalkyRefusal) as exc_info:
+            svc["alpha"].broadcast("phone", "one too many", target="beta")
+        assert str(exc_info.value) == (
+            "sender rate limit reached: 30 messages per 10 minutes; "
+            "wait before sending more"
+        )
+        assert len(muxes["beta"].typed) == typed_before
+        assert muxes["alpha"].typed == []
 
     def test_s6_remote_payload_crosses_wire_already_masked(self, fleet):
         svc, _, _, calls, _, _, tmp_path = fleet

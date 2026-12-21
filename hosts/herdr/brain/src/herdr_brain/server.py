@@ -6165,6 +6165,10 @@ def create_app(
             raise HTTPException(
                 status_code=422, detail="body must be a JSON object"
             )
+        if set(payload) - {"body", "target"}:
+            raise HTTPException(
+                status_code=422, detail="unsupported fields in request body"
+            )
         text = payload.get("body")
         if not isinstance(text, str) or not text.strip():
             raise HTTPException(
