@@ -36,6 +36,7 @@ from string import ascii_lowercase, digits
 from typing import Callable, List, Optional
 
 from ..audit import AuditLog
+from ..crew.roster import default_self_name
 from ..herdr import AgentInfo, HerdrError
 from ..mux import MuxRefusal
 from ..secrets_mask import mask_text
@@ -159,6 +160,147 @@ class WalkyService:
             parent_id=None,
             action="msg.send",
         )
+
+    def _validate_broadcast_body(self, body: str) -> None:
+        if not isinstance(body, str) or not body.strip():
+            raise WalkyRefusal("refusing to send an empty message")
+        if len(body) > MAX_BODY_CHARS:
+            raise WalkyRefusal(
+                f"message body is {len(body)} characters; the maximum is {MAX_BODY_CHARS}"
+            )
+
+    @staticmethod
+    def _resolve_solo_target(
+        target: Optional[str],
+        local_hosts: tuple[str, ...],
+    ) -> str:
+        if target is None:
+            return "all"
+        if not isinstance(target, str):
+            raise WalkyRefusal("unknown broadcast target; nothing was sent")
+        raw = target.strip()
+        if not raw or raw == "all":
+            return "all"
+        lowered = raw.lower()
+        for name in local_hosts:
+            if name and lowered == name.lower():
+                return name
+        raise WalkyRefusal("unknown broadcast target; nothing was sent")
+
+    def _broadcast_solo(
+        self,
+        device: str,
+        body: str,
+        target: Optional[str],
+        local_hosts: tuple[str, ...],
+    ) -> dict:
+        self._validate_broadcast_body(body)
+        scope = self._resolve_solo_target(target, local_hosts)
+        destinations = [
+            (None, row.address)
+            for row in self.who()
+            if row.address and row.address != "-" and row.status != "unreachable"
+        ]
+        return self._run_broadcast(device, body, scope, destinations, unreachable=[])
+
+    def broadcast(
+        self,
+        device: str,
+        body: str,
+        target: Optional[str] = "all",
+    ) -> dict:
+        """Send one operator message to active agent panes (P132-04, Q21).
+
+        Targets only panes with a live agent session returned by ``who()``
+        (no wake). Validates ``body`` and ``target`` before sending a
+        single message so an unknown host or invalid body produces zero
+        sends and zero audit leaks. In solo mode, ``"all"`` (or omitted)
+        and this host's ``default_self_name()`` target local panes. Each
+        destination reuses :meth:`operator_send`, keeping individual
+        ``msg.send`` audit lines and ``SENDER_MAX`` / ``PAIR_MAX``
+        enforcement verbatim.
+        """
+        return self._broadcast_solo(device, body, target, (default_self_name(),))
+
+    def _run_broadcast(
+        self,
+        device: str,
+        body: str,
+        scope: str,
+        destinations: List[tuple[Optional[str], str]],
+        *,
+        unreachable: List[str],
+    ) -> dict:
+        receipts: List[dict] = []
+        sent = 0
+        delivered = 0
+        held = 0
+        refused = 0
+        first_refusal: Optional[str] = None
+        for host, address in destinations:
+            try:
+                message = self.operator_send(device, address, body)
+            except WalkyRefusal as exc:
+                reason = str(exc)
+                if first_refusal is None:
+                    first_refusal = reason
+                refused += 1
+                entry = {
+                    "address": address,
+                    "id": None,
+                    "state": "refused",
+                    "reason": reason,
+                }
+                if host is not None:
+                    entry["host"] = host
+                receipts.append(entry)
+                continue
+            sent += 1
+            if message.state == "typed":
+                delivered += 1
+            elif message.state == "held":
+                held += 1
+            elif message.state == "refused":
+                refused += 1
+            entry = {
+                "address": address,
+                "id": message.id,
+                "state": message.state,
+                "reason": message.reason,
+            }
+            if host is not None:
+                entry["host"] = host
+            receipts.append(entry)
+
+        if destinations and sent == 0 and first_refusal is not None:
+            raise WalkyRefusal(first_refusal)
+
+        self._audit.record(
+            {
+                "action": "msg.broadcast",
+                "device": device,
+                "detail": {
+                    "target": scope,
+                    "targets": len(destinations),
+                    "sent": sent,
+                    "delivered": delivered,
+                    "held": held,
+                    "refused": refused,
+                    "chars": len(body),
+                    "preview": _preview(body),
+                },
+            }
+        )
+        return {
+            "target": scope,
+            "targets": len(destinations),
+            "sent": sent,
+            "delivered": delivered,
+            "held": held,
+            "refused": refused,
+            "unreachable": unreachable,
+            "receipts": receipts,
+        }
 
     def reply(self, sender: AgentSender, in_reply_to: str, body: str) -> Message:
         parent = self._get(in_reply_to)
