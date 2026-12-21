@@ -465,6 +465,94 @@
       border-radius: 10px;
       overflow-wrap: anywhere;
     }
+    .ns-folder-row {
+      display: flex;
+      align-items: stretch;
+      gap: 6px;
+    }
+    .ns-folder-row > .ns-folder {
+      flex: 1;
+      min-width: 0;
+    }
+    .ns-star-btn {
+      flex: 0 0 44px;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 0;
+      font: inherit;
+      font-size: 18px;
+      line-height: 1;
+      color: var(--muted);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .ns-star-btn[aria-pressed="true"] {
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    .ns-star-btn:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .ns-combobox {
+      position: relative;
+      margin-bottom: 8px;
+    }
+    #new-folder-input {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      font: inherit;
+      font-size: 14px;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-sizing: border-box;
+    }
+    .ns-listbox {
+      list-style: none;
+      margin: 4px 0 0;
+      padding: 4px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+      max-height: 240px;
+      overflow-y: auto;
+    }
+    .ns-listbox.hidden {
+      display: none;
+    }
+    .ns-listbox-opt {
+      width: 100%;
+      min-height: 44px;
+      padding: 8px 12px;
+      box-sizing: border-box;
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .ns-listbox-opt[aria-selected="true"],
+    .ns-listbox-opt:hover {
+      background: var(--chip-bg);
+      color: var(--accent);
+    }
+    .ns-listbox-opt-name {
+      font-size: 14px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    .ns-listbox-opt-path {
+      font-size: 12px;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
     .ns-folder[aria-pressed="true"] {
       border-color: var(--accent);
       color: var(--accent);
@@ -5595,7 +5683,11 @@
         <select id="new-harness"></select>
       </div>
       <div class="ns-field">
-        <span class="ns-label" data-i18n="newsession.folder">Carpeta</span>
+        <label class="ns-label" for="new-folder-input" data-i18n="newsession.folder">Carpeta</label>
+        <div class="ns-combobox">
+          <input id="new-folder-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="new-folder-listbox" autocomplete="off" data-i18n-placeholder="newsession.folder_placeholder" placeholder="/ruta/a/carpeta…">
+          <ul id="new-folder-listbox" class="ns-listbox hidden" role="listbox" aria-label="Sugerencias de carpetas" data-i18n-aria-label="newsession.folder_suggestions"></ul>
+        </div>
         <div id="new-folders"></div>
       </div>
       <div class="ns-field">
