@@ -7413,22 +7413,77 @@
   }
 
   /* PN-21 — the command palette: the composer's «/» surface over the
-   * dock's OWN model (dock.model(), never a second fetch) with every
-   * selection dispatched through dock.activate() — the same verified
-   * reply path, destructive guard, markings and arming idioms. Escape
-   * and the transparent backdrop dismiss with zero sends. */
+   * dock's OWN model (dock.model()) plus on-open project/user
+   * `.claude/commands` (P132-18). NEVER fetched on boot — only when the
+   * palette opens for an active pane, epoch/pane-guarded against stale
+   * responses. Escape and the transparent backdrop dismiss with zero
+   * sends. */
   var cmdPalette = null;
   var cmdPaletteBackdrop = null;
+  var projectCmdState = {
+    paneId: null,
+    epoch: 0,
+    rows: [],
+  };
+  function activePalettePane() {
+    return lastEffectivePane || replyForm.getAttribute("data-pane") || null;
+  }
+  function fetchProjectCommandsOnOpen() {
+    var paneId = activePalettePane();
+    if (!paneId || !window.CommandPalette) return;
+    if (projectCmdState.paneId !== paneId) {
+      projectCmdState.paneId = paneId;
+      projectCmdState.rows = [];
+    }
+    var reqEpoch = ++projectCmdState.epoch;
+    var reqPane = paneId;
+    var url = "/operator/claude-commands?pane_id=" + encodeURIComponent(reqPane);
+    readFetch(url).then(function (resp) {
+      if (!resp || !resp.ok) return null;
+      return resp.json().catch(function () { return null; });
+    }).then(function (body) {
+      if (reqEpoch !== projectCmdState.epoch) return;
+      if (activePalettePane() !== reqPane) return;
+      if (!body || !Array.isArray(body.commands)) return;
+      projectCmdState.rows = body.commands;
+      if (cmdPalette && cmdPalette.isOpen()) cmdPalette.refresh();
+    }).catch(function () {
+      /* Fail-soft: TOML dock catalog stays 100% intact. */
+    });
+  }
   if (window.CommandPalette) {
     cmdPalette = CommandPalette.createCommandPalette({
       doc: document,
       host: $("cmd-palette"),
       t: t,
       entries: function () {
-        return CommandPalette.paletteEntries(operatorDock.model(), t);
+        var dockRows = CommandPalette.paletteEntries(operatorDock.model(), t);
+        var activePane = activePalettePane();
+        var projRows = (activePane && projectCmdState.paneId === activePane)
+          ? CommandPalette.projectCommandEntries(projectCmdState.rows)
+          : [];
+        return dockRows.concat(projRows);
       },
-      onPick: function (kind, id) {
+      onPick: function (kind, id, row) {
         closePalette();
+        if (kind === "project_cmd") {
+          var cmdText = "/" + id;
+          var hint = row && typeof row.argumentHint === "string" ? row.argumentHint.trim() : "";
+          if (hint) {
+            replyInput.value = cmdText + " ";
+            try {
+              replyInput.focus();
+              var end = replyInput.value.length;
+              if (typeof replyInput.setSelectionRange === "function") {
+                replyInput.setSelectionRange(end, end);
+              }
+            } catch (err) { /* detached */ }
+            return;
+          }
+          replyInput.value = cmdText;
+          sendComposerReply(false);
+          return;
+        }
         operatorDock.activate(kind, id);
       },
     });
@@ -7438,6 +7493,8 @@
     if (cmdPaletteBackdrop) cmdPaletteBackdrop.classList.toggle("hidden", !showIt);
   }
   function closePalette() {
+    /* Invalidate any in-flight project-command fetch for the closed open. */
+    projectCmdState.epoch++;
     /* The backdrop hides even when the panel already closed itself: a
      * pick hides the panel before onPick runs, and a stale backdrop
      * would keep intercepting every tap on the page. */
@@ -7456,6 +7513,7 @@
         if (!cmdPalette.isOpen()) {
           cmdPalette.open();
           paletteBackdrop(true);
+          fetchProjectCommandsOnOpen();
         }
         cmdPalette.input(value.slice(1));
       } else {

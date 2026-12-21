@@ -896,6 +896,9 @@
     "palette.launch_desc": "Lanza un programa en el terminal",
     "palette.empty": "Sin comandos que coincidan",
     "palette.aria": "Paleta de comandos",
+    "palette.section_project": "Comandos del proyecto",
+    "palette.scope_project": "proyecto",
+    "palette.scope_user": "usuario",
 
     /* ---- calls history (T5) ---- */
     "calls.title": "Llamadas",
