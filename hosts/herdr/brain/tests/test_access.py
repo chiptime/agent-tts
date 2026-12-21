@@ -145,19 +145,27 @@ def test_msg_hold_exits_follow_the_write_matrix():
     assert access.classify("POST", "/msg/drop") == "write"
     assert access.classify("POST", "/msg/send") == "write"
     assert access.classify("POST", "/msg/broadcast") == "write"
+    assert access.classify("POST", "/msg/off") == "write"
     # method confusion must not inherit the write
     assert access.classify("GET", "/msg/cancel") == "read"
     assert access.classify("GET", "/msg/drop") == "read"
     assert access.classify("GET", "/msg/broadcast") == "read"
+    assert access.classify("GET", "/msg/off") == "read"
     assert access.classify("DELETE", "/msg/drop") == "read"
+    assert access.classify("DELETE", "/msg/off") == "read"
     assert access.is_device_exempt("POST", "/msg/broadcast") is False
+    assert access.is_device_exempt("POST", "/msg/off") is False
     # path confusion must not inherit it either
     assert access.classify("POST", "/msg/canceled") == "read"
     assert access.classify("POST", "/msg/drop/all") == "read"
+    assert access.classify("POST", "/msg/off/all") == "read"
+    assert access.classify("POST", "/msg/offset") == "read"
     for method, path in (
         ("POST", "/msg/send"),
         ("POST", "/msg/cancel"),
         ("POST", "/msg/drop"),
+        ("POST", "/msg/off"),
+        ("GET", "/msg/off"),
         ("GET", "/msg/inbox"),
         ("GET", "/msg/who"),
         ("GET", "/msg/pane"),
@@ -175,6 +183,10 @@ def test_msg_hold_exits_follow_the_write_matrix():
         cfg,
     ) is None
     level = access.classify("POST", "/msg/drop")
+    assert access.check_access({"host": "node.tail1234.ts.net"}, level, cfg) == (
+        access.ORIGIN_REQUIRED
+    )
+    level = access.classify("POST", "/msg/off")
     assert access.check_access({"host": "node.tail1234.ts.net"}, level, cfg) == (
         access.ORIGIN_REQUIRED
     )

@@ -51,10 +51,12 @@ from .identity import (
     resolve_sender,
     who_rows,
 )
+from .off import OffStore
 from .store import DEAD_STATES, Message, MessageStore
 
 #: Safety rails (spec S13).
 MAX_BODY_CHARS = 4000
+MAX_PANE_ID_CHARS = 128
 WINDOW_S = 600.0
 SENDER_MAX = 30
 PAIR_MAX = 6
@@ -100,6 +102,7 @@ class WalkyService:
         self._ids = id_factory or default_id_factory()
         self._audit = audit or AuditLog(Path(state_dir) / "audit.log")
         self._store = MessageStore(Path(state_dir), clock=self._clock)
+        self._off = OffStore(Path(state_dir))
         self._op_lock = threading.RLock()
 
     def _locked(self):
@@ -557,6 +560,40 @@ class WalkyService:
         )
         return "dropped into the inbox (never typed)"
 
+    # -- per-pane silencing (P132-68) -----------------------------------------
+
+    @staticmethod
+    def _validate_pane_id(pane_id: str) -> str:
+        if (
+            not isinstance(pane_id, str)
+            or not pane_id.strip()
+            or len(pane_id) > MAX_PANE_ID_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in pane_id)
+        ):
+            raise WalkyRefusal("invalid pane_id")
+        return pane_id
+
+    def is_off(self, pane_id: str) -> bool:
+        """Return True when agent walky typing is silenced for ``pane_id``."""
+        return self._off.is_off(pane_id)
+
+    def set_off(self, pane_id: str, off: bool, *, device: str) -> bool:
+        """Persist per-pane walky silencing and emit one ``msg.off`` audit line."""
+        validated = self._validate_pane_id(pane_id)
+        if not isinstance(off, bool):
+            raise WalkyRefusal("off must be a boolean")
+        with self._locked():
+            result = self._off.set_off(validated, off)
+            self._audit.record(
+                {
+                    "action": "msg.off",
+                    "pane_id": validated,
+                    "device": device,
+                    "detail": {"off": result, "outcome": "off" if result else "on"},
+                }
+            )
+        return result
+
     # -- the delivery loop ---------------------------------------------------------
 
     def tick(self) -> List[Message]:
@@ -580,6 +617,14 @@ class WalkyService:
             if now - message.created >= HOLD_MAX_S:
                 self._move(message, changed, "waiting_in_inbox",
                            "hold timed out after 60 minutes; left waiting in the inbox")
+                continue
+            if message.from_kind == "agent" and self.is_off(message.to_pane):
+                self._move(
+                    message,
+                    changed,
+                    "waiting_in_inbox",
+                    "walky silenced for this pane; left waiting in the inbox",
+                )
                 continue
             target = find_pane(panes, message.to_pane)
             if target is None:
