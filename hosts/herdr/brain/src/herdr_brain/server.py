@@ -3344,9 +3344,8 @@ def create_app(
                 # Empty local herd: the census only counts REMOTE panes
                 # per peer, and the mux is not consulted for it.
                 herd_cache = crew_gateway.cached_herd([])
-            except Exception:  # noqa: BLE001 — a broken cache never 500s
-                logger.warning("crew census: sweep cache unreadable",
-                               exc_info=True)
+            except Exception as exc:  # noqa: BLE001 — a broken cache never 500s
+                logger.warning("crew census: sweep cache unreadable (%s)", type(exc).__name__)
         try:
             return build_crew_census(cfg.state_dir, herd=herd_cache)
         except Exception as exc:  # noqa: BLE001 — the census never 500s

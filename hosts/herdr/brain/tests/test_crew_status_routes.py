@@ -193,14 +193,14 @@ def test_the_route_never_probes_a_peer(tmp_path, monkeypatch):
 
 
 def test_a_failing_herd_cache_degrades_to_pending_never_a_500(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, caplog
 ):
     state = tmp_path / "state"
     write_lead_roster(state, peers=("host-b",))
     gateway = make_gateway(state, {"host-b": herd_transport()})
 
     def boom(_local):
-        raise RuntimeError("cache exploded")
+        raise RuntimeError(f"synthetic-secret-923 {state}")
 
     monkeypatch.setattr(gateway, "cached_herd", boom)
     client = make_client(tmp_path, monkeypatch, crew=gateway)
@@ -211,6 +211,7 @@ def test_a_failing_herd_cache_degrades_to_pending_never_a_500(
     body = resp.json()
     assert body["role"] == "lead"
     assert [row["state"] for row in body["peers"]] == ["pending"]
+    assert all(value not in caplog.text for value in ("synthetic-secret-923", str(state), "Traceback"))
 
 
 # ── S2: a corrupt roster is honest, not a 500 ────────────────────────────────

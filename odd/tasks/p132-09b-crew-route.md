@@ -44,4 +44,5 @@ Contracts applied: no static edits (no `static/`, no digest re-pin), no boot fet
 
 - **L1 — 2026-12-19 (operator approval):** parity-132 and all 28 defaults (Q1–Q28) approved.
 - **L2 — dossier:** "Work only in your worktree and exact brief surfaces. … Respect C1-C9, especially no static edits."
+- **L3 — 2026-12-21 security correction:** Cache failures retain HTTP 200 lead/pending behavior; logs contain only the exception class, not exception messages or tracebacks. The enhanced cache failure test was RED (secret, state path and traceback leaked) then GREEN; isolated focused suite: 150 passed in 13.41s. Independent security verifier pending.
 - **Signed completion:** Fecha 2026-12-21 · Commit/Archivos: branch `feat/p132-09b-crew-route` (`server.py`, `tests/test_crew_status_routes.py`, `tests/test_access.py`, this file) · Verificación: counts above; independent verifier pending.
