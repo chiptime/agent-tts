@@ -205,7 +205,9 @@ EXPECTED_DIGESTS = {
     # pins.js script tag, cockpit.js wiring and the pins.* labels).
     # P132-11 re-pin ("/", both i18n) + new /crew.js: CrewUI census card
     # with inline SVG health rings inside Ajustes (#crew-box).
-    "/": "ec9e5006a900bd926f4f08ec93bc07eff531c06591d62e65ce14b605a6cdbeff",
+    # P132-05 re-pin ("/", "/app.js", "/walky.js", both i18n): WalkyBroadcastSheet
+    # (#walky-broadcast) with count-confirmation step and Back initial focus.
+    "/": "31f63b9a44d5dc26d1cf0520c1ef9b810da9631036e9128c2e6738d93d5f54dc",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -294,7 +296,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "02cbcad261cfeacfff23394444faa30f3dfd4a4d9cfdc1bd83d0486fe52a05ea",
+    "/app.js": "5ecf1423b7e8dea242ccb104d348d486ede7ede349de7dc9474779f05e50e149",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "eece99a9f99cece36126c9254f16ea071bc5b0b87a9a181e05abdf2d02c92ee3",
@@ -377,8 +379,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "3efe990347189e101c404f3b57b86854e69652065aacceafe54693022889bea9",
-    "/i18n/es.js": "0f571bceaec72c7b904756eeb412acfff427ae0434b8b9d95193e24856600508",
+    "/i18n/en.js": "2c47b5f426c69dafb35dbb905cb10f0d0a1a70fcabc73cbb8d7cbcef3a4d5965",
+    "/i18n/es.js": "749ca06bb0062ed968be9230e5706567601a6b49b6fe1ce78a9cb6b6a4c6f217",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
@@ -413,7 +415,7 @@ EXPECTED_DIGESTS = {
     # P132-03: WalkyUI (message sheet, composer, badge, hold exits); "/", "/app.js" and
     # both i18n above re-pinned for the header ✉ button, #walky-sheet, the dead
     # #pane-msg* removal and the walky.* keys; /sw.js precaches it (unpinned by design).
-    "/walky.js": "e1e49cb30068cba0128f159a1411a958d1f64a00b05cd27ca9f00d74049414d8",
+    "/walky.js": "e9440f853af33513b8754198697bf0225998583f7b82515dd9f033c7306c15be",
     # P132-07: SentUI (sent-line sheet, suggestion chips, Ajustes toggle); "/" (the
     # floating strip + #sent-sheet + settings row), "/app.js" (the composer/Escape/back/
     # confirmed-send glue), "/settings.js" (the sentSuggest switch) and both i18n (sent.*
