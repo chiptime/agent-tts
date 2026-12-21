@@ -67,6 +67,7 @@ from .audit import AuditLog
 from .config import Settings
 from .consult import ConsultService
 from .crew.aggregate import remote_pane_id, split_pane_id
+from .crew.census import ROLE_UNKNOWN, UNKNOWN_REASON, build_crew_census
 from .crew.client import CrewProtocolMismatch, CrewRemoteRefused, CrewUnreachable
 from .crew_runtime import (
     ROLE_PEER,
@@ -3323,6 +3324,40 @@ def create_app(
             logger.warning("crew herd merge failed — serving the local herd",
                            exc_info=True)
             return local
+
+    @app.get("/crew/status")
+    def crew_status() -> dict:
+        """The crew census (P132-09b): who is enrolled, who answered the
+        latest watcher sweep and how long ago, how many panes each peer
+        holds. A device-gated READ like ``/herd``.
+
+        It only projects what the brain already holds — the persisted
+        roster plus the gateway's cached sweep — and never probes a
+        peer. The allowlisted projection (``crew/census.py``) is the
+        only thing that shapes a peer row, so no endpoint, pin or
+        secret hash can ride along. An unreadable roster is answered
+        honestly as ``role == "unknown"`` with HTTP 200: a polling UI
+        must never see a 500 loop."""
+        herd_cache = None
+        if crew_gateway is not None:
+            try:
+                # Empty local herd: the census only counts REMOTE panes
+                # per peer, and the mux is not consulted for it.
+                herd_cache = crew_gateway.cached_herd([])
+            except Exception:  # noqa: BLE001 — a broken cache never 500s
+                logger.warning("crew census: sweep cache unreadable",
+                               exc_info=True)
+        try:
+            return build_crew_census(cfg.state_dir, herd=herd_cache)
+        except Exception as exc:  # noqa: BLE001 — the census never 500s
+            logger.error("crew census failed (%s)", type(exc).__name__)
+            return {
+                "self_name": "",
+                "role": ROLE_UNKNOWN,
+                "reason": UNKNOWN_REASON,
+                "peers": [],
+                "counts": {"total": 0, "fresh": 0, "unreachable": 0, "pending": 0},
+            }
 
     @app.get("/view")
     def view(pane_id: Optional[str] = None, modal: int = 0) -> dict:
