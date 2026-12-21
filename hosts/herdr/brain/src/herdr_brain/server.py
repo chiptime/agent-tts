@@ -1423,7 +1423,7 @@ def _workspace_spaces(workspaces, panes, herd_entries, roots) -> list:
             cwd = _pane_cwd(panes_by_workspace.get(workspace.workspace_id, []))
         inside = bool(
             cwd
-            and any(cwd == root_path or root_path in Path(cwd).parents
+            and any(Path(cwd) == root_path or root_path in Path(cwd).parents
                     for root_path in root_paths)
         )
         spaces.append({
