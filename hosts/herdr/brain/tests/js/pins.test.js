@@ -381,6 +381,98 @@ test("a network failure on add is a typed refusal, not an exception", async () =
 
 /* ---- model: optimistic remove (S3) -------------------------------------- */
 
+test("a delayed load cannot resurrect a successfully removed pin", async () => {
+  let releaseLoad;
+  const old = pin({ id: "A" });
+  const http = fakeHttp([
+    reply(200, { pins: [old] }),
+    () => new Promise(resolve => { releaseLoad = () => resolve(reply(200, { pins: [old] })); }),
+    reply(200, { ok: true, removed: true }),
+    reply(200, { pins: [] }),
+  ]);
+  const m = await loaded(http);
+  const refreshing = m.load();
+  assert.equal((await m.remove("A")).ok, true);
+  releaseLoad();
+  await refreshing;
+  assert.deepEqual(m.state().pins, []);
+  assert.equal(m.state().loading, false);
+  assert.equal((await m.load()).ok, true, "discarding the stale load permits a fresh request");
+  assert.equal(http.calls.length, 4);
+});
+
+test("a stale load cannot restore a pending delete, and refusal still rolls it back", async () => {
+  let releaseLoad, releaseDelete;
+  const old = pin({ id: "A" });
+  const http = fakeHttp([
+    reply(200, { pins: [old] }),
+    () => new Promise(resolve => { releaseLoad = () => resolve(reply(200, { pins: [old] })); }),
+    () => new Promise(resolve => { releaseDelete = () => resolve(reply(500, { detail: "refused" })); }),
+  ]);
+  const m = await loaded(http);
+  const refreshing = m.load();
+  const deleting = m.remove("A");
+  releaseLoad();
+  await refreshing;
+  assert.deepEqual(m.state().pins, []);
+  releaseDelete();
+  assert.equal((await deleting).ok, false);
+  assert.deepEqual(m.state().pins.map(p => p.id), ["A"]);
+});
+
+test("a delayed load cannot discard a successfully added pin", async () => {
+  let releaseLoad;
+  const created = pin({ id: "N", item_id: Pins.itemId("user", "new"), kind: "user", text: "new" });
+  const http = fakeHttp([
+    reply(200, { pins: [] }),
+    () => new Promise(resolve => { releaseLoad = () => resolve(reply(200, { pins: [] })); }),
+    reply(200, { pin: created }),
+  ]);
+  const m = await loaded(http);
+  const refreshing = m.load();
+  assert.equal((await m.add({ role: "user", text: "new" })).ok, true);
+  releaseLoad();
+  await refreshing;
+  assert.deepEqual(m.state().pins.map(p => p.id), ["N"]);
+  assert.equal(m.pinFor({ role: "user", text: "new" }).id, "N");
+});
+
+test("a load started during a pending delete cannot resurrect it", async () => {
+  let releaseDelete;
+  const old = pin({ id: "A" });
+  const http = fakeHttp([
+    reply(200, { pins: [old] }),
+    () => new Promise(resolve => { releaseDelete = () => resolve(reply(200, { ok: true })); }),
+    reply(200, { pins: [old] }),
+  ]);
+  const m = await loaded(http);
+  const deleting = m.remove("A");
+  await m.load();
+  assert.deepEqual(m.state().pins, []);
+  releaseDelete();
+  await deleting;
+  assert.deepEqual(m.state().pins, []);
+});
+
+test("a rejected old response body cannot set an error in the new pane", async () => {
+  let pane = PANE, rejectBody;
+  const http = fakeHttp([
+    { ok: true, status: 200, json: () => new Promise((resolve, reject) => { rejectBody = reject; }) },
+    reply(200, { pins: [] }),
+  ]);
+  const m = Pins.createModel({ http, paneOf: () => pane });
+  const previous = m.load();
+  await Promise.resolve();
+  pane = "w1:p9";
+  m.reset();
+  await m.load();
+  rejectBody(new Error("old body failed"));
+  await previous;
+  assert.equal(m.state().error, false);
+  assert.equal(m.state().loading, false);
+  assert.equal(m.state().loaded, true);
+});
+
 async function loaded(http) {
   const m = model(http);
   await m.load();

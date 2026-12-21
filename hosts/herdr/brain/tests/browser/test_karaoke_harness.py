@@ -208,7 +208,7 @@ EXPECTED_DIGESTS = {
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
     "/diff-model.js": "dcc202d78c75cc83f2154e8aef42363e5a4947a95f465203df2f7da6e845d65f",
-    "/pins.js": "553d70dd13eb541d8c3e3b325d7011d7ab8b2a513b2124266cbb8f0138cb932b",
+    "/pins.js": "539aa9f8178500f8bf11c9541e766073999b3d56b36db1884acf8d26771b9d27",
     "/pathlinks.js": "2ba88bb13f7291ed9f99f6f271bb9270febe00371ece6b4cb62e492313455c00",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),

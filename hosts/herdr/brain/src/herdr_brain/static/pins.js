@@ -234,6 +234,8 @@
     var error = false;
     var max = DEFAULT_MAX;
     var epoch = 0;
+    var mutationRevision = 0;
+    var pendingMutations = 0;
     var inflight = null;
     var adding = {};
     var listeners = [];
@@ -274,6 +276,8 @@
       error = false;
       inflight = null;
       adding = {};
+      mutationRevision = 0;
+      pendingMutations = 0;
       emit();
     }
 
@@ -290,6 +294,8 @@
       if (target !== pane) reset();
       if (inflight) return inflight;
       var mine = epoch;
+      var revision = mutationRevision;
+      var overlappedMutation = pendingMutations > 0;
       loading = true;
       emit();
       inflight = send(routeFor(target), { headers: { Accept: "application/json" } })
@@ -301,6 +307,11 @@
           }
           return resp.json().then(function (body) {
             if (mine !== epoch) return { ok: false, stale: true };
+            /* A snapshot overlapping a local mutation cannot replace our
+             * optimistic state, even if the DELETE has not answered yet. */
+            if (overlappedMutation || pendingMutations || revision !== mutationRevision) {
+              return { ok: false, stale: true };
+            }
             var rows = body && Array.isArray(body.pins) ? body.pins.filter(validPin) : [];
             pins = newestFirst(rows);
             if (body && typeof body.max_pins === "number") max = body.max_pins;
@@ -308,6 +319,7 @@
             error = false;
             return { ok: true };
           }, function () {
+            if (mine !== epoch) return { ok: false, stale: true };
             error = true;
             return { ok: false, status: resp.status };
           });
@@ -346,6 +358,8 @@
       if (byItem[id]) return Promise.resolve({ ok: true, existed: true, pin: byItem[id] });
       if (adding[id]) return adding[id];
       var mine = epoch;
+      mutationRevision += 1;
+      pendingMutations += 1;
       var body = { item_id: id, kind: kindOf(draft.role), text: draft.text.slice(0, MAX_REQUEST_CHARS) };
       if (typeof draft.ts === "string" && draft.ts) body.ts = draft.ts.slice(0, 64);
       var request = send(routeFor(target), {
@@ -370,6 +384,10 @@
           });
         }, function () { return { ok: false, status: 0, detail: "" }; })
         .then(function (res) {
+          if (mine === epoch) {
+            pendingMutations -= 1;
+            mutationRevision += 1;
+          }
           if (adding[id] === request) delete adding[id];
           return res;
         });
@@ -392,6 +410,8 @@
       if (!target || paneNow() !== target) return Promise.resolve({ ok: false, reason: "pane_changed" });
       var held = pins[at];
       var mine = epoch;
+      mutationRevision += 1;
+      pendingMutations += 1;
       pins = pins.slice(0, at).concat(pins.slice(at + 1));
       emit();
       return send(routeFor(target, "/" + pinId), { method: "DELETE" })
@@ -402,6 +422,10 @@
           });
         }, function () { return { ok: false, status: 0, detail: "" }; })
         .then(function (res) {
+          if (mine === epoch) {
+            pendingMutations -= 1;
+            mutationRevision += 1;
+          }
           if (!res.ok && mine === epoch && indexOfPin(pinId) < 0 && !byItem[held.item_id]) {
             pins = newestFirst(pins.concat([held]));
             emit();
