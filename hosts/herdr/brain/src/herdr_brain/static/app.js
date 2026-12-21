@@ -5406,8 +5406,130 @@
       return rows;
     }
 
+    /* P132-36: folder sections (favourites, roots, recents) with one
+     * trailing slash trimmed and zero duplicates across sections.
+     * Starred rows move to favourites (keeping stale favourites so the
+     * operator can unstar them); un-starring returns an offered path
+     * cleanly to roots or recents. Pure data shaping only. */
+    function trimFolderSlash(p) {
+      var s = String(p || "");
+      return s.length > 1 && s.charAt(s.length - 1) === "/" ? s.slice(0, -1) : s;
+    }
+
+    function folderBasename(p) {
+      var trimmed = trimFolderSlash(p);
+      var parts = trimmed.split("/");
+      return parts[parts.length - 1] || trimmed;
+    }
+
+    function folderSections(roots, recents, favourites) {
+      var choices = folderChoices(roots, recents);
+      var rootLabels = {};
+      for (var r = 0; r < choices.roots.length; r++) {
+        rootLabels[trimFolderSlash(choices.roots[r].path)] = choices.roots[r].label;
+      }
+      var favRows = [];
+      var favSet = {};
+      var validFavs = Array.isArray(favourites) ? favourites : [];
+      for (var f = 0; f < validFavs.length; f++) {
+        var raw = validFavs[f];
+        if (typeof raw !== "string") continue;
+        var norm = trimFolderSlash(raw);
+        if (!norm || favSet[norm]) continue;
+        favSet[norm] = true;
+        favRows.push({
+          path: norm,
+          label: rootLabels[norm] || folderBasename(norm),
+          kind: "favourite",
+          starred: true,
+        });
+      }
+      var rootRows = [];
+      for (var i = 0; i < choices.roots.length; i++) {
+        var rr = choices.roots[i];
+        if (favSet[trimFolderSlash(rr.path)]) continue;
+        rootRows.push({
+          path: rr.path,
+          label: rr.label,
+          kind: "root",
+          starred: false,
+          starrable: true,
+        });
+      }
+      var recentRows = [];
+      for (var j = 0; j < choices.recents.length; j++) {
+        var rec = choices.recents[j];
+        if (favSet[trimFolderSlash(rec.path)]) continue;
+        recentRows.push({
+          path: rec.path,
+          label: rec.label,
+          kind: "recent",
+          starred: false,
+          starrable: true,
+        });
+      }
+      return { favourites: favRows, roots: rootRows, recents: recentRows };
+    }
+
+    /* P132-36: honest mapping of POST /session/folders/star responses. */
+    function parseStarOutcome(status, body) {
+      if (status === 200 && body && Array.isArray(body.favourites)) {
+        return {
+          ok: true,
+          favourites: body.favourites,
+          starred: body.starred === true,
+        };
+      }
+      if (status === 409 || (body && body.detail === "favourites_full")) {
+        return { ok: false, code: "favourites_full", i18nKey: "newsession.fav_full" };
+      }
+      if (status === 422 && body && body.detail === "folders.unknown") {
+        return { ok: false, code: "folders.unknown", i18nKey: "newsession.fav_unknown" };
+      }
+      return { ok: false, code: "error", i18nKey: "newsession.fav_failed" };
+    }
+
+    /* P132-36: shape GET /session/folders/complete?path= responses. */
+    function completeRows(body) {
+      var rows = [];
+      var list = body && Array.isArray(body.folders) ? body.folders : [];
+      for (var i = 0; i < list.length; i++) {
+        var item = list[i];
+        if (!item || typeof item !== "object") continue;
+        if (typeof item.path !== "string" || !item.path) continue;
+        var name = typeof item.name === "string" && item.name
+          ? item.name
+          : folderBasename(item.path);
+        rows.push({ name: name, path: item.path });
+      }
+      return { folders: rows, truncated: !!(body && body.truncated) };
+    }
+
+    /* P132-36: check whether a selected cwd is still present in the
+     * offered sets (favourites ∪ roots ∪ recents ∪ spaces). */
+    function isCwdStillOffered(cwd, sections, spaceList) {
+      if (typeof cwd !== "string" || !cwd) return false;
+      var target = trimFolderSlash(cwd);
+      var sec = sections || {};
+      var groups = [sec.favourites || [], sec.roots || [], sec.recents || []];
+      for (var g = 0; g < groups.length; g++) {
+        for (var i = 0; i < groups[g].length; i++) {
+          if (trimFolderSlash(groups[g][i].path) === target) return true;
+        }
+      }
+      var spaces = Array.isArray(spaceList) ? spaceList : [];
+      for (var k = 0; k < spaces.length; k++) {
+        if (spaces[k] && trimFolderSlash(spaces[k].cwd) === target) return true;
+      }
+      return false;
+    }
+
     return {
       folderChoices: folderChoices,
+      folderSections: folderSections,
+      parseStarOutcome: parseStarOutcome,
+      completeRows: completeRows,
+      isCwdStillOffered: isCwdStillOffered,
       spaceRows: spaceRows,
       formState: formState,
       taskGuard: taskGuard,
@@ -5424,6 +5546,8 @@
   var newCloseBtn = $("new-close");
   var newHarnessSel = $("new-harness");
   var newFoldersEl = $("new-folders");
+  var newFolderInputEl = $("new-folder-input");
+  var newFolderListboxEl = $("new-folder-listbox");
   var newTitleInput = $("new-title");
   var newTaskInput = $("new-task");
   var newLaunchBtn = $("new-launch");
@@ -5447,7 +5571,18 @@
   var newLaunchRetry = null;
   var newArmedLaunchers = {};
   var NEW_ARM_TIMEOUT_MS = 3000;
+  var COMPLETE_DEBOUNCE_MS = 180;
   var nsModel = newSessionModel();
+  /* P132-36: cached offer so star/unstar responses re-render cleanly
+   * without extra fetches or corrupting UI state on error. Epoch guards
+   * discard stale async responses after close, refresh, or newer input. */
+  var newLastOffer = { roots: [], recents: [], spaces: [], favourites: [] };
+  var newRefreshEpoch = 0;
+  var newStarPending = {};
+  var newCompleteTimer = null;
+  var newCompleteEpoch = 0;
+  var newCompleteOptions = [];
+  var newCompleteActive = -1;
 
   function setNewSheet(open) {
     newBackdropEl.classList.toggle("open", open);
@@ -5497,6 +5632,9 @@
      * hold retires the same way (PN-17 S1): starting over mints fresh. */
     newResumeRetry = null;
     newLaunchRetry = null;
+    newRefreshEpoch += 1;
+    cancelFolderComplete();
+    if (newFolderInputEl) newFolderInputEl.value = "";
     /* PN-06, fail-closed: a closed sheet retires a pending launch
      * confirmation with it — the task context it showed is gone. */
     var sheetConfirmCard = confirmCardFor();
@@ -5523,18 +5661,27 @@
    * and the launcher rows (the same /operator/config the dock reads).
    * The resume picker rides /sessions/recent's enabled-harness list. */
   function refreshNewSheet() {
+    var epoch = ++newRefreshEpoch;
     readFetch("/session/roots")
       .then(function (resp) { return resp.json(); })
       .then(function (body) {
+        if (epoch !== newRefreshEpoch) return;
         body = body || {};
+        newLastOffer = {
+          roots: body.roots || [],
+          recents: body.recents || [],
+          spaces: body.spaces || [],
+          favourites: Array.isArray(body.favourites) ? body.favourites : [],
+        };
         newSessionState.rootsConfigured =
-          Array.isArray(body.roots) && body.roots.length > 0;
+          Array.isArray(newLastOffer.roots) && newLastOffer.roots.length > 0;
         renderNewHarnesses(body.harnesses || []);
         renderNewFolders(body.roots || [], body.recents || [], body.spaces || []);
         showNewRootsEmpty(!newSessionState.rootsConfigured);
         updateNewLaunchGate();
       })
       .catch(function () {
+        if (epoch !== newRefreshEpoch) return;
         newSessionState.rootsConfigured = false;
         showNewRootsEmpty(true);
         updateNewLaunchGate();
@@ -5576,6 +5723,22 @@
     updateNewLaunchGate();
   }
 
+  function syncFolderPressedState() {
+    var buttons = newFoldersEl.querySelectorAll("button.ns-folder");
+    for (var i = 0; i < buttons.length; i++) {
+      var b = buttons[i];
+      var matchPath = b.getAttribute("data-path");
+      var matchSpace = b.getAttribute("data-space");
+      var pressed = false;
+      if (newSessionState.workspaceId && matchSpace) {
+        pressed = matchSpace === newSessionState.workspaceId;
+      } else if (!newSessionState.workspaceId && matchPath && newSessionState.cwd) {
+        pressed = matchPath === newSessionState.cwd;
+      }
+      b.setAttribute("aria-pressed", pressed ? "true" : "false");
+    }
+  }
+
   function folderButton(entry) {
     var isSpace = entry.kind === "space";
     var btn = document.createElement("button");
@@ -5602,25 +5765,95 @@
       return btn;
     }
     btn.addEventListener("click", function () {
-      /* A space sets BOTH the cwd and the workspace targeting; a root
-       * or recent is a plain folder pick — it clears any workspace
-       * selection (the tab lands in the current workspace). */
+      /* A space sets BOTH the cwd and the workspace targeting; a root,
+       * recent, or favourite is a plain folder pick — it clears any
+       * workspace selection (the tab lands in the current workspace). */
       newSessionState.cwd = offeredCwd;
       newSessionState.workspaceId = isSpace ? entry.workspace_id : "";
-      var buttons = newFoldersEl.querySelectorAll("button");
-      for (var i = 0; i < buttons.length; i++) {
-        buttons[i].setAttribute("aria-pressed", buttons[i] === btn ? "true" : "false");
-      }
+      syncFolderPressedState();
       updateNewLaunchGate();
     });
     return btn;
   }
 
-  function renderNewFolders(roots, recents, spaces) {
+  function folderStarRow(entry) {
+    var row = document.createElement("div");
+    row.className = "ns-folder-row";
+    row.appendChild(folderButton(entry));
+    var starred = entry.starred === true;
+    var starBtn = document.createElement("button");
+    starBtn.type = "button";
+    starBtn.className = "ns-star-btn";
+    starBtn.setAttribute("data-star-path", entry.path);
+    starBtn.setAttribute("aria-pressed", starred ? "true" : "false");
+    var labelKey = starred ? "newsession.fav_remove" : "newsession.fav_add";
+    starBtn.setAttribute("aria-label", t(labelKey));
+    starBtn.title = t(labelKey);
+    starBtn.textContent = starred ? "★" : "☆";
+    if (newStarPending[entry.path]) starBtn.disabled = true;
+    starBtn.addEventListener("click", function () {
+      toggleFolderStar(entry.path, !starred, starBtn);
+    });
+    row.appendChild(starBtn);
+    return row;
+  }
+
+  function toggleFolderStar(folderPath, wantStar, starBtn) {
+    if (newStarPending[folderPath]) return;
+    newStarPending[folderPath] = true;
+    if (starBtn) starBtn.disabled = true;
+    var epochAtSend = newRefreshEpoch;
+    fetch("/session/folders/star", withDeviceAuth({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: folderPath, starred: wantStar }),
+    }))
+      .then(function (resp) {
+        return resp.json().catch(function () { return null; }).then(function (body) {
+          return { status: resp.status, body: body };
+        });
+      })
+      .then(function (res) {
+        delete newStarPending[folderPath];
+        if (epochAtSend !== newRefreshEpoch) return;
+        var outcome = nsModel.parseStarOutcome(res.status, res.body);
+        if (!outcome.ok) {
+          if (starBtn) starBtn.disabled = false;
+          showToast(t(outcome.i18nKey), 4000);
+          return;
+        }
+        newLastOffer.favourites = outcome.favourites;
+        renderNewFolders(
+          newLastOffer.roots,
+          newLastOffer.recents,
+          newLastOffer.spaces,
+          newLastOffer.favourites
+        );
+      })
+      .catch(function () {
+        delete newStarPending[folderPath];
+        if (epochAtSend !== newRefreshEpoch) return;
+        if (starBtn) starBtn.disabled = false;
+        showToast(t("newsession.fav_failed"), 4000);
+      });
+  }
+
+  function renderNewFolders(roots, recents, spaces, favourites) {
     while (newFoldersEl.firstChild) newFoldersEl.removeChild(newFoldersEl.firstChild);
-    var choices = nsModel.folderChoices(roots, recents);
+    var favList = favourites === undefined ? newLastOffer.favourites : favourites;
+    var sections = nsModel.folderSections(roots, recents, favList);
     var spaceList = nsModel.spaceRows(spaces);
-    /* Espacios first (S1b): every workspace, pickable or not. */
+    /* P132-36: Favoritas first when non-empty (zero extra fetch). */
+    if (sections.favourites.length) {
+      var favHead = document.createElement("span");
+      favHead.className = "ns-group";
+      favHead.textContent = t("newsession.folder_favourites");
+      newFoldersEl.appendChild(favHead);
+      for (var f = 0; f < sections.favourites.length; f++) {
+        newFoldersEl.appendChild(folderStarRow(sections.favourites[f]));
+      }
+    }
+    /* Espacios next (S1b): every workspace, pickable or not (no star). */
     if (spaceList.length) {
       var spacesHead = document.createElement("span");
       spacesHead.className = "ns-group";
@@ -5630,33 +5863,29 @@
         newFoldersEl.appendChild(folderButton(spaceList[k]));
       }
     }
-    if (choices.roots.length) {
+    if (sections.roots.length) {
       var rootsHead = document.createElement("span");
       rootsHead.className = "ns-group";
       rootsHead.textContent = t("newsession.folder_roots");
       newFoldersEl.appendChild(rootsHead);
-      for (var i = 0; i < choices.roots.length; i++) {
-        newFoldersEl.appendChild(folderButton(choices.roots[i]));
+      for (var i = 0; i < sections.roots.length; i++) {
+        newFoldersEl.appendChild(folderStarRow(sections.roots[i]));
       }
     }
-    if (choices.recents.length) {
+    if (sections.recents.length) {
       var recentsHead = document.createElement("span");
       recentsHead.className = "ns-group";
       recentsHead.textContent = t("newsession.folder_recents");
       newFoldersEl.appendChild(recentsHead);
-      for (var j = 0; j < choices.recents.length; j++) {
-        newFoldersEl.appendChild(folderButton(choices.recents[j]));
+      for (var j = 0; j < sections.recents.length; j++) {
+        newFoldersEl.appendChild(folderStarRow(sections.recents[j]));
       }
     }
-    /* A cwd that disappeared from the offer (root removed, pane gone)
-     * must not survive as a stale selection. */
-    if (newSessionState.cwd) {
-      var stillOffered = choices.roots.concat(choices.recents).some(function (row) {
-        return row.path === newSessionState.cwd;
-      }) || spaceList.some(function (row) {
-        return row.cwd === newSessionState.cwd;
-      });
-      if (!stillOffered) newSessionState.cwd = "";
+    /* S3: A cwd that disappeared from the offer (root removed, pane
+     * gone, favourite unstarred while not offered) must not survive as
+     * a stale selection. */
+    if (newSessionState.cwd && !nsModel.isCwdStillOffered(newSessionState.cwd, sections, spaceList)) {
+      newSessionState.cwd = "";
     }
     /* The workspace targeting is stricter than the cwd: the picked
      * space itself must still be offered WITH this cwd — the space
@@ -5670,6 +5899,164 @@
       if (!spaceStill) newSessionState.workspaceId = "";
     }
     updateNewLaunchGate();
+  }
+
+  /* ---------------- Folder typeahead combobox (P132-36 S2) ----------------
+   * Queries GET /session/folders/complete?path= ONLY after operator
+   * typing (debounced, epoch-guarded) — NEVER at boot or on opening
+   * #new-sheet. All option text uses textContent only. */
+
+  function closeFolderListbox() {
+    newCompleteOptions = [];
+    newCompleteActive = -1;
+    if (newFolderListboxEl) {
+      while (newFolderListboxEl.firstChild) newFolderListboxEl.removeChild(newFolderListboxEl.firstChild);
+      newFolderListboxEl.classList.add("hidden");
+    }
+    if (newFolderInputEl) {
+      newFolderInputEl.setAttribute("aria-expanded", "false");
+      newFolderInputEl.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  function cancelFolderComplete() {
+    if (newCompleteTimer) {
+      clearTimeout(newCompleteTimer);
+      newCompleteTimer = null;
+    }
+    newCompleteEpoch += 1;
+    closeFolderListbox();
+  }
+
+  function setFolderListboxActive(idx) {
+    if (!newFolderListboxEl || !newCompleteOptions.length) {
+      newCompleteActive = -1;
+      if (newFolderInputEl) newFolderInputEl.removeAttribute("aria-activedescendant");
+      return;
+    }
+    var n = newCompleteOptions.length;
+    newCompleteActive = ((idx % n) + n) % n;
+    var items = newFolderListboxEl.querySelectorAll('[role="option"]');
+    for (var i = 0; i < items.length; i++) {
+      var selected = i === newCompleteActive;
+      items[i].setAttribute("aria-selected", selected ? "true" : "false");
+      if (selected && newFolderInputEl) {
+        newFolderInputEl.setAttribute("aria-activedescendant", items[i].id);
+      }
+    }
+  }
+
+  function pickFolderOption(opt) {
+    if (!opt || !opt.path) return;
+    if (newFolderInputEl) newFolderInputEl.value = opt.path;
+    newSessionState.cwd = opt.path;
+    newSessionState.workspaceId = "";
+    syncFolderPressedState();
+    cancelFolderComplete();
+    updateNewLaunchGate();
+  }
+
+  function renderFolderSuggestions(folders) {
+    if (!newFolderListboxEl || !newFolderInputEl) return;
+    while (newFolderListboxEl.firstChild) newFolderListboxEl.removeChild(newFolderListboxEl.firstChild);
+    newCompleteOptions = folders || [];
+    newCompleteActive = -1;
+    if (!newCompleteOptions.length) {
+      closeFolderListbox();
+      return;
+    }
+    for (var i = 0; i < newCompleteOptions.length; i++) {
+      (function (opt, idx) {
+        var li = document.createElement("li");
+        li.id = "new-folder-opt-" + idx;
+        li.className = "ns-listbox-opt";
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", "false");
+        li.setAttribute("data-path", opt.path);
+        var nameEl = document.createElement("span");
+        nameEl.className = "ns-listbox-opt-name";
+        nameEl.textContent = opt.name;
+        var pathEl = document.createElement("span");
+        pathEl.className = "ns-listbox-opt-path";
+        pathEl.textContent = opt.path;
+        li.appendChild(nameEl);
+        li.appendChild(pathEl);
+        li.addEventListener("mousedown", function (ev) {
+          ev.preventDefault();
+        });
+        li.addEventListener("click", function () {
+          pickFolderOption(opt);
+        });
+        newFolderListboxEl.appendChild(li);
+      })(newCompleteOptions[i], i);
+    }
+    newFolderListboxEl.classList.remove("hidden");
+    newFolderInputEl.setAttribute("aria-expanded", "true");
+    newFolderInputEl.removeAttribute("aria-activedescendant");
+  }
+
+  function scheduleFolderComplete(rawValue) {
+    if (newCompleteTimer) {
+      clearTimeout(newCompleteTimer);
+      newCompleteTimer = null;
+    }
+    var epoch = ++newCompleteEpoch;
+    var query = typeof rawValue === "string" ? rawValue.trim() : "";
+    if (!query || query.charAt(0) !== "/") {
+      closeFolderListbox();
+      return;
+    }
+    newCompleteTimer = setTimeout(function () {
+      newCompleteTimer = null;
+      if (epoch !== newCompleteEpoch || !newSheetOpen) return;
+      readFetch("/session/folders/complete?path=" + encodeURIComponent(query))
+        .then(function (resp) {
+          if (epoch !== newCompleteEpoch || !newSheetOpen) return null;
+          if (!resp.ok) {
+            closeFolderListbox();
+            return null;
+          }
+          return resp.json().catch(function () { return null; });
+        })
+        .then(function (body) {
+          if (epoch !== newCompleteEpoch || !newSheetOpen || !body) return;
+          var parsed = nsModel.completeRows(body);
+          renderFolderSuggestions(parsed.folders);
+        })
+        .catch(function () {
+          if (epoch !== newCompleteEpoch) return;
+          closeFolderListbox();
+        });
+    }, COMPLETE_DEBOUNCE_MS);
+  }
+
+  if (newFolderInputEl) {
+    newFolderInputEl.addEventListener("input", function () {
+      scheduleFolderComplete(newFolderInputEl.value);
+    });
+    newFolderInputEl.addEventListener("keydown", function (ev) {
+      var expanded = newFolderInputEl.getAttribute("aria-expanded") === "true";
+      if (ev.key === "ArrowDown") {
+        if (!expanded || !newCompleteOptions.length) return;
+        ev.preventDefault();
+        setFolderListboxActive(newCompleteActive < 0 ? 0 : newCompleteActive + 1);
+      } else if (ev.key === "ArrowUp") {
+        if (!expanded || !newCompleteOptions.length) return;
+        ev.preventDefault();
+        setFolderListboxActive(newCompleteActive < 0 ? newCompleteOptions.length - 1 : newCompleteActive - 1);
+      } else if (ev.key === "Enter") {
+        if (expanded && newCompleteActive >= 0 && newCompleteOptions[newCompleteActive]) {
+          ev.preventDefault();
+          pickFolderOption(newCompleteOptions[newCompleteActive]);
+        }
+      } else if (ev.key === "Escape") {
+        if (expanded) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          cancelFolderComplete();
+        }
+      }
+    });
   }
 
   function shortcutButton(row) {
