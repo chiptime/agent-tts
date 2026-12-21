@@ -272,6 +272,10 @@ _WRITE_RULES = (
     # and the audit log as the send that created the message. The msg
     # reads stay reads and are never device-exempt.
     ("POST", re.compile(r"^/msg/(cancel|drop)$")),
+    # P132-04: operator broadcast fans out operator_send to every
+    # active pane (or one validated host) — a write behind the same
+    # Origin + device gate and audit trail as /msg/send.
+    ("POST", re.compile(r"^/msg/broadcast$")),
     # S3 operator surfaces: a launch executes an allowlisted row in a
     # fresh shell tab, a preset types keys into a live pane — both are
     # writes behind the device gate and the audit log, exactly like the

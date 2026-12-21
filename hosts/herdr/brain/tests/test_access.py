@@ -144,10 +144,13 @@ def test_msg_hold_exits_follow_the_write_matrix():
     assert access.classify("POST", "/msg/cancel") == "write"
     assert access.classify("POST", "/msg/drop") == "write"
     assert access.classify("POST", "/msg/send") == "write"
+    assert access.classify("POST", "/msg/broadcast") == "write"
     # method confusion must not inherit the write
     assert access.classify("GET", "/msg/cancel") == "read"
     assert access.classify("GET", "/msg/drop") == "read"
+    assert access.classify("GET", "/msg/broadcast") == "read"
     assert access.classify("DELETE", "/msg/drop") == "read"
+    assert access.is_device_exempt("POST", "/msg/broadcast") is False
     # path confusion must not inherit it either
     assert access.classify("POST", "/msg/canceled") == "read"
     assert access.classify("POST", "/msg/drop/all") == "read"

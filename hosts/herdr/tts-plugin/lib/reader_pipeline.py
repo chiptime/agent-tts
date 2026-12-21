@@ -210,33 +210,230 @@ _H_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 _UL_RE = re.compile(r"^\s*[-*+]\s+(.*)$")
 _OL_RE = re.compile(r"^\s*\d+[.)]\s+(.*)$")
 _QUOTE_RE = re.compile(r"^\s*>\s?(.*)$")
-_TABLE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
-_TABLE_DELIM_RE = re.compile(r"^\s*\|?\s*:?-{2,}.*\|.*$")
-_FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)\s*([\w+#.-]*)\s*$")
+_TABLE_ROW_RE = re.compile(r"^\s*\|?.*\|.*$")
+_TABLE_DELIM_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$")
+_FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)\s*([\w+#.-]*)(?:\s+.*)?$")
+_FENCE_CLOSE_RE = re.compile(r"^\s*(```|~~~)\s*$")
 
-_CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
-_BOLD_RE = re.compile(r"\*\*([^*\n]+)\*\*")
-_ITALIC_RE = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
-_LINK_RE = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)\)")
+_LINK_AT_RE = re.compile(r"\[([^\]\n]+)\]\(((?:\([^)\s]*\)|[^)\s])+)\)")
 _SAFE_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
 
 
+def _is_word_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def _find_closing_delim(text: str, start: int, delim: str, *, word_boundary: bool = False) -> int:
+    """Find closing ``delim`` on the same line, skipping backtick code spans."""
+    n = len(text)
+    dlen = len(delim)
+    i = start
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            return -1
+        if ch == "`":
+            # Skip over inline code span so delimiters inside code never close outer emphasis.
+            end_bt = text.find("`", i + 1)
+            nl = text.find("\n", i + 1)
+            if end_bt != -1 and (nl == -1 or end_bt < nl):
+                i = end_bt + 1
+                continue
+        if text.startswith(delim, i):
+            if delim == "*" and (
+                (i > 0 and text[i - 1] == "*") or (i + 1 < n and text[i + 1] == "*")
+            ):
+                i += 1
+                continue
+            if word_boundary and i + dlen < n and _is_word_char(text[i + dlen]):
+                i += 1
+                continue
+            if i > start:
+                return i
+        i += 1
+    return -1
+
+
+def _inline_runs(
+    text: str,
+    base_off: int = 0,
+    stack: tuple[tuple[str, str | None], ...] = (),
+) -> list[tuple[int, int, tuple[tuple[str, str | None], ...], str]]:
+    """Single-pass offset-preserving inline Markdown tokenizer.
+
+    Returns ordered ``(abs_start, abs_end, tag_stack, raw_text)`` runs.
+    Code spans are atomic (inner Markdown is never interpreted); links
+    accept only http/https schemes (other schemes degrade to plain text).
+    """
+    runs: list[tuple[int, int, tuple[tuple[str, str | None], ...], str]] = []
+    n = len(text)
+    i = 0
+    plain_start: int | None = None
+
+    def _flush_plain(end_i: int) -> None:
+        nonlocal plain_start
+        if plain_start is not None and end_i > plain_start:
+            runs.append((
+                base_off + plain_start,
+                base_off + end_i,
+                stack,
+                text[plain_start:end_i],
+            ))
+        plain_start = None
+
+    while i < n:
+        ch = text[i]
+
+        # 1) Inline code span: highest precedence, interior never re-parsed.
+        if ch == "`":
+            end_bt = text.find("`", i + 1)
+            nl = text.find("\n", i + 1)
+            if end_bt != -1 and end_bt > i + 1 and (nl == -1 or end_bt < nl):
+                _flush_plain(i)
+                runs.append((
+                    base_off + i + 1,
+                    base_off + end_bt,
+                    stack + (("code", None),),
+                    text[i + 1 : end_bt],
+                ))
+                i = end_bt + 1
+                continue
+
+        # 2) Markdown link [label](url): safe http/https only.
+        if ch == "[":
+            m_link = _LINK_AT_RE.match(text, i)
+            if m_link:
+                _flush_plain(i)
+                label_text = m_link.group(1)
+                url = m_link.group(2)
+                label_off = base_off + m_link.start(1)
+                has_anchor = any(tag == "a" for tag, _ in stack)
+                if not has_anchor and _SAFE_SCHEME_RE.match(url):
+                    child_stack = stack + (("a", url),)
+                else:
+                    child_stack = stack
+                runs.extend(_inline_runs(label_text, label_off, child_stack))
+                i = m_link.end()
+                continue
+
+        # 3) Bold (**...** or word-bounded __...__).
+        if text.startswith("**", i):
+            close = _find_closing_delim(text, i + 2, "**")
+            if close != -1:
+                _flush_plain(i)
+                runs.extend(_inline_runs(text[i + 2 : close], base_off + i + 2, stack + (("strong", None),)))
+                i = close + 2
+                continue
+        if text.startswith("__", i) and (i == 0 or not _is_word_char(text[i - 1])):
+            close = _find_closing_delim(text, i + 2, "__", word_boundary=True)
+            if close != -1:
+                _flush_plain(i)
+                runs.extend(_inline_runs(text[i + 2 : close], base_off + i + 2, stack + (("strong", None),)))
+                i = close + 2
+                continue
+
+        # 4) Strikethrough (~~...~~).
+        if text.startswith("~~", i):
+            close = _find_closing_delim(text, i + 2, "~~")
+            if close != -1:
+                _flush_plain(i)
+                runs.extend(_inline_runs(text[i + 2 : close], base_off + i + 2, stack + (("del", None),)))
+                i = close + 2
+                continue
+
+        # 5) Italic (*...* or word-bounded _..._).
+        if ch == "*" and not text.startswith("**", i) and (i == 0 or text[i - 1] != "*"):
+            close = _find_closing_delim(text, i + 1, "*")
+            if close != -1:
+                _flush_plain(i)
+                runs.extend(_inline_runs(text[i + 1 : close], base_off + i + 1, stack + (("em", None),)))
+                i = close + 1
+                continue
+        if ch == "_" and not text.startswith("__", i) and (i == 0 or not _is_word_char(text[i - 1])):
+            close = _find_closing_delim(text, i + 1, "_", word_boundary=True)
+            if close != -1:
+                _flush_plain(i)
+                runs.extend(_inline_runs(text[i + 1 : close], base_off + i + 1, stack + (("em", None),)))
+                i = close + 1
+                continue
+
+        if plain_start is None:
+            plain_start = i
+        i += 1
+
+    _flush_plain(n)
+    return runs
+
+
+def _open_tag(tag: str, attr: str | None) -> str:
+    if tag == "a":
+        href = html.escape(attr or "", quote=True)
+        return f'<a href="{href}">'
+    return f"<{tag}>"
+
+
+def _emit_runs_slice(
+    runs: list[tuple[int, int, tuple[tuple[str, str | None], ...], str]],
+    s0: int,
+    s1: int,
+) -> str:
+    """Emit escaped, balanced HTML for the subset of ``runs`` in ``[s0, s1)``."""
+    out: list[str] = []
+    open_stack: list[tuple[str, str | None]] = []
+    for r0, r1, stack, raw in runs:
+        if r1 <= s0 or r0 >= s1:
+            continue
+        c0 = max(r0, s0)
+        c1 = min(r1, s1)
+        piece = raw[c0 - r0 : c1 - r0]
+        if not piece:
+            continue
+        common = 0
+        max_common = min(len(open_stack), len(stack))
+        while common < max_common and open_stack[common] == stack[common]:
+            common += 1
+        while len(open_stack) > common:
+            tag, _ = open_stack.pop()
+            out.append(f"</{tag}>")
+        for item in stack[common:]:
+            out.append(_open_tag(item[0], item[1]))
+            open_stack.append(item)
+        out.append(html.escape(piece, quote=True))
+    while open_stack:
+        tag, _ = open_stack.pop()
+        out.append(f"</{tag}>")
+    return "".join(out)
+
+
 def _inline(md_text: str) -> str:
-    """Escape first, then apply inline Markdown on the escaped text."""
-    esc = html.escape(md_text, quote=True)
-    esc = _CODE_SPAN_RE.sub(r"<code>\1</code>", esc)
-    esc = _BOLD_RE.sub(r"<strong>\1</strong>", esc)
-    esc = _ITALIC_RE.sub(r"<em>\1</em>", esc)
+    """Parse inline Markdown with code-span protection and total HTML escaping."""
+    if not md_text:
+        return ""
+    runs = _inline_runs(md_text, 0)
+    return _emit_runs_slice(runs, 0, len(md_text))
 
-    def _link_sub(match: re.Match) -> str:
-        text_part, url = match.group(1), match.group(2)
-        if _SAFE_SCHEME_RE.match(url):
-            href = html.escape(url, quote=True)
-            return f'<a href="{href}">{text_part}</a>'
-        return text_part  # unsafe scheme: demoted to plain (escaped) text
 
-    esc = _LINK_RE.sub(_link_sub, esc)
-    return esc
+def _block_runs(md: str, block: _Block) -> list[tuple[int, int, tuple[tuple[str, str | None], ...], str]]:
+    """Build inline runs for a prose-like block, stripping '>' on every quote line."""
+    if block.kind != "quote":
+        return _inline_runs(md[block.c0 : block.c1], block.c0)
+    raw = md[block.e0 : block.e1]
+    runs: list[tuple[int, int, tuple[tuple[str, str | None], ...], str]] = []
+    pos = block.e0
+    lines = raw.split("\n")
+    for idx, ln in enumerate(lines):
+        m_q = _QUOTE_RE.match(ln)
+        if m_q:
+            content = m_q.group(1)
+            c_off = pos + len(ln) - len(content)
+            runs.extend(_inline_runs(content, c_off))
+        else:
+            runs.extend(_inline_runs(ln, pos))
+        nl_off = pos + len(ln)
+        if idx + 1 < len(lines):
+            runs.append((nl_off, nl_off + 1, (), "\n"))
+        pos = nl_off + 1
+    return runs
 
 
 @dataclass(frozen=True)
@@ -282,11 +479,15 @@ def _parse_blocks(md: str) -> list[_Block]:
             continue
         m_fence = _FENCE_LINE_RE.match(line)
         if m_fence:
+            fence_mark = m_fence.group(1)
             lang = m_fence.group(2)
             e0 = offs[i]
             i += 1
             body_start = i
-            while i < n and not _FENCE_LINE_RE.match(lines[i]):
+            while i < n:
+                m_close = _FENCE_CLOSE_RE.match(lines[i])
+                if m_close and m_close.group(1) == fence_mark:
+                    break
                 i += 1
             if i > body_start:
                 c0, c1 = offs[body_start], offs[i - 1] + len(lines[i - 1])
@@ -382,19 +583,23 @@ def _render_events(md: str, block: _Block, events) -> str:
 
     ``events``: ordered (sent_idx, para_idx, primary, (a, b)) absolute md
     ranges tiling part of the block content; gaps render un-anchored.
+    Inline Markdown is tokenized across the whole block BEFORE slicing at
+    sentence boundaries, so inline spans containing sentence punctuation
+    (e.g. ``**1. Title**``) stay formatted instead of leaking raw markers.
     """
+    runs = _block_runs(md, block)
     out: list[str] = []
     cur = block.c0
     for sent, para, primary, (a, b) in events:
         a = max(a, block.c0)
         b = min(b, block.c1)
         if a > cur:
-            out.append(_inline(md[cur:a]))
+            out.append(_emit_runs_slice(runs, cur, a))
         if b > a:
-            out.append(f"<span{_span_attrs(sent, para, primary)}>{_inline(md[a:b])}</span>")
+            out.append(f"<span{_span_attrs(sent, para, primary)}>{_emit_runs_slice(runs, a, b)}</span>")
         cur = max(cur, b)
     if cur < block.c1:
-        out.append(_inline(md[cur:block.c1]))
+        out.append(_emit_runs_slice(runs, cur, block.c1))
     return "".join(out)
 
 
@@ -494,12 +699,14 @@ def markdown_to_html(md: str, anchors=None) -> str:
                 parts.extend(_virtual_span(s, p, prim) for (s, p, prim, _f) in events)
         elif blk.kind == "heading":
             inner = _render_events(md, blk, events) if events else _inline(md[blk.c0:blk.c1])
-            if blk.level <= 4:
-                parts.append(f"<h{blk.level}>{inner}</h{blk.level}>")
-            else:
-                parts.append(f"<p>{inner}</p>")
+            level = max(1, min(6, blk.level))
+            parts.append(f"<h{level}>{inner}</h{level}>")
         elif blk.kind == "quote":
-            inner = _render_events(md, blk, events) if events else _inline(md[blk.c0:blk.c1])
+            inner = (
+                _render_events(md, blk, events)
+                if events
+                else _emit_runs_slice(_block_runs(md, blk), blk.e0, blk.e1)
+            )
             parts.append(f"<blockquote><p>{inner}</p></blockquote>")
         else:  # paragraph
             inner = _render_events(md, blk, events) if events else _inline(md[blk.c0:blk.c1])

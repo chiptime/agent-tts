@@ -1352,7 +1352,7 @@
   }
 
   /* FR13: SSE announcements append a VISUALLY DISTINCT bubble to the call. */
-  function addAnnouncementTurn(label, text) {
+  function addAnnouncementTurn(label, text, html) {
     var ghost = document.getElementById("ghost-bubble");
     if (ghost) ghost.remove();
     var turn = document.createElement("div");
@@ -1364,6 +1364,14 @@
     body.textContent = text || "";
     turn.appendChild(who);
     turn.appendChild(body);
+    if (html) {
+      var content = document.createElement("div");
+      content.className = "reader-content";
+      if (reader.mountTurn(content, { text: text || "", html: html })) {
+        turn.classList.add("has-rendered");
+        turn.appendChild(content);
+      }
+    }
     attachReplay(turn, function () { return text; }, label || t("reader.agent"));
     conv.appendChild(turn);
     conv.scrollTop = conv.scrollHeight;
@@ -4346,6 +4354,10 @@
     return pendingRows[id];
   }
 
+  /* Session-only HTML cache for pending avisos (never persisted to
+   * localStorage; mounts strictly through reader.mountTurn). */
+  var pendingHtmlByText = {};
+
   function renderPendingSection(snap) {
     pendingSection.classList.toggle("hidden", snap.records.length === 0);
     /* The Ajustes launcher mirrors the count; #pending-empty is the
@@ -4369,6 +4381,30 @@
       row.repeatEl.textContent = "×" + rec.repeat_count;
       row.repeatEl.classList.toggle("hidden", rec.repeat_count <= 1);
       row.textEl.textContent = rec.text;
+      var pendingHtml = typeof rec.text === "string" ? pendingHtmlByText[rec.text] : null;
+      var formattedEl = row.root.querySelector(".pending-formatted");
+      if (pendingHtml) {
+        if (!formattedEl) {
+          formattedEl = document.createElement("div");
+          formattedEl.className = "pending-formatted reader-content";
+          row.root.insertBefore(formattedEl, row.textEl.nextSibling);
+        }
+        if (row.renderedHtml !== pendingHtml) {
+          if (reader.mountTurn(formattedEl, { text: rec.text, html: pendingHtml })) {
+            row.renderedHtml = pendingHtml;
+            row.textEl.classList.add("hidden");
+            formattedEl.classList.remove("hidden");
+          } else {
+            row.renderedHtml = null;
+            formattedEl.remove();
+            row.textEl.classList.remove("hidden");
+          }
+        }
+      } else {
+        row.renderedHtml = null;
+        if (formattedEl) formattedEl.remove();
+        row.textEl.classList.remove("hidden");
+      }
       row.okBtn.disabled = rec.state === "announced";
       pendingListEl.appendChild(row.root);  // document order; a no-op for existing rows
     }
@@ -4475,6 +4511,9 @@
       return;
     }
     if (!ann || ann.type !== "transition") return;
+    if (typeof ann.text === "string" && typeof ann.html === "string" && ann.html) {
+      pendingHtmlByText[ann.text] = ann.html;
+    }
     // VS3.6: the pending ledger records the transition (bookkeeping +
     // recovery only); the announcement itself keeps flowing through
     // the announcer below — this is not a second queue.

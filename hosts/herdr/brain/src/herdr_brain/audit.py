@@ -105,6 +105,9 @@ METADATA_KEYS = frozenset({
     # P132-31 mux CRUD events: ``tab_id`` is only ever audited once the
     # mux resolved the target (never on invalid/not_found/error).
     "tab_id",
+    # P132-04 broadcast events: ``target`` is strictly ``"all"`` or a
+    # validated known roster host name (never unvalidated input).
+    "target",
 })
 
 # A constant, never "⟨n chars⟩". An exact length is itself content — a

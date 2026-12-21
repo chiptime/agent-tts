@@ -15,7 +15,7 @@ import re
 import threading
 
 from ..crew.client import CrewRemoteRefused, CrewUnreachable
-from ..crew.roster import NAME_RE
+from ..crew.roster import NAME_RE, default_self_name
 from ..pairing import ensure_private_dir
 from ..secrets_mask import mask_text
 from .errors import MessageNotFound, StoreError, WalkyRefusal
@@ -124,6 +124,78 @@ class FederatedWalkyService(WalkyService):
 
     def operator_send(self, device, address, body):
         return self._send(None, device, address, body, 0, None)
+
+    def broadcast(self, device, body, target="all"):
+        """Crew-aware broadcast over active agent panes (P132-04, Q21).
+
+        Validates ``body`` and ``target`` before sending anything: on a
+        lead, unknown hosts refuse immediately without touching the wire;
+        on a peer, the read-only ``who`` preflight discovers fleet hosts.
+        Unreachable peers are surfaced in ``unreachable`` and never sent
+        to. Each remote destination goes through :meth:`operator_send`,
+        which masks the payload with ``mask_text`` before crossing the
+        wire.
+        """
+        roster = self._roster()
+        if roster is None or not roster.has_crew:
+            local_hosts = (default_self_name(),)
+            if roster is not None and roster.self_name:
+                local_hosts = (*local_hosts, roster.self_name)
+            return self._broadcast_solo(device, body, target, local_hosts)
+        self._validate_broadcast_body(body)
+        if target is None:
+            scope = "all"
+        elif not isinstance(target, str):
+            raise WalkyRefusal("unknown broadcast target; nothing was sent")
+        else:
+            scope = target.strip() or "all"
+
+        if scope != "all" and roster.role == "lead":
+            known = {roster.self_name, *roster.peers}
+            if scope not in known:
+                raise WalkyRefusal("unknown broadcast target; nothing was sent")
+
+        tagged = [(roster.self_name, r) for r in WalkyService.who(self)]
+        unreachable = []
+        observed_hosts = {roster.self_name}
+        if roster.role == "lead":
+            observed_hosts.update(roster.peers)
+        else:
+            observed_hosts.add(roster.lead_name)
+
+        targets = [roster.lead_name] if roster.role == "peer" else list(roster.peers)
+        for host in targets:
+            try:
+                response = self._client(host).message("who", {"fleet": roster.role == "peer"})
+                for raw in response["rows"]:
+                    row_host = raw.get("host")
+                    if row_host == roster.self_name:
+                        continue
+                    row = WhoRow(**{k: v for k, v in raw.items() if k != "host"})
+                    if isinstance(row_host, str) and row_host:
+                        observed_hosts.add(row_host)
+                    if row.status == "unreachable" or not row.address or row.address == "-":
+                        if isinstance(row_host, str) and row_host:
+                            if row_host not in unreachable:
+                                unreachable.append(row_host)
+                        elif host not in unreachable:
+                            unreachable.append(host)
+                        continue
+                    tagged.append((row_host or host, row))
+            except (CrewUnreachable, CrewRemoteRefused, WalkyRefusal, KeyError, TypeError):
+                if host not in unreachable:
+                    unreachable.append(host)
+
+        if scope != "all" and scope not in observed_hosts:
+            raise WalkyRefusal("unknown broadcast target; nothing was sent")
+
+        if scope == "all":
+            destinations = [(h, r.address) for h, r in tagged]
+            unreachable_out = unreachable
+        else:
+            destinations = [(h, r.address) for h, r in tagged if h == scope]
+            unreachable_out = [scope] if scope in unreachable else []
+        return self._run_broadcast(device, body, scope, destinations, unreachable=unreachable_out)
 
     def reply(self, sender, in_reply_to, body):
         parent = self._get(in_reply_to)

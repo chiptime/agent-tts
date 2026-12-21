@@ -62,14 +62,13 @@ from .tts import ReaderError, render_html
 logger = logging.getLogger("herdr_brain.reader")
 
 READER_NAMESPACE = "herdr-brain/reader"
-# Profile 2 (bumped from 1): the sentence-anchor renderer fix
-# (reader_pipeline coverage largest-overlap, glance-sentence-replay
-# GSR-06/07) is a renderer upgrade, so v1-prefixed envelopes holding the
-# defective sentence map must be orphaned rather than served. Cache
-# schema and sidecar contract stay reader-pipeline/anchors@1; only the
-# namespace changes. See the RELEASE STEP note above and
-# odd/tasks/glance-sentence-replay.md (GSR-08).
-READER_PROFILE_VERSION = "2"  # bump to invalidate the whole cache namespace
+# Profile 3 (bumped from 2): block-level inline Markdown tokenization across
+# sentence boundaries + code-span protection + multiline blockquote + h5/h6
+# + strikethrough/underscore emphasis in reader_pipeline.py. Cache schema
+# and sidecar contract stay reader-pipeline/anchors@1; only the namespace
+# changes so stale v2 envelopes with broken cross-sentence inline markers
+# are orphaned and re-rendered cleanly. See the RELEASE STEP note above.
+READER_PROFILE_VERSION = "3"  # bump to invalidate the whole cache namespace
 READER_LANG = "es"
 READER_MAX_CHARS = "0"
 READER_SUMMARIZE = "false"

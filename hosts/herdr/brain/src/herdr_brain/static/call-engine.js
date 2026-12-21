@@ -1147,7 +1147,9 @@
           undefined, null, item.announcement.html, undefined, announceToastGroup(announcePlain));
       }
       /* FR13: distinct anuncio bubble in the call + toast above drawer. */
-      if (inCall && !item.announcementShown) addAnnouncementTurn(item.announcement.label, item.announcement.text);
+      if (inCall && !item.announcementShown) {
+        addAnnouncementTurn(item.announcement.label, item.announcement.text, item.announcement.html);
+      }
       item.announcementShown = true;
     }
     if (inCall) {

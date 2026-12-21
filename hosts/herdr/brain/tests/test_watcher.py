@@ -339,3 +339,63 @@ class TestCleanup:
 
         assert not old.exists()
         assert chat.exists()  # chat audio is never touched
+
+
+class TestAnnouncementHtml:
+    def test_attaches_rendered_html_when_renderer_succeeds(
+        self, settings, make_stub, monkeypatch
+    ):
+        from herdr_brain.transcripts import Turn
+
+        monkeypatch.setattr(
+            "herdr_brain.watcher.read_turns",
+            lambda agent, sid, n: [Turn("assistant", "**Resumen:** listo y `ok`.")],
+        )
+        stub = make_stub(agents=[make_agent(status="working")])
+        rendered_inputs = []
+
+        def fake_html(text: str) -> str:
+            rendered_inputs.append(text)
+            return "<p><strong>Resumen:</strong> listo y <code>ok</code>.</p>"
+
+        watcher = AgentWatcher(
+            settings,
+            herdr=stub,
+            tts_renderer=fake_tts(),
+            clock=FakeClock(),
+            html_renderer=fake_html,
+        )
+        watcher.poll_once()
+        stub._agents = [make_agent(status="done")]
+        produced = watcher.poll_once()
+        assert len(produced) == 1
+        assert rendered_inputs == [produced[0]["text"]]
+        assert produced[0]["html"] == "<p><strong>Resumen:</strong> listo y <code>ok</code>.</p>"
+
+    def test_html_renderer_failure_degrades_fail_soft(
+        self, settings, make_stub, monkeypatch
+    ):
+        from herdr_brain.transcripts import Turn
+
+        monkeypatch.setattr(
+            "herdr_brain.watcher.read_turns",
+            lambda agent, sid, n: [Turn("assistant", "**Resumen:** listo.")],
+        )
+        stub = make_stub(agents=[make_agent(status="working")])
+
+        def broken_html(text: str) -> str:
+            raise RuntimeError("renderer down")
+
+        watcher = AgentWatcher(
+            settings,
+            herdr=stub,
+            tts_renderer=fake_tts(),
+            clock=FakeClock(),
+            html_renderer=broken_html,
+        )
+        watcher.poll_once()
+        stub._agents = [make_agent(status="done")]
+        produced = watcher.poll_once()
+        assert len(produced) == 1
+        assert "html" not in produced[0]
+        assert "**Resumen:**" in produced[0]["text"]

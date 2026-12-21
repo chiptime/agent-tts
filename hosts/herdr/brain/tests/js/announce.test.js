@@ -254,32 +254,39 @@ test("in call without audio_url: timed text toast as today", () => {
   assert.equal(calls.toast[0].durationMs, 6000);
 });
 
-/* ---- toast html parity with today's app.js (T2 preservation) ----
- * openEvents today shows the muted and text-only toasts as PLAIN
- * (text, ms) calls — no kind, no html mount. Only the playback toast
- * (pumpAudio) and the new persistent blocked toast carry announcement
- * html. The module must match those shapes exactly so wiring the
- * transition branch through it changes nothing observable. */
+/* ---- toast html forwarding on timed toasts ----
+ * When the server renders markdown HTML onto an announcement, muted and
+ * text-only toasts forward it through the safe toast mount (kind: null,
+ * html: announcement.html). Without announcement.html they keep the exact
+ * plain 2-arg call (text, durationMs). */
 
-test("muted and text-only toasts stay plain: no kind, no html mount", () => {
+test("muted and text-only toasts forward announcement html when present, else stay plain", () => {
   let mutedNow = true;                          // module captures the fn: flip via closure
   const { deps, calls } = fakes({ isMuted: () => mutedNow });
   const a = createAnnouncer(deps);
-  const mutedAnn = ann();
-  mutedAnn.html = "<p>ha terminado</p>";
-  a.handle(mutedAnn);
+  const mutedPlain = ann();
+  a.handle(mutedPlain);
   assert.equal(calls.toast[0].text, "🔇 opencode dotfiles: ha terminado");
   assert.equal(calls.toast[0].durationMs, 6000);
-  assert.equal(calls.toast[0].kind, undefined);   // exactly today's 2-arg call
+  assert.equal(calls.toast[0].kind, undefined);
   assert.equal(calls.toast[0].html, undefined);
+
+  const mutedAnn = ann();
+  mutedAnn.html = "<p><strong>ha terminado</strong></p>";
+  a.handle(mutedAnn);
+  assert.equal(calls.toast[1].text, "🔇 opencode dotfiles: ha terminado");
+  assert.equal(calls.toast[1].durationMs, 6000);
+  assert.equal(calls.toast[1].kind, null);
+  assert.equal(calls.toast[1].html, "<p><strong>ha terminado</strong></p>");
+
   mutedNow = false;                               // text-only path: unmuted
   const textOnly = { label: "opencode dotfiles", text: "necesita tu atención",
-                     html: "<p>atención</p>" };
+                     html: "<p><strong>atención</strong></p>" };
   a.handle(textOnly);
-  assert.equal(calls.toast[1].text, "🔊 opencode dotfiles: necesita tu atención");
-  assert.equal(calls.toast[1].durationMs, 6000);
-  assert.equal(calls.toast[1].kind, undefined);
-  assert.equal(calls.toast[1].html, undefined);
+  assert.equal(calls.toast[2].text, "🔊 opencode dotfiles: necesita tu atención");
+  assert.equal(calls.toast[2].durationMs, 6000);
+  assert.equal(calls.toast[2].kind, null);
+  assert.equal(calls.toast[2].html, "<p><strong>atención</strong></p>");
 });
 
 test("the persistent blocked toast carries announcement html like pumpAudio", () => {

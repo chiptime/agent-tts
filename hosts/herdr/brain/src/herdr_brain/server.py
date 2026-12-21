@@ -2283,12 +2283,17 @@ def create_app(
         tools.attach_hook_broker(hook_broker_)
 
     if watcher is None:
+        def _render_announcement_html(text: str) -> Optional[str]:
+            pair = reader_cache.render_turn(text)
+            return pair[0] if pair else None
+
         watcher = AgentWatcher(
             cfg,
             tts_renderer=synth,
             notifier=herd_notifier,
             locale_provider=locale_provider_from(call_context_store),
             send_tracker=send_tracker,
+            html_renderer=_render_announcement_html,
         )
         watcher.start()
 
@@ -6137,6 +6142,64 @@ def create_app(
             "state": message.state,
             "reason": message.reason,
         }
+
+    @app.post("/msg/broadcast")
+    async def msg_broadcast(request: Request) -> dict:
+        """Broadcast one operator message to active agent panes (P132-04).
+
+        Manual JSON validation (C5) ensures malformed payloads, blank
+        bodies, or oversized strings never echo ``detail[0].input`` on
+        422. Offloads the synchronous walky fan-out via
+        ``asyncio.to_thread`` (C8) so the event loop never stalls.
+        """
+        if msg_service_ is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Los mensajes del brain no están disponibles: el registro "
+                    "de mensajes está dañado (revisa el arranque)."
+                ),
+            )
+        try:
+            payload = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            raise HTTPException(
+                status_code=422, detail="invalid JSON body"
+            ) from None
+        if not isinstance(payload, dict):
+            raise HTTPException(
+                status_code=422, detail="body must be a JSON object"
+            )
+        if set(payload) - {"body", "target"}:
+            raise HTTPException(
+                status_code=422, detail="unsupported fields in request body"
+            )
+        text = payload.get("body")
+        if not isinstance(text, str) or not text.strip():
+            raise HTTPException(
+                status_code=422, detail="refusing to send an empty message"
+            )
+        raw_target = payload.get("target", "all")
+        if raw_target is not None and not isinstance(raw_target, str):
+            raise HTTPException(
+                status_code=422, detail="unknown broadcast target; nothing was sent"
+            )
+        device = audit_device(request) or "pwa"
+        try:
+            return await asyncio.to_thread(
+                msg_service_.broadcast,
+                device,
+                text,
+                "all" if raw_target is None else raw_target,
+            )
+        except WalkyRefusal as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except MsgStoreError as exc:
+            logger.error("msg broadcast refused: %s", exc)
+            raise HTTPException(
+                status_code=500,
+                detail="El registro de mensajes del brain está dañado.",
+            ) from exc
 
     @app.get("/msg/inbox")
     def msg_inbox(

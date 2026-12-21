@@ -8,13 +8,17 @@ set -euo pipefail
 # and bin/herdr-brain; $1 parameterizes the launcher, and each entry point
 # calls only the resolvers it needs.
 herdr_resolve_root() { # $1 = launcher basename -> installation root
-  # HERDR_PLUGIN_ROOT wins; else ascend from this script's own resolved
-  # directory (symlinks resolved), up to 6 levels, taking the first
-  # directory whose bin/$1 exists.
+  # HERDR_PLUGIN_ROOT wins unless it points at a DIFFERENT plugin's
+  # checkout (has bin/ without bin/$1, e.g. herdr-brain invoking
+  # herdr-tts); else ascend from this script's own resolved directory
+  # (symlinks resolved), up to 6 levels, taking the first directory
+  # whose bin/$1 exists.
   local d i
   if [[ -n "${HERDR_PLUGIN_ROOT:-}" ]]; then
-    printf '%s\n' "$HERDR_PLUGIN_ROOT"
-    return 0
+    if [[ ! -d "${HERDR_PLUGIN_ROOT}/bin" || -f "${HERDR_PLUGIN_ROOT}/bin/$1" ]]; then
+      printf '%s\n' "$HERDR_PLUGIN_ROOT"
+      return 0
+    fi
   fi
   d="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
   for i in 1 2 3 4 5 6; do
