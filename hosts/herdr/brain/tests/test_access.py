@@ -310,3 +310,33 @@ def test_pane_pins_follow_the_write_matrix():
     assert access.classify("POST", "/pane/upload") == "write"
     assert access.classify("POST", "/pane/reply") == "write"
     assert access.is_device_exempt("GET", "/pane/w1:p9") is True
+
+
+def test_crew_status_is_a_device_gated_read_like_herd():
+    """P132-09b S4: the crew census is a plain read — never a write, never
+    device-exempt — so once pairing is enforced it demands the device
+    credential exactly like ``/herd``; look-alikes earn no exemption."""
+    for path in ("/crew/status", "/herd"):
+        assert access.classify("GET", path) == "read"
+        assert access.is_device_exempt("GET", path) is False
+    for path in ("/crew/status/", "/crew/status.js", "/crew/statusx", "/crew/v1/herd"):
+        assert access.is_device_exempt("GET", path) is False
+    assert access.classify("POST", "/crew/status") == "read"  # no write rule: the route 405s
+    cfg = gate_settings()
+
+    class EnforcedStore:
+        def enforced(self):
+            return True
+
+        def resolve_status(self, token):
+            return "invalid", None
+
+        def peek(self, token):
+            return None
+
+        def resolve(self, token):
+            return None
+
+    herd = access.guard({"host": "127.0.0.1"}, "GET", "/herd", cfg, EnforcedStore())
+    census = access.guard({"host": "127.0.0.1"}, "GET", "/crew/status", cfg, EnforcedStore())
+    assert census == herd == (None, "dispositivo no emparejado")
