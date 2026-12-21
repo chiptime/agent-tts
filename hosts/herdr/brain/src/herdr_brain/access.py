@@ -241,6 +241,14 @@ _WRITE_RULES = (
     # dir for an agent to read — a persisted write behind the same
     # Origin + device gate and audit line as the replies it accompanies.
     ("POST", re.compile(r"^/pane/upload$")),
+    # P132-46b: pinning and unpinning a message mutates the persisted
+    # per-session pins file — writes behind the same Origin + device
+    # gate and audit line as the other pane writes. GET
+    # /pane/<id>/pins stays a read (masked text, device-gated once
+    # pairing is enforced, never exempt). One path segment for the pane
+    # and one for the pin: nested look-alikes keep reading as reads.
+    ("POST", re.compile(r"^/pane/[^/]+/pins$")),
+    ("DELETE", re.compile(r"^/pane/[^/]+/pins/[^/]+$")),
     ("POST", re.compile(r"^/approval/[^/]+/(approve|reject|resolve)$")),
     ("PATCH", re.compile(r"^/approval/[^/]+$")),
     ("POST", re.compile(r"^/devices/revoke$")),

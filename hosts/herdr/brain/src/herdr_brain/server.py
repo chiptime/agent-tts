@@ -57,6 +57,7 @@ from .approval_lexicon import (
 )
 from . import access as access_module
 from . import session_launcher
+from . import pins_store as pins_store_module
 from . import uploads as uploads_module
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -96,7 +97,7 @@ from .pairing import (
 )
 from .reader import ReaderCache, turn_id
 from .sdk import register_sdk_surface
-from .secrets_mask import mask_text
+from .secrets_mask import mask_text, masking_enabled
 from .send_tracking import TRACKED_OUTCOMES, SendTracker
 from .send_receipts import SendReceiptStore
 from .sent_log import ID_PATTERN, SentLog, SentLogError
@@ -798,6 +799,134 @@ class WorkspaceExistRequest(BaseModel):
     ``MAX_EXIST_PATHS`` is refused with HTTP 400 by the route."""
 
     paths: List[str]
+
+
+#: Longest pin text the route will even read (the store keeps 20,000 of
+#: it, masked first). Anything above is a request-size refusal — the
+#: masking pass must not run over an unbounded body.
+MAX_PIN_REQUEST_CHARS = 200_000
+
+#: A pin id the route accepts in its path: the store's minted ids are
+#: url-safe base64, so nothing else can name a pin (and nothing but
+#: that shape ever reaches the audit line).
+PIN_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+
+
+# ── pins text guard (P132-46b) ───────────────────────────────────────────────
+# An OVER-REDACTION scoped to pins by operator decision, run on the
+# request text BEFORE the store masks and truncates it (mask-before-
+# truncate and the 20,000-char cap are the store's and stay as they are).
+# It does two things the shared masker (secrets_mask.py, not edited here)
+# does not do for a pin:
+#
+# 1. An INCOMPLETE private-key fence is hidden from the fence to the end
+#    of the text, prose included. The masker only masks a fence it can
+#    close, so a BEGIN without a matching END would otherwise be stored
+#    and answered raw. Complete blocks become the masker's own
+#    ``[masked:private-key]``; the scan is linear (no lazy ``[\s\S]*?``
+#    retried per BEGIN, which is what made repeated fences quadratic).
+# 2. A delimiter-free run longer than ``PIN_RUN_MAX`` that names a secret
+#    is replaced whole. The masker re-reads such a run once per key it
+#    finds inside it (quadratic: 200k of ``password=`` took 16 s); with
+#    runs capped at ``PIN_RUN_MAX`` the work per run is bounded, so it is
+#    bounded in total. This bounds the SHAPES measured in
+#    tests/test_pins_routes.py, not every possible input, and it claims
+#    no completeness: it is not a secret detector.
+#
+# The run delimiters and the secret words mirror the masker's
+# ``_VALUE_RE`` class and key names; tests fail if they drift apart.
+#
+# The operator's masking switch (``HERDR_BRAIN_SECRET_MASKING=off``) is
+# honoured, with ONE floor: an INCOMPLETE private-key fence is hidden
+# even with masking off (operator-authorised, fail-closed). Everything
+# else follows the masker: with the switch off a complete block and a
+# long run are left exactly as the 46a store keeps them (raw). The switch
+# is read per call, like the masker's own.
+#
+# ``item_id`` and ``ts`` are NOT guarded: the 46a store keeps them as
+# given (the reader's turn id and an ISO time) and only the pin ``text``
+# is masked; the route does not validate their shape either.
+
+#: Longest delimiter-free run kept when it names a secret.
+PIN_RUN_MAX = 1024
+PIN_PEM_PLACEHOLDER = "[masked:private-key]"
+PIN_RUN_PLACEHOLDER = "[masked:long-token]"
+
+#: A character of an unquoted value run: the masker's own ``_VALUE_RE``.
+_PIN_RUN_CLASS = r"[^\s" + '"' + "'(){}" + r"\[\];,<>&|]"
+#: Run start (previous char is a delimiter or the start) + more than
+#: PIN_RUN_MAX run characters. Anchoring the start keeps the scan linear.
+_PIN_LONG_RUN = re.compile(
+    rf"(?<!{_PIN_RUN_CLASS}){_PIN_RUN_CLASS}{{{PIN_RUN_MAX + 1},}}"
+)
+#: Over-approximation of the key names the masker treats as secrets
+#: (``_SECRET_KEY_SEGMENTS`` and ``_SECRET_KEY_COMPOUNDS``).
+_PIN_SECRET_WORD = re.compile(
+    r"pass(?:word|wd)|secret|token"
+    r"|api[^A-Za-z0-9]*key|private[^A-Za-z0-9]*key|access[^A-Za-z0-9]*key",
+    re.IGNORECASE,
+)
+#: Any private-key BEGIN fence, loosely (no closing dashes needed), and
+#: the exact END fence the masker needs to close a block.
+_PIN_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY")
+_PIN_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+
+
+def _scrub_pin_pem(text: str, hide_complete: bool) -> str:
+    """Hides incomplete fences always; complete blocks only when
+    ``hide_complete`` (masking on) — otherwise they stay as the masker
+    leaves them."""
+    if "-----BEGIN " not in text:
+        return text
+    out: List[str] = []
+    pos = 0
+    while True:
+        begin = _PIN_PEM_BEGIN.search(text, pos)
+        if begin is None:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:begin.start()])
+        end = _PIN_PEM_END.search(text, begin.end())
+        if end is None:
+            out.append(PIN_PEM_PLACEHOLDER)  # incomplete: hidden to the end
+            break
+        out.append(PIN_PEM_PLACEHOLDER if hide_complete else text[begin.start():end.end()])
+        pos = end.end()
+    return "".join(out)
+
+
+def _redact_pin_long_runs(text: str) -> str:
+    return _PIN_LONG_RUN.sub(
+        lambda m: PIN_RUN_PLACEHOLDER if _PIN_SECRET_WORD.search(m.group()) else m.group(),
+        text,
+    )
+
+
+def scrub_pin_text(text: str) -> str:
+    """The pins guard. Masking on: private-key fences (complete and
+    incomplete), then long secret-bearing runs. Masking off: only the
+    incomplete-fence floor. Pure, linear, idempotent per mode."""
+    enabled = masking_enabled()
+    text = _scrub_pin_pem(text, hide_complete=enabled)
+    return _redact_pin_long_runs(text) if enabled else text
+
+
+class PinCreateRequest(BaseModel):
+    """POST /pane/{pane_id}/pins body (P132-46b): a COPY of one block of
+    the conversation. ``item_id`` is the reader's stable turn id; the
+    text is masked and truncated by the store, not here."""
+
+    item_id: str = Field(min_length=1, max_length=256)
+    kind: str
+    text: str = Field(max_length=MAX_PIN_REQUEST_CHARS)
+    ts: Optional[str] = Field(default=None, max_length=64)
+
+    @field_validator("kind")
+    @classmethod
+    def _known_kind(cls, value: str) -> str:
+        if value not in pins_store_module.VALID_PIN_KINDS:
+            raise ValueError("not a pin kind")
+        return value
 
 
 class PaneReplyRequest(BaseModel):
@@ -1803,6 +1932,10 @@ def create_app(
     # lines to panes, masked before persisting (C1), 7-day retention,
     # its own wipe. Lazy like the audit log: boot touches no disk.
     sent_log = SentLog(cfg.state_dir / "sent.jsonl")
+
+    # P132-46b: the persistent per-session pins (pins_store.py), bound to
+    # THIS app's state dir. Lazy: nothing is read or created at boot.
+    pin_store = pins_store_module.PinsStore(cfg.state_dir / "pins")
 
     # The verbal dialog tools share the same trail (T3/S3): the voice
     # answer_dialog records its own line per verified-live-dialog call.
@@ -5071,6 +5204,180 @@ def create_app(
             "sha256_prefix": saved.sha256_prefix,
             "created_at": saved.created_at,
         }
+
+    # ── /pane/{pane_id}/pins (P132-46b) ──────────────────────────────────
+    # The HTTP wiring of pins_store.py. The store keys pins on the SESSION
+    # (they outlive the pane, a restart and the journal's paging), so every
+    # verb first resolves the pane to its session; the store decides what
+    # a pin is (mask → truncate → cap) and this layer maps its typed
+    # refusals onto honest statuses and audits each mutation with
+    # metadata only — never the pinned text, never the item id.
+    app.state.pins_store = pin_store
+
+    class _PinRefusal(Exception):
+        """A refusal with its audit outcome: (status, outcome, detail)."""
+
+        def __init__(self, status: int, outcome: str, detail: str) -> None:
+            super().__init__(outcome)
+            self.status = status
+            self.outcome = outcome
+            self.detail = detail
+
+    def _pin_session_key(pane_id: str) -> str:
+        """The session key a local pane's pins live under, or a typed
+        refusal. Blocking (pane lookup): callers are sync handlers."""
+        try:
+            peer = crew_remote_peer(pane_id)
+        except HTTPException as exc:
+            raise _PinRefusal(exc.status_code, "unknown_pane", str(exc.detail)) from None
+        if peer is not None:
+            raise _PinRefusal(
+                422,
+                "remote_pane",
+                "Los pins de paneles de otro host del crew no están soportados.",
+            )
+        pane_lookup = getattr(tools, "pane_info", None)
+        known = pane_lookup(pane_id) if pane_lookup else None
+        if known is None:
+            raise _PinRefusal(404, "unknown_pane", "Panel no encontrado.")
+        session_id = known.get("session_id")
+        if (
+            not isinstance(session_id, str)
+            or pins_store_module.SESSION_KEY_RE.fullmatch(session_id) is None
+        ):
+            raise _PinRefusal(
+                409,
+                "no_session",
+                "El panel no tiene una sesión identificada; no se puede fijar.",
+            )
+        return session_id
+
+    #: Refusals raised before the pane resolved to a local herdr pane: the
+    #: id is whatever the client typed, so the trail omits it (the 48b
+    #: pattern, d55b6efb). Resolved panes keep pane_id and session_id.
+    unresolved_pin_outcomes = ("unknown_pane", "remote_pane")
+
+    def _pin_audit(
+        action: str,
+        pane_id: str,
+        device: Optional[str],
+        detail: dict,
+        session_id: Optional[str] = None,
+    ) -> None:
+        resolved = detail.get("outcome") not in unresolved_pin_outcomes
+        audit_log.record({
+            "action": action,
+            "pane_id": pane_id if resolved else None,
+            "session_id": session_id,
+            "device": device,
+            "detail": detail,
+        })
+
+    @app.get("/pane/{pane_id}/pins")
+    def pane_pins_list(
+        pane_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
+    ) -> dict:
+        """The pane's SESSION pins, newest first (already masked on
+        disk). A READ behind the ordinary device gate; a corrupt pins
+        file lists as empty and is not touched."""
+        try:
+            session_key = _pin_session_key(pane_id)
+        except _PinRefusal as refusal:
+            raise HTTPException(status_code=refusal.status, detail=refusal.detail) from None
+        return {
+            "pins": pin_store.list_pins(session_key),
+            "max_pins": pins_store_module.MAX_PINS,
+        }
+
+    @app.post("/pane/{pane_id}/pins")
+    def pane_pin_add(
+        body: PinCreateRequest,
+        request: Request,
+        pane_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
+    ) -> dict:
+        """Keeps a COPY of one block under the pane's session. Pinning an
+        already-pinned item answers the existing pin; the 101st pin is a
+        409 refusal (never a silent drop); a failed write is a 500 with
+        memory untouched. Every attempt leaves one ``pin.add`` line with
+        the kind and outcome only."""
+        device = audit_device(request)
+        detail: dict = {"kind": body.kind}
+        session_key: Optional[str] = None
+        try:
+            session_key = _pin_session_key(pane_id)
+            already = any(
+                pin["item_id"] == body.item_id for pin in pin_store.list_pins(session_key)
+            )
+            try:
+                pin = pin_store.add_pin(
+                    session_key,
+                    body.item_id,
+                    body.kind,
+                    # Over-redaction BEFORE the store's mask → truncate,
+                    # and before its lock (bounded work, no raw fence).
+                    scrub_pin_text(body.text),
+                    ts=body.ts,
+                )
+            except pins_store_module.PinStoreLimitError:
+                raise _PinRefusal(
+                    409,
+                    "limit",
+                    f"Esta sesión ya tiene el máximo de pins ({pins_store_module.MAX_PINS}); "
+                    "desfija alguno antes.",
+                ) from None
+            except pins_store_module.PinStoreWriteError:
+                raise _PinRefusal(500, "error", "No se pudo guardar el pin.") from None
+            except pins_store_module.PinStoreError:
+                raise _PinRefusal(422, "invalid", "Pin no válido.") from None
+        except _PinRefusal as refusal:
+            _pin_audit(
+                "pin.add", pane_id, device, {"outcome": refusal.outcome, **detail}, session_key
+            )
+            raise HTTPException(status_code=refusal.status, detail=refusal.detail) from None
+        _pin_audit(
+            "pin.add",
+            pane_id,
+            device,
+            {"outcome": "exists" if already else "added", **detail, "pin_id": pin["id"]},
+            session_key,
+        )
+        return {"pin": pin}
+
+    @app.delete("/pane/{pane_id}/pins/{pin_id}")
+    def pane_pin_remove(
+        request: Request,
+        pane_id: str = PathParam(max_length=MAX_SESSION_ID_CHARS),
+        pin_id: str = PathParam(pattern=PIN_ID_PATTERN),
+    ) -> dict:
+        """Unpins one pin of the pane's session. Idempotent: an absent
+        pin answers 200 ``removed: false``. One ``pin.remove`` line."""
+        device = audit_device(request)
+        session_key: Optional[str] = None
+        try:
+            session_key = _pin_session_key(pane_id)
+            try:
+                removed = pin_store.delete_pin(session_key, pin_id)
+            except pins_store_module.PinStoreWriteError:
+                raise _PinRefusal(500, "error", "No se pudo quitar el pin.") from None
+            except pins_store_module.PinStoreError:
+                raise _PinRefusal(422, "invalid", "Pin no válido.") from None
+        except _PinRefusal as refusal:
+            _pin_audit(
+                "pin.remove",
+                pane_id,
+                device,
+                {"outcome": refusal.outcome, "pin_id": pin_id},
+                session_key,
+            )
+            raise HTTPException(status_code=refusal.status, detail=refusal.detail) from None
+        _pin_audit(
+            "pin.remove",
+            pane_id,
+            device,
+            {"outcome": "removed" if removed else "absent", "pin_id": pin_id},
+            session_key,
+        )
+        return {"ok": True, "removed": removed}
 
     @app.post("/pane/keys")
     def pane_keys(request: Request, body: PaneKeysRequest) -> dict:

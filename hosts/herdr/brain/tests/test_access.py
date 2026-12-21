@@ -280,3 +280,33 @@ def test_subagent_routes_are_device_gated_reads(path):
 def test_the_plain_history_read_keeps_its_classification():
     assert access.classify("GET", "/history") == "read"
     assert access.is_device_exempt("GET", "/history") is False
+
+
+def test_pane_pins_follow_the_write_matrix():
+    """P132-46b: pinning and unpinning mutate persisted per-session state —
+    write gate (Origin + device), never device-exempt. Only POST on
+    ``/pane/<id>/pins`` and DELETE on ``/pane/<id>/pins/<pin>``: the list
+    read, look-alikes and nested paths keep their classification."""
+    assert access.classify("POST", "/pane/w1:p9/pins") == "write"
+    assert access.classify("DELETE", "/pane/w1:p9/pins/abc_-123") == "write"
+    assert access.classify("GET", "/pane/w1:p9/pins") == "read"
+    assert access.classify("GET", "/pane/w1:p9/pins/abc") == "read"
+    assert access.classify("POST", "/pane/w1:p9/pins/abc") == "read"
+    assert access.classify("DELETE", "/pane/w1:p9/pins") == "read"
+    assert access.classify("POST", "/pane/w1:p9/pinsx") == "read"
+    assert access.classify("POST", "/pane/w1:p9/pins/abc/extra") == "read"
+    assert access.classify("POST", "/pane//pins") == "read"
+    for method, path in (
+        ("POST", "/pane/w1:p9/pins"),
+        ("DELETE", "/pane/w1:p9/pins/abc"),
+        ("GET", "/pane/w1:p9/pins"),
+    ):
+        assert access.is_device_exempt(method, path) is False
+    cfg = gate_settings()
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net"}, "write", cfg
+    ) == access.ORIGIN_REQUIRED
+    # the neighbours the new rules must not disturb
+    assert access.classify("POST", "/pane/upload") == "write"
+    assert access.classify("POST", "/pane/reply") == "write"
+    assert access.is_device_exempt("GET", "/pane/w1:p9") is True
