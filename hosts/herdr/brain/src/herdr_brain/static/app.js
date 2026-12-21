@@ -564,7 +564,13 @@
       setCallsSheet(false);
       try { callsOpenBtn.focus({ preventScroll: true }); } catch (err) { /* no focus API */ }
     }
-    if (walkyUI && walkyUI.isOpen() && !st.herdrWalkySheet) walkyUI.closeFromHistory();
+    if (walkyUI && walkyUI.isBroadcastOpen && walkyUI.isBroadcastOpen() && !st.herdrWalkyBroadcast) {
+      walkyUI.closeBroadcastFromHistory();
+    }
+    if (walkyUI && walkyUI.isOpen() && !st.herdrWalkySheet && !st.herdrWalkyBroadcast &&
+        !(walkyUI.isBroadcastOpen && walkyUI.isBroadcastOpen())) {
+      walkyUI.closeFromHistory();
+    }
     if (sentUI && sentUI.isOpen() && !st.herdrSentSheet) sentUI.closeFromHistory();
     if (paneActionsUI && paneActionsUI.isOpen() && !st.herdrPaneActionsSheet) paneActionsUI.closeFromHistory();
     if (CallEngineUI.drawerOpenGet() && !st.herdrDrawer && !st.herdrConvSheet && !st.herdrSettings && !st.herdrCallsSheet) {
@@ -656,6 +662,7 @@
      * exits zen. */
     if (event.key !== "Escape") return;
     if (paneActionsUI && paneActionsUI.isOpen()) { paneActionsUI.close(); return; }
+    if (walkyUI && walkyUI.isBroadcastOpen && walkyUI.isBroadcastOpen()) { walkyUI.closeBroadcast(); return; }
     if (walkyUI && walkyUI.isOpen()) { walkyUI.close(); return; }
     if (sentUI && sentUI.isOpen()) { sentUI.escape(); return; }
     if (newSheetOpen) { closeNewSheet(); return; }

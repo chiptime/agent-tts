@@ -147,6 +147,123 @@
     });
   }
 
+  /* ---- broadcast pure helpers (P132-05) -------------------------------- */
+
+  function isUnreachableWhoRow(row) {
+    if (!row || typeof row !== "object") return true;
+    var addr = typeof row.address === "string" ? row.address.trim() : "";
+    return !addr || addr === "-" || row.status === "unreachable";
+  }
+
+  function whoHostOf(row) {
+    var addr = row && typeof row.address === "string" ? row.address.trim() : "";
+    var slash = addr.indexOf("/");
+    if (slash > 0) return addr.slice(0, slash);
+    return null;
+  }
+
+  function unreachableLabelOf(row) {
+    var host = whoHostOf(row);
+    if (host) return host;
+    if (row && typeof row.label === "string" && row.label.trim()) return row.label.trim();
+    return "unreachable";
+  }
+
+  function parseWho(rows) {
+    var list = Array.isArray(rows) ? rows : [];
+    var reachable = [];
+    var hostSeen = {};
+    var hosts = [];
+    var hasLocal = false;
+    var unreachSeen = {};
+    var unreachable = [];
+
+    for (var i = 0; i < list.length; i++) {
+      var row = list[i];
+      if (!row || typeof row !== "object") continue;
+      if (isUnreachableWhoRow(row)) {
+        var label = unreachableLabelOf(row);
+        if (!Object.prototype.hasOwnProperty.call(unreachSeen, label)) {
+          unreachSeen[label] = true;
+          unreachable.push(label);
+        }
+        continue;
+      }
+      var host = whoHostOf(row);
+      if (host) {
+        if (!Object.prototype.hasOwnProperty.call(hostSeen, host)) {
+          hostSeen[host] = true;
+          hosts.push(host);
+        }
+      } else {
+        hasLocal = true;
+      }
+      reachable.push({ row: row, host: host });
+    }
+    return {
+      reachable: reachable,
+      hosts: hosts,
+      hasLocal: hasLocal,
+      unreachable: unreachable,
+    };
+  }
+
+  function broadcastSummary(rows, target) {
+    var parsed = parseWho(rows);
+    var scope = typeof target === "string" && target.trim() ? target.trim() : "all";
+    var matching = scope === "all"
+      ? parsed.reachable
+      : parsed.reachable.filter(function (entry) { return entry.host === scope; });
+    var machines = 0;
+    var seenHosts = {};
+    var countedLocal = false;
+    for (var i = 0; i < matching.length; i++) {
+      var h = matching[i].host;
+      if (h) {
+        if (!Object.prototype.hasOwnProperty.call(seenHosts, h)) {
+          seenHosts[h] = true;
+          machines += 1;
+        }
+      } else if (!countedLocal) {
+        countedLocal = true;
+        machines += 1;
+      }
+    }
+    var unreachable = scope === "all"
+      ? parsed.unreachable
+      : parsed.unreachable.filter(function (label) {
+        return label === scope || label.indexOf("[" + scope + "]") === 0;
+      });
+    return {
+      target: scope,
+      agents: matching.length,
+      machines: machines,
+      unreachable: unreachable,
+    };
+  }
+
+  function broadcastAgentsLabel(count, t) {
+    return count === 1 ? t("walky.bcast_agent_one") : t("walky.bcast_agent_many", { n: count });
+  }
+
+  function broadcastMachinesLabel(count, t) {
+    return count === 1 ? t("walky.bcast_machine_one") : t("walky.bcast_machine_many", { n: count });
+  }
+
+  function broadcastCountQuestion(summary, t) {
+    var agents = summary ? Number(summary.agents) || 0 : 0;
+    var machines = summary ? Number(summary.machines) || 0 : 0;
+    return t("walky.bcast_confirm_question", {
+      agents: broadcastAgentsLabel(agents, t),
+      machines: broadcastMachinesLabel(machines, t),
+    });
+  }
+
+  function broadcastCanSend(text, agentCount) {
+    var body = typeof text === "string" ? text.trim() : "";
+    return body.length > 0 && body.length <= BODY_MAX && (Number(agentCount) || 0) > 0;
+  }
+
   /* ---- DOM wiring ------------------------------------------------------- */
 
   function create(deps) {
@@ -188,6 +305,49 @@
     var opened = false;
     var stripText = "";
     var stripKind = "";
+
+    /* ---- broadcast sheet wiring (P132-05) ---------------------------- */
+
+    var bc = {
+      openBtn: doc.getElementById("walky-bcast-open"),
+      backdrop: doc.getElementById("walky-broadcast-backdrop"),
+      sheet: doc.getElementById("walky-broadcast"),
+      closeBtn: doc.getElementById("walky-bcast-close"),
+      targetSel: doc.getElementById("walky-bcast-target"),
+      scope: doc.getElementById("walky-bcast-scope"),
+      error: doc.getElementById("walky-bcast-error"),
+      compose: doc.getElementById("walky-bcast-compose"),
+      input: doc.getElementById("walky-bcast-input"),
+      counter: doc.getElementById("walky-bcast-counter"),
+      nextBtn: doc.getElementById("walky-bcast-next"),
+      confirm: doc.getElementById("walky-bcast-confirm"),
+      question: doc.getElementById("walky-bcast-question"),
+      backBtn: doc.getElementById("walky-bcast-back"),
+      sendBtn: doc.getElementById("walky-bcast-send"),
+      receipts: doc.getElementById("walky-bcast-receipts"),
+      receiptsSummary: doc.getElementById("walky-bcast-receipts-summary"),
+      unreachable: doc.getElementById("walky-bcast-unreachable"),
+      receiptsList: doc.getElementById("walky-bcast-receipts-list"),
+      newBtn: doc.getElementById("walky-bcast-new"),
+    };
+    var hasBroadcast = true;
+    for (var bname in bc) {
+      if (Object.prototype.hasOwnProperty.call(bc, bname) && !bc[bname]) {
+        hasBroadcast = false;
+        break;
+      }
+    }
+    var bcastOpened = false;
+    var bcastStep = "compose"; // "compose" | "confirm" | "receipts"
+    var bcastOpenEpoch = 0;
+    var bcastWhoSeq = 0;
+    var bcastWhoLoaded = false;
+    var bcastWhoError = "";
+    var bcastWhoRows = [];
+    var bcastTarget = "all";
+    var bcastSending = false;
+    var bcastError = "";
+    var bcastLastResult = null;
 
     function currentPane() { return target ? target.pane : null; }
 
@@ -584,11 +744,337 @@
         setSheet(false);
         if (hist && hist.state && hist.state.herdrWalkySheet) hist.back();
       }
+      if (bcastOpened && hasBroadcast) {
+        bcastOpened = false;
+        bcastOpenEpoch += 1;
+        bcastWhoSeq += 1;
+        setBroadcastSheet(false);
+      }
       render();
+    }
+
+    /* ---- broadcast sheet methods (P132-05) --------------------------- */
+
+    function setBroadcastSheet(open) {
+      if (!hasBroadcast) return;
+      bc.backdrop.classList.toggle("open", open);
+      bc.sheet.classList.toggle("open", open);
+      if (open) bc.sheet.removeAttribute("inert");
+      else bc.sheet.setAttribute("inert", "");
+    }
+
+    function renderBroadcastTargets() {
+      if (!hasBroadcast) return;
+      var parsed = parseWho(bcastWhoRows);
+      var available = ["all"];
+      for (var i = 0; i < parsed.hosts.length; i++) available.push(parsed.hosts[i]);
+      if (available.indexOf(bcastTarget) === -1) bcastTarget = "all";
+      while (bc.targetSel.firstChild) bc.targetSel.removeChild(bc.targetSel.firstChild);
+      for (var j = 0; j < available.length; j++) {
+        var val = available[j];
+        var opt = doc.createElement("option");
+        opt.value = val;
+        opt.textContent = val === "all" ? t("walky.bcast_target_all") : val;
+        if (val === bcastTarget) opt.selected = true;
+        bc.targetSel.appendChild(opt);
+      }
+      bc.targetSel.value = bcastTarget;
+      bc.targetSel.disabled = bcastStep !== "compose" || !bcastWhoLoaded;
+    }
+
+    function renderBroadcastScope() {
+      if (!hasBroadcast) return;
+      bc.scope.classList.toggle("walky-bcast-scope-err", !!bcastWhoError);
+      if (bcastWhoError) {
+        bc.scope.textContent = bcastWhoError;
+        return;
+      }
+      if (!bcastWhoLoaded) {
+        bc.scope.textContent = t("walky.bcast_scope_loading");
+        return;
+      }
+      var summary = broadcastSummary(bcastWhoRows, bcastTarget);
+      if (summary.agents === 0) {
+        var emptyText = t("walky.bcast_scope_empty");
+        if (summary.unreachable.length > 0) {
+          emptyText = t("walky.bcast_scope_unreachable", {
+            scope: emptyText,
+            n: summary.unreachable.length,
+          });
+        }
+        bc.scope.textContent = emptyText;
+        return;
+      }
+      var text = t("walky.bcast_scope_count", {
+        agents: broadcastAgentsLabel(summary.agents, t),
+        machines: broadcastMachinesLabel(summary.machines, t),
+      });
+      if (summary.unreachable.length > 0) {
+        text = t("walky.bcast_scope_unreachable", {
+          scope: text,
+          n: summary.unreachable.length,
+        });
+      }
+      bc.scope.textContent = text;
+    }
+
+    function renderBroadcastReceipts() {
+      if (!hasBroadcast) return;
+      var result = bcastLastResult;
+      while (bc.receiptsList.firstChild) bc.receiptsList.removeChild(bc.receiptsList.firstChild);
+      if (!result) {
+        bc.receiptsSummary.textContent = "";
+        bc.unreachable.textContent = "";
+        bc.unreachable.classList.add("hidden");
+        return;
+      }
+      bc.receiptsSummary.textContent = t("walky.bcast_receipts_summary", {
+        sent: Number(result.sent) || 0,
+        delivered: Number(result.delivered) || 0,
+        held: Number(result.held) || 0,
+        refused: Number(result.refused) || 0,
+      });
+      var unreach = Array.isArray(result.unreachable) ? result.unreachable : [];
+      if (unreach.length > 0) {
+        bc.unreachable.textContent = t("walky.bcast_unreachable_notice", {
+          hosts: unreach.map(String).join(", "),
+        });
+        bc.unreachable.classList.remove("hidden");
+      } else {
+        bc.unreachable.textContent = "";
+        bc.unreachable.classList.add("hidden");
+      }
+      var list = Array.isArray(result.receipts) ? result.receipts : [];
+      if (!list.length) {
+        bc.receiptsList.appendChild(note(t("walky.bcast_receipts_empty")));
+        return;
+      }
+      for (var i = 0; i < list.length; i++) {
+        var entry = list[i] || {};
+        var item = doc.createElement("div");
+        item.className = "walky-bcast-receipt";
+        item.setAttribute("role", "listitem");
+        item.setAttribute("data-state", String(entry.state || ""));
+
+        var meta = doc.createElement("div");
+        meta.className = "walky-bcast-receipt-meta";
+        meta.appendChild(span("walky-bcast-receipt-addr", String(entry.address || "")));
+        if (entry.host) {
+          meta.appendChild(span("walky-bcast-receipt-host", String(entry.host)));
+        }
+        meta.appendChild(span("walky-state", t(stateKey(entry.state))));
+        item.appendChild(meta);
+
+        var reason = truncateReason(entry.reason);
+        if (reason) {
+          var why = span("walky-bcast-receipt-reason", reason);
+          if (entry.reason !== reason) why.setAttribute("title", String(entry.reason));
+          item.appendChild(why);
+        }
+        bc.receiptsList.appendChild(item);
+      }
+    }
+
+    function renderBroadcast() {
+      if (!hasBroadcast) return;
+      renderBroadcastTargets();
+      renderBroadcastScope();
+
+      bc.error.textContent = bcastError;
+      bc.error.classList.toggle("hidden", !bcastError);
+
+      var len = bc.input.value.length;
+      bc.counter.textContent = t("walky.bcast_counter", { n: len, max: BODY_MAX });
+
+      var summary = broadcastSummary(bcastWhoRows, bcastTarget);
+      bc.nextBtn.disabled = !bcastWhoLoaded || !!bcastWhoError || !broadcastCanSend(bc.input.value, summary.agents);
+
+      bc.compose.classList.toggle("hidden", bcastStep !== "compose");
+      bc.confirm.classList.toggle("hidden", bcastStep !== "confirm");
+      bc.receipts.classList.toggle("hidden", bcastStep !== "receipts");
+
+      if (bcastStep === "confirm") {
+        bc.question.textContent = broadcastCountQuestion(summary, t);
+        bc.backBtn.disabled = bcastSending;
+        bc.sendBtn.disabled = bcastSending;
+        bc.sendBtn.textContent = bcastSending ? t("walky.bcast_sending") : t("common.send");
+      } else {
+        bc.sendBtn.textContent = t("common.send");
+      }
+
+      if (bcastStep === "receipts") {
+        renderBroadcastReceipts();
+      }
+    }
+
+    function loadWho() {
+      if (!hasBroadcast) return Promise.resolve();
+      var ticket = { openEpoch: bcastOpenEpoch, seq: ++bcastWhoSeq };
+      bcastWhoLoaded = false;
+      bcastWhoError = "";
+      renderBroadcast();
+      function current() { return ticket.openEpoch === bcastOpenEpoch && ticket.seq === bcastWhoSeq; }
+      return readFetch("/msg/who")
+        .then(function (resp) {
+          return parseBody(resp).then(function (body) { return { resp: resp, body: body }; });
+        })
+        .then(function (res) {
+          if (!current()) return;
+          if (!res.resp.ok) {
+            bcastWhoLoaded = false;
+            bcastWhoRows = [];
+            bcastWhoError = t("walky.bcast_who_fail", { detail: detailOf(res.resp, res.body) });
+          } else {
+            bcastWhoLoaded = true;
+            bcastWhoError = "";
+            bcastWhoRows = Array.isArray(res.body && res.body.rows) ? res.body.rows : [];
+          }
+          renderBroadcast();
+        }, function () {
+          if (!current()) return;
+          bcastWhoLoaded = false;
+          bcastWhoRows = [];
+          bcastWhoError = t("walky.bcast_who_fail_offline");
+          renderBroadcast();
+        });
+    }
+
+    function openBroadcast() {
+      if (!hasBroadcast || bcastOpened) return;
+      bcastOpened = true;
+      bcastOpenEpoch += 1;
+      bcastStep = "compose";
+      bcastError = "";
+      bcastLastResult = null;
+      bcastSending = false;
+      setBroadcastSheet(true);
+      renderBroadcast();
+      try { if (hist) hist.pushState({ herdrWalkyBroadcast: true }, ""); } catch (err) { /* non-http */ }
+      focusSafely(bc.closeBtn);
+      loadWho();
+    }
+
+    function closeBroadcast() {
+      if (!hasBroadcast || !bcastOpened) return;
+      bcastOpened = false;
+      bcastOpenEpoch += 1;
+      bcastWhoSeq += 1;
+      setBroadcastSheet(false);
+      if (hist && hist.state && hist.state.herdrWalkyBroadcast) hist.back();
+      focusSafely(opened ? bc.openBtn : el.btn);
+    }
+
+    function closeBroadcastFromHistory() {
+      if (!hasBroadcast || !bcastOpened) return;
+      bcastOpened = false;
+      bcastOpenEpoch += 1;
+      bcastWhoSeq += 1;
+      setBroadcastSheet(false);
+      focusSafely(opened ? bc.openBtn : el.btn);
+    }
+
+    function enterBroadcastConfirm() {
+      if (!hasBroadcast || !bcastOpened || bcastSending) return;
+      var summary = broadcastSummary(bcastWhoRows, bcastTarget);
+      if (!bcastWhoLoaded || bcastWhoError || !broadcastCanSend(bc.input.value, summary.agents)) return;
+      bcastError = "";
+      bcastStep = "confirm";
+      renderBroadcast();
+      focusSafely(bc.backBtn);
+    }
+
+    function backFromBroadcastConfirm() {
+      if (!hasBroadcast || bcastSending) return;
+      bcastStep = "compose";
+      bcastError = "";
+      renderBroadcast();
+      focusSafely(bc.input);
+    }
+
+    function sendBroadcast() {
+      if (!hasBroadcast || !bcastOpened || bcastStep !== "confirm" || bcastSending) return;
+      var text = bc.input.value.trim();
+      var summary = broadcastSummary(bcastWhoRows, bcastTarget);
+      if (!broadcastCanSend(text, summary.agents)) return;
+      var ticketEpoch = bcastOpenEpoch;
+      bcastSending = true;
+      bcastError = "";
+      renderBroadcast();
+      jsonPost("/msg/broadcast", { body: text, target: bcastTarget })
+        .then(function (resp) {
+          return parseBody(resp).then(function (body) { return { resp: resp, body: body }; });
+        })
+        .then(function (res) {
+          if (ticketEpoch !== bcastOpenEpoch) return;
+          bcastSending = false;
+          if (!res.resp.ok) {
+            bcastError = t("walky.bcast_send_fail", { detail: detailOf(res.resp, res.body) });
+            bcastStep = "compose";
+            renderBroadcast();
+            focusSafely(bc.input);
+            return;
+          }
+          bcastError = "";
+          bcastLastResult = res.body || {};
+          bcastStep = "receipts";
+          renderBroadcast();
+          focusSafely(bc.newBtn);
+        }, function () {
+          if (ticketEpoch !== bcastOpenEpoch) return;
+          bcastSending = false;
+          bcastError = t("walky.bcast_send_fail_offline");
+          bcastStep = "compose";
+          renderBroadcast();
+          focusSafely(bc.input);
+        });
+    }
+
+    if (hasBroadcast) {
+      bc.openBtn.addEventListener("click", openBroadcast);
+      bc.closeBtn.addEventListener("click", closeBroadcast);
+      bc.backdrop.addEventListener("click", closeBroadcast);
+      bc.targetSel.addEventListener("change", function () {
+        bcastTarget = bc.targetSel.value || "all";
+        renderBroadcast();
+      });
+      bc.input.addEventListener("input", renderBroadcast);
+      bc.nextBtn.addEventListener("click", enterBroadcastConfirm);
+      bc.backBtn.addEventListener("click", backFromBroadcastConfirm);
+      bc.sendBtn.addEventListener("click", sendBroadcast);
+      bc.newBtn.addEventListener("click", function () {
+        bcastError = "";
+        bcastLastResult = null;
+        bc.input.value = "";
+        bcastStep = "compose";
+        renderBroadcast();
+        focusSafely(bc.input);
+        loadWho();
+      });
+      bc.sheet.addEventListener("keydown", function (event) {
+        if (event.key !== "Tab") return;
+        var nodes = bc.sheet.querySelectorAll(
+          "button:not([disabled]), textarea:not([disabled]), select:not([disabled])"
+        );
+        var visible = [];
+        for (var i = 0; i < nodes.length; i++) {
+          if (!nodes[i].closest(".hidden")) visible.push(nodes[i]);
+        }
+        if (!visible.length) return;
+        var first = visible[0];
+        var last = visible[visible.length - 1];
+        if (event.shiftKey && doc.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && doc.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
     }
 
     function repaint() {
       render();
+      if (bcastOpened) renderBroadcast();
     }
 
     return {
@@ -596,8 +1082,12 @@
       open: open,
       close: close,
       closeFromHistory: closeFromHistory,
+      openBroadcast: openBroadcast,
+      closeBroadcast: closeBroadcast,
+      closeBroadcastFromHistory: closeBroadcastFromHistory,
       repaint: repaint,
       isOpen: function () { return opened; },
+      isBroadcastOpen: function () { return bcastOpened; },
       targetGet: function () { return target ? { pane: target.pane, session: target.session } : null; },
     };
   }
@@ -616,6 +1106,10 @@
     buildAddress: buildAddress,
     directionOf: directionOf,
     applyPatches: applyPatches,
+    parseWho: parseWho,
+    broadcastSummary: broadcastSummary,
+    broadcastCountQuestion: broadcastCountQuestion,
+    broadcastCanSend: broadcastCanSend,
     create: create,
   };
 
