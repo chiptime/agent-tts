@@ -192,6 +192,30 @@ def test_sent_entry_delete_follows_the_write_matrix():
     ) == access.ORIGIN_REQUIRED
 
 
+def test_load_alerts_put_follows_the_write_matrix():
+    """P132-08b: rewriting the operator's alert thresholds persists a
+    file — write gate (Origin + device), never device-exempt; only PUT
+    on the exact path. GET stays a read, and the neighbouring /load
+    reads keep their classification."""
+    assert access.classify("PUT", "/load/alerts") == "write"
+    assert access.is_device_exempt("PUT", "/load/alerts") is False
+    assert access.classify("GET", "/load/alerts") == "read"
+    assert access.classify("POST", "/load/alerts") == "read"
+    assert access.classify("PUT", "/load/alerts/extra") == "read"
+    assert access.classify("PUT", "/load") == "read"
+    assert access.classify("GET", "/load") == "read"
+    assert access.classify("GET", "/load/history") == "read"
+    cfg = gate_settings()
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net"}, "write", cfg
+    ) == access.ORIGIN_REQUIRED
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net", "origin": "https://node.tail1234.ts.net"},
+        "write",
+        cfg,
+    ) is None
+
+
 def test_pane_upload_follows_the_write_matrix():
     """P132-14b: a pane attachment persists a file for an agent to read —
     write gate (Origin + device), never device-exempt; only POST on the
