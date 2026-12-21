@@ -102,6 +102,9 @@ METADATA_KEYS = frozenset({
     # P132-33b worktree events: ``harness`` is a closed canonical
     # registry name (never free text).
     "harness",
+    # P132-31 mux CRUD events: ``tab_id`` is only ever audited once the
+    # mux resolved the target (never on invalid/not_found/error).
+    "tab_id",
 })
 
 # A constant, never "⟨n chars⟩". An exact length is itself content — a
