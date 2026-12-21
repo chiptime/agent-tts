@@ -58,6 +58,35 @@
     return rows;
   }
 
+  /* Project/user `.claude/commands` rows from GET /operator/claude-commands.
+   * Each row carries { name, description, argument_hint, scope }. Pure —
+   * zero DOM, zero network. Rendered downstream via textContent only. */
+  function projectCommandEntries(rows) {
+    if (!Array.isArray(rows)) return [];
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if (!row || typeof row !== "object" || typeof row.name !== "string" || !row.name) continue;
+      var hint = typeof row.argument_hint === "string" ? row.argument_hint.trim() : "";
+      var description = typeof row.description === "string" ? row.description.trim() : "";
+      var desc = description;
+      if (hint) {
+        desc = desc ? (desc + " " + hint) : hint;
+      }
+      var scope = row.scope === "user" ? "user" : "project";
+      out.push({
+        kind: "project_cmd",
+        id: row.name,
+        label: "/" + row.name,
+        desc: desc,
+        argumentHint: hint,
+        scope: scope,
+        marked: null,
+      });
+    }
+    return out;
+  }
+
   /* Every whitespace-separated token of the query must be a substring
    * of the folded label or description; a blank query keeps every row,
    * in order. Pure — no DOM, no network. */
@@ -87,6 +116,7 @@
     var open = false;
     var visible = [];
     var highlightedAt = 0;
+    var lastQuery = "";
 
     function entryRow(button) {
       var at = -1;
@@ -106,8 +136,18 @@
         host.appendChild(empty);
         return;
       }
+      var prevKind = null;
       for (var i = 0; i < visible.length; i++) {
-        host.appendChild(item(visible[i], i === highlightedAt));
+        var row = visible[i];
+        if (row.kind === "project_cmd" && prevKind !== "project_cmd") {
+          var section = doc.createElement("div");
+          section.className = "palette-section";
+          section.setAttribute("role", "presentation");
+          section.textContent = t("palette.section_project");
+          host.appendChild(section);
+        }
+        host.appendChild(item(row, i === highlightedAt));
+        prevKind = row.kind;
       }
     }
 
@@ -117,6 +157,9 @@
       button.className = "palette-item";
       button.setAttribute("data-kind", row.kind);
       button.setAttribute("data-id", row.id);
+      if (row.scope) {
+        button.setAttribute("data-scope", row.scope);
+      }
       if (row.marked) {
         /* Paint only: the marking is the dock's badge language, the
          * label stays the entry's only text. */
@@ -132,6 +175,12 @@
       desc.className = "palette-desc";
       desc.textContent = row.desc;
       button.appendChild(desc);
+      if (row.kind === "project_cmd") {
+        var badge = doc.createElement("span");
+        badge.className = "palette-badge";
+        badge.textContent = t(row.scope === "user" ? "palette.scope_user" : "palette.scope_project");
+        button.appendChild(badge);
+      }
       button.addEventListener("click", function () {
         choose(row);
       });
@@ -142,13 +191,14 @@
       if (!open) return;
       open = false;
       host.classList.add("hidden");
-      /* The dock re-finds the row from its own model: only kind + id
-       * travel, the action itself is the dock's activate(). */
-      onPick(row.kind, row.id);
+      /* The dock re-finds the row from its own model: kind + id travel,
+       * and project_cmd callers read the optional row.argumentHint. */
+      onPick(row.kind, row.id, row);
     }
 
     return {
       open: function () {
+        lastQuery = "";
         visible = filterEntries(entries(), "");
         highlightedAt = 0;
         open = true;
@@ -159,8 +209,18 @@
        * rebuilding the page — closing never happens here. */
       input: function (query) {
         if (!open) return;
+        lastQuery = query;
         visible = filterEntries(entries(), query);
         highlightedAt = 0;
+        paint();
+      },
+      /* Re-filter the active query after async project commands arrive. */
+      refresh: function () {
+        if (!open) return;
+        visible = filterEntries(entries(), lastQuery);
+        if (highlightedAt >= visible.length) {
+          highlightedAt = visible.length ? visible.length - 1 : 0;
+        }
         paint();
       },
       move: function (delta) {
@@ -188,6 +248,7 @@
 
   var api = {
     paletteEntries: paletteEntries,
+    projectCommandEntries: projectCommandEntries,
     filterEntries: filterEntries,
     createCommandPalette: createCommandPalette,
     foldSearchText: foldSearchText,

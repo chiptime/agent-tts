@@ -205,7 +205,7 @@ EXPECTED_DIGESTS = {
     # pins.js script tag, cockpit.js wiring and the pins.* labels).
     # P132-11 re-pin ("/", both i18n) + new /crew.js: CrewUI census card
     # with inline SVG health rings inside Ajustes (#crew-box).
-    "/": "11665bedbffe4c051e7db51f9a8d33c57a18c80f7e12e3f25ab960f31c45c1fb",
+    "/": "ec9e5006a900bd926f4f08ec93bc07eff531c06591d62e65ce14b605a6cdbeff",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -294,7 +294,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "05e5fad4e012a9898303b0276007892ba98016554bce73f6e0047daf7a27cf1b",
+    "/app.js": "02cbcad261cfeacfff23394444faa30f3dfd4a4d9cfdc1bd83d0486fe52a05ea",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "eece99a9f99cece36126c9254f16ea071bc5b0b87a9a181e05abdf2d02c92ee3",
@@ -359,7 +359,7 @@ EXPECTED_DIGESTS = {
     # S4/S3 PWA unit: i18n runtime + dictionaries, settings sheet,
     # update notice, operator dock, offline-shell sw.js.
     "/dock.js": "e9a521e74a05203eb9226071efbeda12618f8e464f958fe24dd1363b590cd94a",
-    "/palette.js": "14612ace54e90837069b6b3b6b530b6e18e6abc983c0779b3ac6e50226e75026",
+    "/palette.js": "c2bcd73a7a1b94fb18fb60407723b72c07b795cea7d36839997e8482056af1af",
     # PN-06: the destructive-send confirmation card module (new served
     # file, loaded at boot from the script tag) — pinned from its bytes.
     "/confirm.js": "e7a48a0305349984541eb70b28db0ecaf49be4bb22c03f9b3a51d02b58a1f89f",
@@ -377,8 +377,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "be2cb89caa35907b1d7ccd8284cd4815c93128b6323683daf269d0c84709ce49",
-    "/i18n/es.js": "6d448ee4a58106c020a5e536eaea2ef0ad3d3884dbc1e05767e782ffbb2ea8b8",
+    "/i18n/en.js": "3efe990347189e101c404f3b57b86854e69652065aacceafe54693022889bea9",
+    "/i18n/es.js": "0f571bceaec72c7b904756eeb412acfff427ae0434b8b9d95193e24856600508",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)

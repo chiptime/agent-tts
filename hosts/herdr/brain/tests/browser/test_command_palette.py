@@ -64,6 +64,8 @@ def palette_harness(karaoke_app):
     harness.respond("/herd", AGENT)
     harness.respond("/view", QUIET_VIEW, query=("pane_id",))
     harness.respond("/operator/config", CONFIG, query=("agent",))
+    harness.respond("/operator/claude-commands", {"detail": "no claude commands"},
+                    status=404, query=("pane_id",))
     harness.respond("/pane/reply", {"ok": True}, method="POST")
     harness.respond("/operator/preset", {"ok": True}, method="POST")
     harness.respond("/operator/launch", {"ok": True}, method="POST")
