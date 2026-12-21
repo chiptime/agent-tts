@@ -17,6 +17,13 @@
 - [x] Re-pin `EXPECTED_DIGESTS` in `tests/browser/test_karaoke_harness.py`.
 - [x] Verify `node --test tests/js/` (1406/1406 pass) and isolated Playwright tests (`test_palette_project_cmds.py` 7/7, `test_command_palette.py` + `test_karaoke_harness.py` + `test_pwa_shell.py` 36/36 pass in run 1 -> 43/43 total).
 - [x] Commit cleanly on branch.
+- [x] Review correction (`p132-palproj-f`):
+  - Close `#cmd-palette` and reset `projectCmdState` (`rows = []`, `paneId = null`, `epoch++`) on active pane change (`selectedPaneSet`, `lastEffectivePaneSet`, `applySharedContext`).
+  - Guard `onPick` for `kind === "project_cmd"` so mismatched/empty `paneId` aborts with 0 POSTs.
+  - Clear `projectCmdState.rows = []` on non-OK/invalid/network-failed fetch (refreshing only when stale rows were actually present to avoid empty-to-empty DOM thrash).
+  - Revert global `/operator/claude-commands` default route in `tests/browser/conftest.py`; move mock strictly into `tests/browser/test_command_palette.py`.
+  - Add Playwright tests for network abort, stale-row clearing on same-pane failure, and pane-switch/delayed-response race in `tests/browser/test_palette_project_cmds.py`.
+  - Re-pin `/app.js` SHA-256 in `tests/browser/test_karaoke_harness.py` (`fd7e600aec8cb9afef6f89b4f541bfb745a403433930847a9e20f188d41cbc5c`).
 
 ## Log
 - L1: Operator approved `parity-132` and defaults `Q1–Q28` on `2026-12-19`.
@@ -26,3 +33,5 @@
 - L5: Re-pinned SHA-256 digests in `tests/browser/test_karaoke_harness.py` for `/`, `/app.js`, `/palette.js`, `/i18n/en.js`, `/i18n/es.js`.
 - L6: Browser verification: `task-48` ran 43 tests (42 passed; `test_s3_destructive_guard_runs_for_project_commands` updated from `/rm -rf /tmp/p132` to `/deploy --force` to match `DestructiveGuard` whole-word tokenization); re-run of `test_palette_project_cmds.py` passed 7/7 in 6.03s.
 - L7: Verifier pending.
+- L8: Review correction (`p132-palproj-f`) applied without committing (parent owns git): RED observed on `test_s4_stale_rows_cleared_on_later_fetch_failure_same_pane` (3 stale rows remained) and `test_s4_pane_switch_closes_palette_and_ignores_delayed_response` (palette stayed visible on pane switch); GREEN verified with `node --test tests/js/` (1406/1406 pass) and isolated Playwright suite (`46 passed in 28.00s`).
+- L9: Ready for parent review/commit and re-verification.

@@ -426,11 +426,6 @@ class KaraokeHarness:
         # keeps the dock hidden (no operator TOML on this install).
         self.respond("/operator/config", {"detail": "no operator config"}, status=404,
                      query=("agent",))
-        # P132-18 project slash commands: fetched ONLY when the «/»
-        # palette opens (never on boot). The 404 default keeps the
-        # TOML dock catalog intact for legacy palette tests.
-        self.respond("/operator/claude-commands", {"detail": "no claude commands"},
-                     status=404, query=("pane_id",))
         # FR-13 shared call context: default payload keeps every legacy
         # test on its locally-minted session (call_id null = no
         # adoption); the desktop/handover tests override these routes

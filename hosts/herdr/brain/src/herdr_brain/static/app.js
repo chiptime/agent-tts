@@ -341,8 +341,10 @@
     if (typeof data.revision === "number") sharedRevision = data.revision;
     serverStreamsAsk = data.streaming_ask === true;
     if (typeof data.pane_id === "string" && data.pane_id) {
+      var paneChanged = data.pane_id !== selectedPane;
       selectedPane = data.pane_id;
       try { localStorage.setItem(PANE_KEY, selectedPane); } catch (err) { /* private mode */ }
+      if (paneChanged) resetProjectCommandsOnPaneChange();
     }
   }
 
@@ -7053,9 +7055,17 @@
     panePickerSub: panePickerSub,
     /* shared focus state (app-owned) */
     selectedPane: function () { return selectedPane; },
-    selectedPaneSet: function (v) { selectedPane = v; },
+    selectedPaneSet: function (v) {
+      var changed = v !== selectedPane;
+      selectedPane = v;
+      if (changed) resetProjectCommandsOnPaneChange();
+    },
     lastEffectivePane: function () { return lastEffectivePane; },
-    lastEffectivePaneSet: function (v) { lastEffectivePane = v; },
+    lastEffectivePaneSet: function (v) {
+      var changed = v !== lastEffectivePane;
+      lastEffectivePane = v;
+      if (changed) resetProjectCommandsOnPaneChange();
+    },
     lastView: function () { return lastView; },
     openPaneActions: function (target) { if (paneActionsUI) paneActionsUI.openPane(target); },
     openTabActions: function (target) { if (paneActionsUI) paneActionsUI.openTab(target); }
@@ -7428,6 +7438,14 @@
   function activePalettePane() {
     return lastEffectivePane || replyForm.getAttribute("data-pane") || null;
   }
+  function resetProjectCommandsOnPaneChange() {
+    closePalette();
+    if (typeof projectCmdState !== "undefined" && projectCmdState) {
+      projectCmdState.rows = [];
+      projectCmdState.paneId = null;
+      projectCmdState.epoch++;
+    }
+  }
   function fetchProjectCommandsOnOpen() {
     var paneId = activePalettePane();
     if (!paneId || !window.CommandPalette) return;
@@ -7444,10 +7462,20 @@
     }).then(function (body) {
       if (reqEpoch !== projectCmdState.epoch) return;
       if (activePalettePane() !== reqPane) return;
-      if (!body || !Array.isArray(body.commands)) return;
+      if (!body || !Array.isArray(body.commands)) {
+        var hadRows = projectCmdState.rows.length > 0;
+        projectCmdState.rows = [];
+        if (hadRows && cmdPalette && cmdPalette.isOpen()) cmdPalette.refresh();
+        return;
+      }
       projectCmdState.rows = body.commands;
       if (cmdPalette && cmdPalette.isOpen()) cmdPalette.refresh();
     }).catch(function () {
+      if (reqEpoch !== projectCmdState.epoch) return;
+      if (activePalettePane() !== reqPane) return;
+      var hadRows = projectCmdState.rows.length > 0;
+      projectCmdState.rows = [];
+      if (hadRows && cmdPalette && cmdPalette.isOpen()) cmdPalette.refresh();
       /* Fail-soft: TOML dock catalog stays 100% intact. */
     });
   }
@@ -7465,6 +7493,13 @@
         return dockRows.concat(projRows);
       },
       onPick: function (kind, id, row) {
+        if (kind === "project_cmd") {
+          var pickPane = activePalettePane();
+          if (!projectCmdState.paneId || !pickPane || pickPane !== projectCmdState.paneId) {
+            closePalette();
+            return;
+          }
+        }
         closePalette();
         if (kind === "project_cmd") {
           var cmdText = "/" + id;

@@ -294,7 +294,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "863ae6f47a033cca0ed30fe66b6a46bcf7c15d9b63357f2e70006a5d0b5232be",
+    "/app.js": "fd7e600aec8cb9afef6f89b4f541bfb745a403433930847a9e20f188d41cbc5c",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "eece99a9f99cece36126c9254f16ea071bc5b0b87a9a181e05abdf2d02c92ee3",
