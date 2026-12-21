@@ -340,3 +340,61 @@ def test_crew_status_is_a_device_gated_read_like_herd():
     herd = access.guard({"host": "127.0.0.1"}, "GET", "/herd", cfg, EnforcedStore())
     census = access.guard({"host": "127.0.0.1"}, "GET", "/crew/status", cfg, EnforcedStore())
     assert census == herd == (None, "dispositivo no emparejado")
+
+
+def test_folder_routes_follow_the_write_and_read_matrix():
+    """P132-35b S1/S4: POST /session/folders/star mutates persisted
+    favourites — write gate (Origin + device), never device-exempt.
+    All folder read routes stay device-gated reads."""
+    assert access.classify("POST", "/session/folders/star") == "write"
+    assert access.is_device_exempt("POST", "/session/folders/star") is False
+    # method and path confusion must not inherit the write rule
+    assert access.classify("GET", "/session/folders/star") == "read"
+    assert access.classify("DELETE", "/session/folders/star") == "read"
+    assert access.classify("POST", "/session/folders/star/extra") == "read"
+    assert access.classify("POST", "/session/folders") == "read"
+
+    for path in (
+        "/session/roots",
+        "/session/folders",
+        "/session/folders/complete",
+        "/session/folders/browse",
+    ):
+        assert access.classify("GET", path) == "read"
+        assert access.is_device_exempt("GET", path) is False
+
+    cfg = gate_settings()
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net"}, "write", cfg
+    ) == access.ORIGIN_REQUIRED
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net", "origin": "https://node.tail1234.ts.net"},
+        "write",
+        cfg,
+    ) is None
+
+    class EnforcedStore:
+        def enforced(self):
+            return True
+
+        def resolve_status(self, token):
+            return "invalid", None
+
+        def peek(self, token):
+            return None
+
+        def resolve(self, token):
+            return None
+
+    for method, path in (
+        ("GET", "/session/roots"),
+        ("GET", "/session/folders"),
+        ("GET", "/session/folders/complete"),
+        ("GET", "/session/folders/browse"),
+        ("POST", "/session/folders/star"),
+    ):
+        label, refusal = access.guard(
+            {"host": "127.0.0.1"}, method, path, cfg, EnforcedStore()
+        )
+        assert label is None
+        assert refusal == access.DEVICE_NOT_PAIRED

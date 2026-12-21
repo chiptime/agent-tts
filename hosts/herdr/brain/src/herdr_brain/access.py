@@ -281,6 +281,12 @@ _WRITE_RULES = (
     # parity-f7c S3: resuming a past conversation types a verified
     # resume argv into a real terminal tab — the same write treatment.
     ("POST", re.compile(r"^/session/resume$")),
+    # P132-35b: starring or unstarring a folder mutates the persisted
+    # folder-favourites.json (0600) — write behind the Origin + device
+    # gate and audited as session.folders.star. The folder reads
+    # (/session/roots, /session/folders, /complete, /browse) stay reads
+    # and are never device-exempt.
+    ("POST", re.compile(r"^/session/folders/star$")),
     # parity-f7f S4: focusing a herdr workspace changes the operator's
     # REAL active workspace — a write behind the device gate and the
     # audit log, exactly like the launches whose workspace targeting it

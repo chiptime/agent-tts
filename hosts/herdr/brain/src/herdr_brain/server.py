@@ -56,6 +56,7 @@ from .approval_lexicon import (
     resolve_utterance,
 )
 from . import access as access_module
+from . import folder_store as folder_store_module
 from . import session_launcher
 from . import pins_store as pins_store_module
 from . import uploads as uploads_module
@@ -1938,6 +1939,10 @@ def create_app(
     # P132-46b: the persistent per-session pins (pins_store.py), bound to
     # THIS app's state dir. Lazy: nothing is read or created at boot.
     pin_store = pins_store_module.PinsStore(cfg.state_dir / "pins")
+
+    # P132-35b: persisted folder favourites (folder_store.py), bound to
+    # THIS app's state dir. Lazy: nothing is read or created at boot.
+    folder_favourites = folder_store_module.FolderFavouritesStore(cfg.state_dir)
 
     # The verbal dialog tools share the same trail (T3/S3): the voice
     # answer_dialog records its own line per verified-live-dialog call.
@@ -6445,7 +6450,118 @@ def create_app(
             "recents": recents,
             "harnesses": list(session_launcher.launchable_harnesses()),
             "mux": _mux_summary(tools),
+            "favourites": folder_favourites.list(),
         }
+
+    # ── Folder favourites & roots-bounded browsing (P132-35b) ─────────
+
+    @app.get("/session/folders")
+    def session_folders() -> dict:
+        """Offered folder pickers in one strings-only read: roots,
+        recents and persisted favourites. Listing favourites never stats
+        or checks existence of stored paths."""
+        roots = operator_config.roots()
+        herd = tools.herd()
+        recents = _recent_cwds(herd, roots) if roots else []
+        return {
+            "roots": [{"path": root.path, "label": root.label} for root in roots],
+            "recents": recents,
+            "favourites": folder_favourites.list(),
+        }
+
+    @app.post("/session/folders/star")
+    async def session_folders_star(request: Request) -> dict:
+        """Star or unstar one already-offered folder path (roots ∪ recents).
+
+        Body is validated manually so 422 refusals never echo raw client
+        values (C5). Every attempt is audited as ``session.folders.star``
+        with outcome, ``starred`` bool and path length only."""
+        device = audit_device(request)
+
+        def _audit(
+            outcome: str,
+            *,
+            starred: Optional[bool] = None,
+            chars: Optional[int] = None,
+        ) -> None:
+            detail: dict = {"outcome": outcome}
+            if starred is not None:
+                detail["starred"] = starred
+            if chars is not None:
+                detail["chars"] = chars
+            audit_log.record({
+                "action": "session.folders.star",
+                "device": device,
+                "detail": detail,
+            })
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            _audit("invalid_body")
+            raise HTTPException(
+                status_code=422,
+                detail='cuerpo invalido: se espera {"path": "<str>", "starred": <bool>}',
+            ) from None
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != {"path", "starred"}
+            or not isinstance(payload["path"], str)
+            or not isinstance(payload["starred"], bool)
+        ):
+            _audit("invalid_body")
+            raise HTTPException(
+                status_code=422,
+                detail='cuerpo invalido: se espera {"path": "<str>", "starred": <bool>}',
+            )
+        raw_path: str = payload["path"]
+        starred: bool = payload["starred"]
+        chars = len(raw_path)
+
+        roots = operator_config.roots()
+        herd = tools.herd() if starred else []
+        offered = (
+            [root.path for root in roots]
+            + [row["cwd"] for row in (_recent_cwds(herd, roots) if roots else [])]
+            if starred
+            else ()
+        )
+        try:
+            favourites = folder_favourites.star(
+                raw_path, starred=starred, offered_paths=offered
+            )
+        except folder_store_module.FolderUnknownError:
+            _audit("folders.unknown", starred=starred, chars=chars)
+            raise HTTPException(status_code=422, detail="folders.unknown") from None
+        except folder_store_module.FavouritesFullError:
+            _audit("favourites_full", starred=starred, chars=chars)
+            raise HTTPException(status_code=409, detail="favourites_full") from None
+        except folder_store_module.FolderWriteError:
+            _audit("write_failed", starred=starred, chars=chars)
+            raise HTTPException(
+                status_code=500, detail="no se pudo guardar las favoritas"
+            ) from None
+
+        _audit("starred" if starred else "unstarred", starred=starred, chars=chars)
+        return {"favourites": favourites, "starred": starred}
+
+    @app.get("/session/folders/complete")
+    def session_folders_complete(path: str = Query(default="")) -> dict:
+        """Roots-bounded folder typeahead; every refusal is uniform 404."""
+        roots = operator_config.roots()
+        try:
+            return folder_store_module.complete_folders(path, roots)
+        except folder_store_module.UnknownPathError:
+            raise HTTPException(status_code=404, detail="unknown-path") from None
+
+    @app.get("/session/folders/browse")
+    def session_folders_browse(path: str = Query(default="")) -> dict:
+        """Roots-bounded folder listing; every refusal is uniform 404."""
+        roots = operator_config.roots()
+        try:
+            return folder_store_module.browse_folders(path, roots)
+        except folder_store_module.UnknownPathError:
+            raise HTTPException(status_code=404, detail="unknown-path") from None
 
     @app.post("/session/new")
     def session_new(request: Request, body: SessionNewRequest) -> dict:
