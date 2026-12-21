@@ -558,6 +558,106 @@
       color: var(--accent);
       font-weight: 700;
     }
+    /* Worktree UI inside #new-sheet (P132-34): scoped rules only. */
+    .ns-wt-toggle {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-sizing: border-box;
+      cursor: pointer;
+    }
+    .ns-wt-toggle[aria-checked="true"] {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .ns-wt-toggle:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .ns-wt-toggle-state {
+      font-size: 12px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+    }
+    .ns-wt-toggle[aria-checked="true"] > .ns-wt-toggle-state {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .ns-wt-panel {
+      margin-top: 8px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .ns-wt-panel.hidden {
+      display: none;
+    }
+    .ns-wt-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    #new-wt-branch,
+    #new-wt-base,
+    #new-wt-parent {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      font-size: 14px;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-sizing: border-box;
+    }
+    .ns-wt-target {
+      min-height: 36px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--muted);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .ns-wt-target[data-state="ok"] {
+      border-color: var(--accent);
+      color: var(--text);
+    }
+    .ns-wt-target[data-state="error"] {
+      border-color: #c0392b;
+      color: #e74c3c;
+    }
+    .ns-wt-error {
+      padding: 8px 10px;
+      font-size: 13px;
+      line-height: 1.4;
+      color: #e74c3c;
+      background: var(--chip-bg);
+      border: 1px solid #c0392b;
+      border-radius: 8px;
+      overflow-wrap: anywhere;
+    }
+    .ns-wt-error.hidden {
+      display: none;
+    }
     #new-roots-empty {
       padding: var(--sp-3);
       font-size: var(--fs-sm);
@@ -5689,6 +5789,28 @@
           <ul id="new-folder-listbox" class="ns-listbox hidden" role="listbox" aria-label="Sugerencias de carpetas" data-i18n-aria-label="newsession.folder_suggestions"></ul>
         </div>
         <div id="new-folders"></div>
+      </div>
+      <div class="ns-field" id="new-wt-wrap">
+        <button id="new-wt-toggle" type="button" class="ns-wt-toggle" role="switch" aria-checked="false" aria-controls="new-wt-panel" data-testid="new-wt-toggle" disabled>
+          <span data-i18n="newsession.wt_toggle">Crear en un worktree de git</span>
+          <span id="new-wt-toggle-state" class="ns-wt-toggle-state">OFF</span>
+        </button>
+        <div id="new-wt-panel" class="ns-wt-panel hidden">
+          <div>
+            <label class="ns-label" for="new-wt-branch" data-i18n="newsession.wt_branch">Rama</label>
+            <input id="new-wt-branch" type="text" class="ns-wt-mono" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="newsession.wt_branch_placeholder" placeholder="feat/mi-rama">
+          </div>
+          <div>
+            <label class="ns-label" for="new-wt-base" data-i18n="newsession.wt_base">Rama base (opcional)</label>
+            <input id="new-wt-base" type="text" class="ns-wt-mono" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="newsession.wt_base_placeholder" placeholder="Por defecto: rama actual">
+          </div>
+          <div>
+            <label class="ns-label" for="new-wt-parent" data-i18n="newsession.wt_parent">Carpeta contenedora</label>
+            <select id="new-wt-parent" class="ns-wt-mono"></select>
+          </div>
+          <div id="new-wt-target" class="ns-wt-target ns-wt-mono" data-testid="new-wt-target" role="status" aria-live="polite"></div>
+          <div id="new-wt-error" class="ns-wt-error hidden" data-testid="new-wt-error" role="alert"></div>
+        </div>
       </div>
       <div class="ns-field">
         <label class="ns-label" for="new-title" data-i18n="newsession.title_label">Título (opcional)</label>

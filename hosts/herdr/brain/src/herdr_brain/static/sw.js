@@ -85,7 +85,7 @@ var API_DENYLIST = [
   "/events", "/ask", "/transcribe", "/audio/", "/history", "/view", "/herd",
   "/push/", "/msg/", "/operator/", "/pane/", "/approval/", "/call/",
   "/devices", "/pair", "/build", "/tts", "/reset", "/conversation",
-  "/call-history", "/crew/status", "/session/folders",
+  "/call-history", "/crew/status", "/session/folders", "/session/worktree",
 ];
 
 var CACHE_PREFIX = "brain-shell-";

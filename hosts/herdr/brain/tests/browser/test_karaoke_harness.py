@@ -205,7 +205,7 @@ EXPECTED_DIGESTS = {
     # pins.js script tag, cockpit.js wiring and the pins.* labels).
     # P132-11 re-pin ("/", both i18n) + new /crew.js: CrewUI census card
     # with inline SVG health rings inside Ajustes (#crew-box).
-    "/": "972e5ee373bbd43d0f922bd6af6b03ad08b3582c49a6029eacb923fdd1956acc",
+    "/": "b02a70ad84a23242b97595bd2551527e370dba14572082319e353e4e17ee44d6",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -294,7 +294,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "f11a1ba79492dc92f6faa2b8041155ef2f154f369cef5ae9df9ef893c479d3cb",
+    "/app.js": "6d18c329013c7127257c0322322b94e9e51b5e40c118470df782a3f68e7b1980",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "eece99a9f99cece36126c9254f16ea071bc5b0b87a9a181e05abdf2d02c92ee3",
@@ -377,8 +377,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "163b065d8c685eebd707a88206a1d15ccb4f3f109adc4e4c7dbc857fef118e2f",
-    "/i18n/es.js": "6225ea9a1e086f34e4f1e9dd7e93fc6ae9dd381b5850d90fe8749f0153a83817",
+    "/i18n/en.js": "6425c55c41e8d6bfa3034c2df5bb89837d94e6d6fcee2b00187d17bf860f9165",
+    "/i18n/es.js": "91f6cf5e4f084d235f41cab90b6ffc2940f62dfd6364a0d441475120b9efaacb",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
