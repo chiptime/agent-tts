@@ -829,6 +829,60 @@ class BrainTools:
             return {"outcome": "error", "detail": str(exc)}
         return {"outcome": "focused", "detail": ""}
 
+    # -- P132-31: thin mux CRUD passthroughs (PWA-only, never voice tools) ----
+
+    _NOT_FOUND_MARKERS = (
+        "not found",
+        "can't find pane",
+        "can't find window",
+        "no such pane",
+        "no such tab",
+        "unknown pane",
+        "unknown tab",
+        "does not exist",
+    )
+
+    def _mux_crud_call(self, method_name: str, *args) -> dict:
+        fn = getattr(self._herdr, method_name, None)
+        if not callable(fn):
+            return {
+                "outcome": "unsupported",
+                "detail": f"this multiplexer does not support {method_name}",
+            }
+        try:
+            fn(*args)
+        except HerdrError as exc:
+            reason = getattr(exc, "reason", None)
+            if reason == "gone":
+                return {"outcome": "not_found", "detail": str(exc)}
+            if reason == "unsupported":
+                return {"outcome": "unsupported", "detail": str(exc)}
+            if reason == "refused":
+                return {"outcome": "refused", "detail": str(exc)}
+            if reason == "unreachable":
+                return {"outcome": "error", "detail": str(exc)}
+            lower = str(exc).lower()
+            if any(marker in lower for marker in self._NOT_FOUND_MARKERS):
+                return {"outcome": "not_found", "detail": str(exc)}
+            return {"outcome": "error", "detail": str(exc)}
+        return {"outcome": "ok", "detail": ""}
+
+    def rename_tab(self, tab_id: str, label: str) -> dict:
+        """Renames a tab through the active mux adapter (P132-31)."""
+        return self._mux_crud_call("rename_tab", tab_id, label)
+
+    def close_tab(self, tab_id: str) -> dict:
+        """Closes a tab through the active mux adapter (P132-31)."""
+        return self._mux_crud_call("close_tab", tab_id)
+
+    def rename_pane(self, pane_id: str, label: str) -> dict:
+        """Sets or clears a pane label through the active mux adapter (P132-31)."""
+        return self._mux_crud_call("rename_pane", pane_id, label)
+
+    def close_pane(self, pane_id: str) -> dict:
+        """Closes a single pane through the active mux adapter (P132-31)."""
+        return self._mux_crud_call("close_pane", pane_id)
+
     def screen_tail(
         self,
         active: AgentInfo,

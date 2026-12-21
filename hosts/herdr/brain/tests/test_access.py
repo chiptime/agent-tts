@@ -447,3 +447,32 @@ def test_worktree_routes_follow_the_write_and_read_matrix():
         )
         assert label is None
         assert refusal == access.DEVICE_NOT_PAIRED
+
+
+def test_mux_crud_routes_are_classified_as_write_and_not_exempt():
+    """P132-31 S1: all 4 tab/pane CRUD routes are POST-only writes behind
+    Origin + device pairing, never device-exempt."""
+    cfg = gate_settings()
+    for path in (
+        "/tab/tab-1/close",
+        "/tab/tab-1/rename",
+        "/pane/pane-1/close",
+        "/pane/pane-1/rename",
+        "/pane/tmux:%251/close",
+    ):
+        assert access.classify("POST", path) == "write"
+        assert access.is_device_exempt("POST", path) is False
+        assert access.check_access({"host": "node.tail1234.ts.net"}, "write", cfg) == (
+            access.ORIGIN_REQUIRED
+        )
+        assert access.check_access(
+            {"host": "node.tail1234.ts.net", "origin": "https://node.tail1234.ts.net"},
+            "write",
+            cfg,
+        ) is None
+        for other_method in ("GET", "PUT", "DELETE"):
+            assert access.classify(other_method, path) == "read"
+    # Nested look-alikes must not match single-segment rules.
+    assert access.classify("POST", "/tab/a/b/close") == "read"
+    assert access.classify("POST", "/pane/a/b/rename") == "read"
+

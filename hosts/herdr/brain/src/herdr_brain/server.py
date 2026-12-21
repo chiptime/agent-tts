@@ -7069,6 +7069,195 @@ def create_app(
             detail=str(result.get("detail") or "No se pudo cambiar de espacio."),
         )
 
+    # ── P132-31: mux tab/pane CRUD write routes ──────────────────────────────
+    _CRUD_ID_MAX = 128
+    _CRUD_LABEL_MAX = 200
+
+    def _has_ctrl(value: str) -> bool:
+        return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+    def _valid_crud_id(raw_id: str) -> bool:
+        if not raw_id or not raw_id.strip():
+            return False
+        if len(raw_id) > _CRUD_ID_MAX:
+            return False
+        return not _has_ctrl(raw_id)
+
+    def _audit_mux_crud(
+        request: Request,
+        action: str,
+        outcome: str,
+        *,
+        tab_id: Optional[str] = None,
+        pane_id: Optional[str] = None,
+        chars: Optional[int] = None,
+    ) -> None:
+        detail: dict = {"outcome": outcome}
+        if tab_id is not None:
+            detail["tab_id"] = tab_id
+        if chars is not None:
+            detail["chars"] = chars
+        entry: dict = {
+            "action": action,
+            "device": audit_device(request),
+            "detail": detail,
+        }
+        if pane_id is not None:
+            entry["pane_id"] = pane_id
+        audit_log.record(entry)
+
+    async def _parse_rename_label(
+        request: Request,
+        *,
+        allow_null: bool,
+    ) -> tuple[bool, Optional[str]]:
+        """Parse and validate ``{"label": ...}`` manually (no 422 input echo)."""
+        try:
+            payload = await request.json()
+        except ValueError:
+            return False, None
+        if not isinstance(payload, dict) or set(payload) != {"label"}:
+            return False, None
+        raw_label = payload["label"]
+        if raw_label is None:
+            if allow_null:
+                return True, None
+            return False, None
+        if not isinstance(raw_label, str):
+            return False, None
+        if len(raw_label) > _CRUD_LABEL_MAX or _has_ctrl(raw_label):
+            return False, None
+        clean = raw_label.strip()
+        if not clean:
+            return False, None
+        return True, clean
+
+    def _raise_for_crud_outcome(
+        outcome: str,
+        *,
+        action: str,
+        clearing: bool = False,
+    ) -> None:
+        if outcome == "not_found":
+            raise HTTPException(status_code=404, detail="not_found")
+        if outcome == "unsupported":
+            raise HTTPException(
+                status_code=501,
+                detail="clear_unsupported" if clearing else "unsupported",
+            )
+        if outcome == "refused":
+            if clearing:
+                raise HTTPException(status_code=501, detail="clear_unsupported")
+            raise HTTPException(status_code=422, detail="refused")
+        logger.warning("mux crud %s failed", action)
+        raise HTTPException(status_code=502, detail="mux_error")
+
+    @app.post("/tab/{tab_id}/close")
+    async def tab_close(request: Request, tab_id: str) -> dict:
+        if not _valid_crud_id(tab_id):
+            _audit_mux_crud(request, "tab.close", "invalid_id")
+            raise HTTPException(status_code=422, detail="invalid_id")
+        try:
+            result = await asyncio.to_thread(tools.close_tab, tab_id)
+        except Exception:  # noqa: BLE001 — honest 502 without exc_info leak
+            _audit_mux_crud(request, "tab.close", "error")
+            _raise_for_crud_outcome("error", action="tab.close")
+        outcome = str(result.get("outcome") or "error")
+        _audit_mux_crud(
+            request,
+            "tab.close",
+            outcome,
+            tab_id=tab_id if outcome == "ok" else None,
+        )
+        if outcome != "ok":
+            _raise_for_crud_outcome(outcome, action="tab.close")
+        return {"ok": True, "tab_id": tab_id}
+
+    @app.post("/tab/{tab_id}/rename")
+    async def tab_rename(request: Request, tab_id: str) -> dict:
+        if not _valid_crud_id(tab_id):
+            _audit_mux_crud(request, "tab.rename", "invalid_id")
+            raise HTTPException(status_code=422, detail="invalid_id")
+        ok, clean_label = await _parse_rename_label(request, allow_null=False)
+        if not ok or clean_label is None:
+            _audit_mux_crud(request, "tab.rename", "invalid_body")
+            raise HTTPException(status_code=422, detail="invalid_body")
+        chars = len(clean_label)
+        try:
+            result = await asyncio.to_thread(tools.rename_tab, tab_id, clean_label)
+        except Exception:  # noqa: BLE001 — honest 502 without exc_info leak
+            _audit_mux_crud(request, "tab.rename", "error", chars=chars)
+            _raise_for_crud_outcome("error", action="tab.rename")
+        outcome = str(result.get("outcome") or "error")
+        _audit_mux_crud(
+            request,
+            "tab.rename",
+            outcome,
+            tab_id=tab_id if outcome == "ok" else None,
+            chars=chars,
+        )
+        if outcome != "ok":
+            _raise_for_crud_outcome(outcome, action="tab.rename")
+        return {"ok": True, "tab_id": tab_id, "label": clean_label}
+
+    @app.post("/pane/{pane_id}/close")
+    async def pane_close(request: Request, pane_id: str) -> dict:
+        if not _valid_crud_id(pane_id):
+            _audit_mux_crud(request, "pane.close", "invalid_id")
+            raise HTTPException(status_code=422, detail="invalid_id")
+        info = await asyncio.to_thread(tools.pane_info, pane_id)
+        if info is None:
+            _audit_mux_crud(request, "pane.close", "not_found")
+            raise HTTPException(status_code=404, detail="not_found")
+        try:
+            result = await asyncio.to_thread(tools.close_pane, pane_id)
+        except Exception:  # noqa: BLE001 — honest 502 without exc_info leak
+            _audit_mux_crud(request, "pane.close", "error")
+            _raise_for_crud_outcome("error", action="pane.close")
+        outcome = str(result.get("outcome") or "error")
+        _audit_mux_crud(
+            request,
+            "pane.close",
+            outcome,
+            pane_id=pane_id if outcome == "ok" else None,
+        )
+        if outcome != "ok":
+            _raise_for_crud_outcome(outcome, action="pane.close")
+        return {"ok": True, "pane_id": pane_id}
+
+    @app.post("/pane/{pane_id}/rename")
+    async def pane_rename(request: Request, pane_id: str) -> dict:
+        if not _valid_crud_id(pane_id):
+            _audit_mux_crud(request, "pane.rename", "invalid_id")
+            raise HTTPException(status_code=422, detail="invalid_id")
+        ok, clean_label = await _parse_rename_label(request, allow_null=True)
+        if not ok:
+            _audit_mux_crud(request, "pane.rename", "invalid_body")
+            raise HTTPException(status_code=422, detail="invalid_body")
+        info = await asyncio.to_thread(tools.pane_info, pane_id)
+        if info is None:
+            _audit_mux_crud(request, "pane.rename", "not_found")
+            raise HTTPException(status_code=404, detail="not_found")
+        clearing = clean_label is None
+        mux_label = "" if clearing else clean_label
+        chars = 0 if clearing else len(clean_label)
+        try:
+            result = await asyncio.to_thread(tools.rename_pane, pane_id, mux_label)
+        except Exception:  # noqa: BLE001 — honest 502 without exc_info leak
+            _audit_mux_crud(request, "pane.rename", "error", chars=chars)
+            _raise_for_crud_outcome("error", action="pane.rename", clearing=clearing)
+        outcome = str(result.get("outcome") or "error")
+        _audit_mux_crud(
+            request,
+            "pane.rename",
+            outcome,
+            pane_id=pane_id if outcome == "ok" else None,
+            chars=chars,
+        )
+        if outcome != "ok":
+            _raise_for_crud_outcome(outcome, action="pane.rename", clearing=clearing)
+        return {"ok": True, "pane_id": pane_id, "label": clean_label}
+
     @app.post("/operator/preset")
     def operator_preset(request: Request, body: OperatorPresetRequest) -> dict:
         """Sends one labelled key preset to one exact pane.

@@ -249,6 +249,12 @@ _WRITE_RULES = (
     # and one for the pin: nested look-alikes keep reading as reads.
     ("POST", re.compile(r"^/pane/[^/]+/pins$")),
     ("DELETE", re.compile(r"^/pane/[^/]+/pins/[^/]+$")),
+    # P132-31: mux tab/pane CRUD write routes — destructive close and
+    # rename mutations behind Origin + device pairing and audited as
+    # tab.close / tab.rename / pane.close / pane.rename. Single segment
+    # id only: nested look-alikes keep reading as reads.
+    ("POST", re.compile(r"^/tab/[^/]+/(close|rename)$")),
+    ("POST", re.compile(r"^/pane/[^/]+/(close|rename)$")),
     ("POST", re.compile(r"^/approval/[^/]+/(approve|reject|resolve)$")),
     ("PATCH", re.compile(r"^/approval/[^/]+$")),
     ("POST", re.compile(r"^/devices/revoke$")),
