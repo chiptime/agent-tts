@@ -564,6 +564,7 @@
     }
     if (walkyUI && walkyUI.isOpen() && !st.herdrWalkySheet) walkyUI.closeFromHistory();
     if (sentUI && sentUI.isOpen() && !st.herdrSentSheet) sentUI.closeFromHistory();
+    if (paneActionsUI && paneActionsUI.isOpen() && !st.herdrPaneActionsSheet) paneActionsUI.closeFromHistory();
     if (CallEngineUI.drawerOpenGet() && !st.herdrDrawer && !st.herdrConvSheet && !st.herdrSettings && !st.herdrCallsSheet) {
       CallEngineUI.drawerOpenSet(false);
       drawer.classList.remove("open");
@@ -652,6 +653,7 @@
      * closes first. If no sheet is open and zen mode is active, escape
      * exits zen. */
     if (event.key !== "Escape") return;
+    if (paneActionsUI && paneActionsUI.isOpen()) { paneActionsUI.close(); return; }
     if (walkyUI && walkyUI.isOpen()) { walkyUI.close(); return; }
     if (sentUI && sentUI.isOpen()) { sentUI.escape(); return; }
     if (newSheetOpen) { closeNewSheet(); return; }
@@ -7054,8 +7056,24 @@
     selectedPaneSet: function (v) { selectedPane = v; },
     lastEffectivePane: function () { return lastEffectivePane; },
     lastEffectivePaneSet: function (v) { lastEffectivePane = v; },
-    lastView: function () { return lastView; }
+    lastView: function () { return lastView; },
+    openPaneActions: function (target) { if (paneActionsUI) paneActionsUI.openPane(target); },
+    openTabActions: function (target) { if (paneActionsUI) paneActionsUI.openTab(target); }
   });
+
+  var paneActionsUI = window.PaneActions && typeof window.PaneActions.createPaneActions === "function"
+    ? window.PaneActions.createPaneActions({
+        t: t,
+        showToast: showToast,
+        withDeviceAuth: withDeviceAuth,
+        maybeOfferPairing: maybeOfferPairing,
+        getMux: function () { return HerdSheetUI.lastMuxGet(); },
+        onMutated: function () {
+          refreshHerd();
+          HerdSheetUI.refreshSpaces();
+        }
+      })
+    : null;
 
   /* Herd glue: same-name forwards for the staying call sites. */
   function renderHerd() { return HerdSheetUI.renderHerd.apply(HerdSheetUI, arguments); }

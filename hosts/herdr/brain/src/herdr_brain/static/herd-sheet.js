@@ -362,12 +362,16 @@
         var id = space.workspace_id;
         if (typeof id !== "string" || !id) continue;
         var label = typeof space.label === "string" && space.label ? space.label : id;
-        rows.push({
+        var spaceRow = {
           workspace_id: id,
           label: label,
           cwd: typeof space.cwd === "string" && space.cwd ? space.cwd : "",
           focused: !!space.focused,
-        });
+        };
+        if (typeof space.tab_id === "string" && space.tab_id) {
+          spaceRow.tab_id = space.tab_id;
+        }
+        rows.push(spaceRow);
       }
       return { mode: "rows", rows: rows };
     }
@@ -498,6 +502,11 @@
 
   function renderSpaces(body) {
     body = body || {};
+    if (body.mux && typeof body.mux === "object") {
+      var incomingHasCaps = !!(body.mux.capabilities && Array.isArray(body.mux.capabilities.supported));
+      var currentHasCaps = !!(lastMuxState && lastMuxState.capabilities && Array.isArray(lastMuxState.capabilities.supported));
+      if (incomingHasCaps || !currentHasCaps) lastMuxState = body.mux;
+    }
     ensureSpacesSection();
     var shape = spModel.section(body.spaces, body.mux);
     convSpacesEl.style.display = shape.mode === "hidden" ? "none" : "";
@@ -551,6 +560,30 @@
     btn.addEventListener("click", (function (row) {
       return function () { focusSpace(row); };
     })(space));
+    if (space.tab_id && deps.openTabActions) {
+      var wrap = document.createElement("span");
+      wrap.className = "cs-space-wrap";
+      wrap.appendChild(btn);
+      var actBtn = document.createElement("button");
+      actBtn.type = "button";
+      actBtn.className = "cs-space-actions";
+      actBtn.setAttribute("data-tab-actions", space.tab_id);
+      actBtn.setAttribute("aria-label", t("paneActions.open_tab", { name: space.label }));
+      actBtn.textContent = "⋯";
+      actBtn.addEventListener("click", (function (row) {
+        return function (ev) {
+          ev.stopPropagation();
+          deps.openTabActions({
+            id: row.tab_id,
+            label: row.label,
+            mux: lastMuxState,
+          });
+        };
+      })(space));
+      wrap.appendChild(actBtn);
+      convSpacesBody.appendChild(wrap);
+      return;
+    }
     convSpacesBody.appendChild(btn);
   }
 
@@ -855,17 +888,19 @@
       var cls = "conv-row" + (id === effective ? " current" : "");
       el = existing[id];
       if (!el) {
-        el = document.createElement("button");
-        el.type = "button";
+        el = document.createElement("div");
         el.className = "conv-row";
         el.setAttribute("data-pane", id);
+        var selectBtn = document.createElement("button");
+        selectBtn.type = "button";
+        selectBtn.className = "cr-select";
         var dotEl = document.createElement("span");
         dotEl.className = "st";
         dotEl.textContent = "●";
-        el.appendChild(dotEl);
+        selectBtn.appendChild(dotEl);
         var mainEl = document.createElement("span");
         mainEl.className = "cr-main";
-        el.appendChild(mainEl);
+        selectBtn.appendChild(mainEl);
         var nameEl = document.createElement("span");
         nameEl.className = "cr-name";
         mainEl.appendChild(nameEl);
@@ -886,18 +921,40 @@
         mainEl.appendChild(hostEl);
         var statusEl = document.createElement("span");
         statusEl.className = "cr-status";
-        el.appendChild(statusEl);
+        selectBtn.appendChild(statusEl);
         var checkEl = document.createElement("span");
         checkEl.className = "cr-check";
         checkEl.setAttribute("aria-hidden", "true");
         checkEl.textContent = "✓";
-        el.appendChild(checkEl);
-        el.addEventListener("click", (function (paneId) {
+        selectBtn.appendChild(checkEl);
+        selectBtn.addEventListener("click", (function (paneId) {
           return function () {
             selectAgent(paneId);
             closeConvSheet();
           };
         })(id));
+        el.appendChild(selectBtn);
+        if (deps.openPaneActions) {
+          var actionsBtn = document.createElement("button");
+          actionsBtn.type = "button";
+          actionsBtn.className = "cr-actions-btn";
+          actionsBtn.setAttribute("data-pane-actions", id);
+          actionsBtn.setAttribute("aria-label", t("paneActions.open_pane", { name: name }));
+          actionsBtn.textContent = "⋯";
+          actionsBtn.addEventListener("click", (function (paneId) {
+            return function (ev) {
+              ev.stopPropagation();
+              var rowAgent = herdEntry(paneId);
+              var rowLabel = rowAgent ? agentDisplayName(rowAgent) : paneId;
+              deps.openPaneActions({
+                id: paneId,
+                label: rowLabel,
+                mux: lastMuxState,
+              });
+            };
+          })(id));
+          el.appendChild(actionsBtn);
+        }
       }
       var status = displayStatus(agent);
       /* PN-09 S2: an unreachable pane names its dead child when the
@@ -912,10 +969,10 @@
           : status) : "";
       var dotCls = "st " + status;
       var ariaNow = id === effective ? "true" : "false";
-      var dotNode = el.firstChild;
-      var mainNode = dotNode.nextSibling;
-      var nameNode = mainNode.firstChild;
-      var subNode = nameNode.nextSibling;
+      var dotNode = el.querySelector(".st");
+      var mainNode = el.querySelector(".cr-main");
+      var nameNode = mainNode.querySelector(".cr-name");
+      var subNode = mainNode.querySelector(".cr-sub");
       var harnessNode = mainNode.querySelector(".cr-harness");
       var lastNode = mainNode.querySelector(".cr-last");
       if (!harnessNode) {
@@ -926,7 +983,14 @@
         else mainNode.appendChild(harnessNode);
       }
       var hostNode = mainNode.querySelector(".cr-host");
-      var statusNode = mainNode.nextSibling;
+      var statusNode = el.querySelector(".cr-status");
+      var actionsBtnNode = el.querySelector(".cr-actions-btn");
+      if (actionsBtnNode) {
+        var actionsAria = t("paneActions.open_pane", { name: name });
+        if (actionsBtnNode.getAttribute("aria-label") !== actionsAria) {
+          actionsBtnNode.setAttribute("aria-label", actionsAria);
+        }
+      }
       var subText = agent.agent_error
         ? "⚠ " + (agent.agent_error.message || agent.agent_error.name)
         : agentWorkspaceSub(agent);
@@ -1151,6 +1215,7 @@
       closeConvSheet: closeConvSheet,
       lastHerdGet: lastHerdGet,
       lastPeersGet: lastPeersGet,
+      lastMuxGet: function () { return lastMuxState; },
       convSheetOpenGet: convSheetOpenGet,
       convSheetOpenSet: convSheetOpenSet,
       paneRowId: paneRowId,

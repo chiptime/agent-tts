@@ -916,7 +916,40 @@
     "calls.detail_error": "Error al cargar la transcripción",
     "calls.load_more": "Cargar más",
     "calls.role_user": "Tú",
-    "calls.role_assistant": "Brain"
+    "calls.role_assistant": "Brain",
+
+    /* ---- pane/tab actions sheet (P132-32) ---- */
+    "paneActions.aria": "Acciones del panel o pestaña",
+    "paneActions.open_pane": "Acciones para {name}",
+    "paneActions.open_tab": "Acciones de pestaña para {name}",
+    "paneActions.title_pane": "Acciones del panel",
+    "paneActions.title_tab": "Acciones de la pestaña",
+    "paneActions.close_sheet": "Cerrar",
+    "paneActions.none_available": "Este multiplexor no declara acciones de renombrar ni cerrar para este elemento.",
+    "paneActions.rename_label": "Nombre",
+    "paneActions.rename_save": "Guardar",
+    "paneActions.rename_clear": "Limpiar",
+    "paneActions.renamed": "Nombre actualizado",
+    "paneActions.renamed_cleared": "Etiqueta eliminada",
+    "paneActions.close_pane": "Cerrar panel",
+    "paneActions.close_tab": "Cerrar pestaña",
+    "paneActions.close_confirm": "Confirmar cierre",
+    "paneActions.close_arm_pane": "¿Cerrar el panel «{name}»? Toca confirmar para cerrarlo.",
+    "paneActions.close_arm_tab": "¿Cerrar la pestaña «{name}»? Toca confirmar para cerrarla.",
+    "paneActions.close_arm_tab_count": "¿Cerrar la pestaña «{name}» ({n} paneles)? Toca confirmar para cerrarla.",
+    "paneActions.closed_pane": "Panel cerrado",
+    "paneActions.closed_tab": "Pestaña cerrada",
+    "paneActions.err_empty_tab": "El nombre de la pestaña no puede estar vacío.",
+    "paneActions.err_too_long": "Máximo 200 caracteres.",
+    "paneActions.err_invalid_chars": "El nombre contiene caracteres no válidos.",
+    "paneActions.err_not_found": "El elemento ya no existe.",
+    "paneActions.err_invalid": "Solicitud no válida.",
+    "paneActions.err_unsupported": "El multiplexor activo no soporta esta acción.",
+    "paneActions.err_clear_unsupported": "Este multiplexor no permite dejar la etiqueta vacía.",
+    "paneActions.err_mux": "El multiplexor devolvió un error.",
+    "paneActions.err_auth": "Empareja este dispositivo para ejecutar acciones.",
+    "paneActions.err_network": "Sin conexión con el brain.",
+    "paneActions.err_generic": "No se pudo completar la acción."
   };
 
   if (typeof module !== "undefined" && module.exports) {

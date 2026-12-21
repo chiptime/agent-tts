@@ -205,7 +205,7 @@ EXPECTED_DIGESTS = {
     # pins.js script tag, cockpit.js wiring and the pins.* labels).
     # P132-11 re-pin ("/", both i18n) + new /crew.js: CrewUI census card
     # with inline SVG health rings inside Ajustes (#crew-box).
-    "/": "b02a70ad84a23242b97595bd2551527e370dba14572082319e353e4e17ee44d6",
+    "/": "83c2c557b4a80ea3560ef8516060fc6b97e2ae8ea9688d826a9ee644d22767da",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -294,14 +294,14 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "6d18c329013c7127257c0322322b94e9e51b5e40c118470df782a3f68e7b1980",
+    "/app.js": "43a07fdc2668620cdcb896017de1126d09675548819bba722862108381f77e59",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "eece99a9f99cece36126c9254f16ea071bc5b0b87a9a181e05abdf2d02c92ee3",
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.
-    "/herd-sheet.js": "abeb215ff3be846fe760f6755b36ae65d8a6143eb25d55310a8e746c8d98830a",
+    "/herd-sheet.js": "519b73ba0eece7811ae173c97f0e2159d315aaf86ea0cccf8dc266110c4792a4",
     # PN-22 phase 1: the call engine module itself (call state machine,
     # pill/strip render, drawer, audio queue + karaoke, voice engines,
     # barge-in, ask pipeline, voice diag), extracted verbatim; the
@@ -377,8 +377,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "6425c55c41e8d6bfa3034c2df5bb89837d94e6d6fcee2b00187d17bf860f9165",
-    "/i18n/es.js": "91f6cf5e4f084d235f41cab90b6ffc2940f62dfd6364a0d441475120b9efaacb",
+    "/i18n/en.js": "be2cb89caa35907b1d7ccd8284cd4815c93128b6323683daf269d0c84709ce49",
+    "/i18n/es.js": "6d448ee4a58106c020a5e536eaea2ef0ad3d3884dbc1e05767e782ffbb2ea8b8",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
@@ -425,6 +425,8 @@ EXPECTED_DIGESTS = {
     "/attachments.js": "a7b6e8a15b5d5a41585dafd160954eec6bbb062ce457d291aeb1544ff3276fa8",
     # P132-11: CrewUI (census with inline SVG health rings inside Ajustes).
     "/crew.js": "ee3290360db0656c0a4949f6f74e1fb550f1d09f81a7f8303449f2c8dd17a855",
+    # P132-32: capability-gated pane/tab action sheet (zero boot fetches).
+    "/pane-actions.js": "cb88ae698e70f615fade0380f2a9bc86b010aa18916d57bf1e72806c1d899892",
 }
 
 

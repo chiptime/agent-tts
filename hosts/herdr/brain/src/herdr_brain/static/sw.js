@@ -62,7 +62,7 @@ var SHELL_ASSETS = [
   "/settings.js", "/updates.js", "/dock.js", "/palette.js",
   "/cockpit.js", "/herd-sheet.js", "/call-engine.js",
   "/stream-uplink.js", "/stream-worklet.js", "/confirm.js", "/walky.js",
-  "/sent.js", "/attachments.js", "/pins.js", "/crew.js",
+  "/sent.js", "/attachments.js", "/pins.js", "/crew.js", "/pane-actions.js",
   "/sw.js", "/manifest.webmanifest", "/icon.svg",
 ];
 var SHELL_ASSET_SET = {};
@@ -83,7 +83,7 @@ var NETWORK_FIRST_ASSETS = { "/stream-worklet.js": true, "/confirm.js": true, "/
  * path were ever added to the shell by mistake, these stay network. */
 var API_DENYLIST = [
   "/events", "/ask", "/transcribe", "/audio/", "/history", "/view", "/herd",
-  "/push/", "/msg/", "/operator/", "/pane/", "/approval/", "/call/",
+  "/push/", "/msg/", "/operator/", "/pane/", "/tab/", "/approval/", "/call/",
   "/devices", "/pair", "/build", "/tts", "/reset", "/conversation",
   "/call-history", "/crew/status", "/session/folders", "/session/worktree",
 ];
