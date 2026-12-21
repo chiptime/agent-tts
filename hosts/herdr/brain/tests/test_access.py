@@ -342,6 +342,38 @@ def test_crew_status_is_a_device_gated_read_like_herd():
     assert census == herd == (None, "dispositivo no emparejado")
 
 
+def test_operator_claude_commands_is_a_device_gated_read_like_config_and_herd():
+    """P132-17b S4: GET /operator/claude-commands is a plain read — never
+    a write, never device-exempt, never query-token-allowed — so once
+    pairing is enforced it demands the device credential exactly like
+    ``/operator/config`` and ``/herd``."""
+    for path in ("/operator/claude-commands", "/operator/config", "/herd"):
+        assert access.classify("GET", path) == "read"
+        assert access.is_device_exempt("GET", path) is False
+        assert access.query_token_allowed("GET", path) is False
+    for method in ("POST", "PUT", "DELETE"):
+        assert access.classify(method, "/operator/claude-commands") == "read"
+    cfg = gate_settings()
+
+    class EnforcedStore:
+        def enforced(self):
+            return True
+
+        def resolve_status(self, token):
+            return "invalid", None
+
+        def peek(self, token):
+            return None
+
+        def resolve(self, token):
+            return None
+
+    herd = access.guard({"host": "127.0.0.1"}, "GET", "/herd", cfg, EnforcedStore())
+    op_cfg = access.guard({"host": "127.0.0.1"}, "GET", "/operator/config", cfg, EnforcedStore())
+    cmds = access.guard({"host": "127.0.0.1"}, "GET", "/operator/claude-commands", cfg, EnforcedStore())
+    assert cmds == op_cfg == herd == (None, "dispositivo no emparejado")
+
+
 def test_folder_routes_follow_the_write_and_read_matrix():
     """P132-35b S1/S4: POST /session/folders/star mutates persisted
     favourites — write gate (Origin + device), never device-exempt.

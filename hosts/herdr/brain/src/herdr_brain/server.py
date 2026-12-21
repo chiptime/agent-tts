@@ -66,6 +66,12 @@ from . import subagents as subagents_module
 from . import workspace
 from . import worktree_service
 from .audit import AuditLog
+from .claude_commands import (
+    MAX_COMMANDS as MAX_CLAUDE_COMMANDS,
+    ClaudeCommandCache,
+    cache_key as claude_command_cache_key,
+    discover_commands as discover_claude_commands,
+)
 from .config import Settings
 from .consult import ConsultService
 from .crew.aggregate import remote_pane_id, split_pane_id
@@ -1904,6 +1910,12 @@ def create_app(
     # HERDR_BRAIN_CONFIG_DIR / XDG like config.env.
     if operator_config is None:
         operator_config = OperatorConfig()
+
+    # Claude slash-command discovery cache (P132-17b): 30 s TTL memo
+    # guarded by a threading.Lock because discovery runs off the event
+    # loop via asyncio.to_thread.
+    claude_commands_cache = ClaudeCommandCache(ttl_s=30.0)
+    claude_commands_lock = threading.Lock()
 
     # Crew federation (S7): the lead-side gateway exists ONLY when this
     # host declared a crew (roster role lead/peer). Injectable for
@@ -6352,6 +6364,83 @@ def create_app(
                 {"id": row.id, "label": row.label, "no_prompts": row.no_prompts}
                 for row in operator_config.launchers()
             ],
+        }
+
+    _claude_cmd_control_re = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+    @app.get("/operator/claude-commands")
+    async def operator_claude_commands_route(
+        pane_id: Optional[str] = Query(default=None),
+    ) -> dict:
+        """Bounded `.claude/commands` discovery for one live pane (P132-17b).
+
+        Resolves ``cwd`` and ``harness`` strictly server-side from the live
+        pane — any client-supplied ``cwd`` query parameter is ignored. Runs
+        pane lookup and bounded disk discovery off the event loop via
+        ``asyncio.to_thread`` with a 30 s thread-safe TTL cache.
+        """
+        def _resolve_and_load() -> tuple[Optional[str], list[dict]]:
+            raw_pane = pane_id if isinstance(pane_id, str) else None
+            if raw_pane:
+                if (
+                    len(raw_pane) > MAX_SESSION_ID_CHARS
+                    or _claude_cmd_control_re.search(raw_pane)
+                ):
+                    raise HTTPException(status_code=404, detail="unknown_pane")
+                try:
+                    peer = crew_remote_peer(raw_pane)
+                except HTTPException:
+                    raise HTTPException(
+                        status_code=404, detail="unknown_pane"
+                    ) from None
+                if peer is not None:
+                    raise HTTPException(status_code=404, detail="unknown_pane")
+                pane_lookup = getattr(tools, "pane_info", None)
+                info = pane_lookup(raw_pane) if callable(pane_lookup) else None
+                if not isinstance(info, dict) or info.get("pane_id") != raw_pane:
+                    raise HTTPException(status_code=404, detail="unknown_pane")
+                resolved_id: Optional[str] = info.get("pane_id")
+                raw_cwd = info.get("cwd")
+                harness = info.get("agent")
+            else:
+                resolve_fn = getattr(tools, "resolve_target", None)
+                try:
+                    target = resolve_fn(None) if callable(resolve_fn) else None
+                except Exception:  # noqa: BLE001 — fail-soft when no pane focused
+                    target = None
+                if target is None:
+                    return None, []
+                resolved_id = getattr(target, "pane_id", None)
+                raw_cwd = getattr(target, "cwd", None)
+                harness = getattr(target, "agent", None)
+
+            if not raw_cwd or not isinstance(raw_cwd, str):
+                return resolved_id, []
+            cwd_path = Path(raw_cwd)
+            home_path = Path.home()
+            key = claude_command_cache_key(cwd_path, harness, home_path)
+            with claude_commands_lock:
+                rows = claude_commands_cache.get_or_load(
+                    key,
+                    lambda: discover_claude_commands(
+                        cwd=cwd_path,
+                        harness=harness,
+                        home_dir=home_path,
+                    ),
+                )
+            return resolved_id, rows
+
+        try:
+            resolved_id, rows = await asyncio.to_thread(_resolve_and_load)
+        except HTTPException:
+            raise
+        except Exception:  # noqa: BLE001 — never 500 or leak paths/secrets
+            logger.warning("claude-commands discovery failed unexpectedly")
+            return {"commands": [], "pane_id": None, "truncated": False}
+        return {
+            "commands": rows,
+            "pane_id": resolved_id,
+            "truncated": len(rows) >= MAX_CLAUDE_COMMANDS,
         }
 
     @app.post("/operator/launch")
