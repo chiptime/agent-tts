@@ -276,6 +276,9 @@ _WRITE_RULES = (
     # active pane (or one validated host) — a write behind the same
     # Origin + device gate and audit trail as /msg/send.
     ("POST", re.compile(r"^/msg/broadcast$")),
+    # P132-68: per-pane walky silencing persists off.json (0600) — a
+    # write behind the same Origin + device gate and audit trail.
+    ("POST", re.compile(r"^/msg/off$")),
     # S3 operator surfaces: a launch executes an allowlisted row in a
     # fresh shell tab, a preset types keys into a live pane — both are
     # writes behind the device gate and the audit log, exactly like the

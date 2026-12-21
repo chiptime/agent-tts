@@ -6391,6 +6391,97 @@ def create_app(
             "outcome": outcome,
         }
 
+    @app.get("/msg/off")
+    def msg_off_status(pane_id: str = Query(default="")) -> dict:
+        """Read-only per-pane walky silencing state (P132-68).
+
+        Device-gated read (never exempt). Validates ``pane_id`` manually so
+        blank, oversized, or control-character values return a fixed 422
+        detail with zero echo. Never mutates ``off.json`` or ``ledger.json``.
+        """
+        if msg_service_ is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Los mensajes del brain no están disponibles: el registro "
+                    "de mensajes está dañado (revisa el arranque)."
+                ),
+            )
+        if (
+            not pane_id.strip()
+            or len(pane_id) > MAX_SESSION_ID_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in pane_id)
+        ):
+            raise HTTPException(status_code=422, detail="invalid pane_id")
+        return {
+            "pane_id": pane_id,
+            "off": msg_service_.is_off(pane_id),
+        }
+
+    @app.post("/msg/off")
+    async def msg_off(request: Request) -> dict:
+        """Silence or re-enable agent walky typing for one pane (P132-68).
+
+        Manual JSON validation (C5) ensures malformed payloads, extra
+        keys, invalid ``pane_id``, or non-boolean ``off`` values return a
+        fixed 422 message with zero input echo. Offloads synchronous disk
+        and lock operations via ``asyncio.to_thread`` (C8).
+        """
+        if msg_service_ is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Los mensajes del brain no están disponibles: el registro "
+                    "de mensajes está dañado (revisa el arranque)."
+                ),
+            )
+        try:
+            payload = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            raise HTTPException(
+                status_code=422, detail="invalid JSON body"
+            ) from None
+        if not isinstance(payload, dict):
+            raise HTTPException(
+                status_code=422, detail="body must be a JSON object"
+            )
+        if set(payload) != {"pane_id", "off"}:
+            raise HTTPException(
+                status_code=422,
+                detail="request body must contain only pane_id and off",
+            )
+        pane_id = payload["pane_id"]
+        if (
+            not isinstance(pane_id, str)
+            or not pane_id.strip()
+            or len(pane_id) > MAX_SESSION_ID_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in pane_id)
+        ):
+            raise HTTPException(status_code=422, detail="invalid pane_id")
+        off = payload["off"]
+        if not isinstance(off, bool):
+            raise HTTPException(status_code=422, detail="off must be a boolean")
+        device = audit_device(request) or "pwa"
+        try:
+            result = await asyncio.to_thread(
+                msg_service_.set_off,
+                pane_id,
+                off,
+                device=device,
+            )
+        except WalkyRefusal as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except MsgStoreError:
+            logger.error("msg off refused: store corrupt")
+            raise HTTPException(
+                status_code=500,
+                detail="El registro de silencio de walky está dañado.",
+            ) from None
+        return {
+            "pane_id": pane_id,
+            "off": bool(result),
+        }
+
     # ── Operator surfaces (S3, doc 06) — read dock + two writes ──────
 
     @app.get("/operator/config")
