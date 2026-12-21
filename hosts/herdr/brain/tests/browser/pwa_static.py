@@ -42,6 +42,7 @@ PWA_STATIC_NAMES = (
     "sent.js",        # P132-07: SentUI sent-line sheet, suggestion chips and Ajustes toggle
     "attachments.js",  # P132-15: composer attachments (paste/camera chips, markers)
     "pins.js",         # P132-47: PinsSheet UI (hold menu, marks, sheet, jump to the turn)
+    "crew.js",         # P132-11: CrewUI census with inline SVG health rings in Ajustes
 )
 
 

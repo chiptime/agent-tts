@@ -203,7 +203,9 @@ EXPECTED_DIGESTS = {
     # P132-47 re-pin ("/", /cockpit.js, both i18n) + the new /pins.js: the
     # PinsSheet UI (#pins-open button, sheet/menu/notice markup + CSS, the
     # pins.js script tag, cockpit.js wiring and the pins.* labels).
-    "/": "1b5b21c58ee11e42951fc03ff61f3127215e8c97c2904044c9eb9578e738247c",
+    # P132-11 re-pin ("/", both i18n) + new /crew.js: CrewUI census card
+    # with inline SVG health rings inside Ajustes (#crew-box).
+    "/": "bf619a0bb793288922b9a765c4b7206c641dd9cb44a8972ebc8f65746d8ff588",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -375,8 +377,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "558c05d98a5283d21a898465c203ccd3b12cad4f9596b4c5b1000fe8a39c02c3",
-    "/i18n/es.js": "896505dc9839a0741204bca73e936ae324364b673699305baf316f89b36853af",
+    "/i18n/en.js": "c3b679ee9817771c01604984a88a07e586546563acfee160eb4379db6146982f",
+    "/i18n/es.js": "4055ef5764b20d2e55040aef4586ac951d5b8b4d7ad4678061dc16416b40b446",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
@@ -421,6 +423,8 @@ EXPECTED_DIGESTS = {
     # on send); "/" (chip row, camera in the sent strip, file input, script tag), "/app.js"
     # (compose-before-guard glue) and both i18n (attach.*) re-pinned; /sw.js precaches it.
     "/attachments.js": "a7b6e8a15b5d5a41585dafd160954eec6bbb062ce457d291aeb1544ff3276fa8",
+    # P132-11: CrewUI (census with inline SVG health rings inside Ajustes).
+    "/crew.js": "ee3290360db0656c0a4949f6f74e1fb550f1d09f81a7f8303449f2c8dd17a855",
 }
 
 
