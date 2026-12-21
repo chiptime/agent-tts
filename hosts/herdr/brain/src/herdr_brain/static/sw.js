@@ -62,7 +62,7 @@ var SHELL_ASSETS = [
   "/settings.js", "/updates.js", "/dock.js", "/palette.js",
   "/cockpit.js", "/herd-sheet.js", "/call-engine.js",
   "/stream-uplink.js", "/stream-worklet.js", "/confirm.js", "/walky.js",
-  "/sent.js", "/attachments.js", "/pins.js",
+  "/sent.js", "/attachments.js", "/pins.js", "/crew.js",
   "/sw.js", "/manifest.webmanifest", "/icon.svg",
 ];
 var SHELL_ASSET_SET = {};
@@ -85,7 +85,7 @@ var API_DENYLIST = [
   "/events", "/ask", "/transcribe", "/audio/", "/history", "/view", "/herd",
   "/push/", "/msg/", "/operator/", "/pane/", "/approval/", "/call/",
   "/devices", "/pair", "/build", "/tts", "/reset", "/conversation",
-  "/call-history",
+  "/call-history", "/crew/status",
 ];
 
 var CACHE_PREFIX = "brain-shell-";
