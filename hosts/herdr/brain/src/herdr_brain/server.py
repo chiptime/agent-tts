@@ -572,6 +572,7 @@ _VERSIONED_REFS = (
     ('src="/i18n/es.js"', 'src="/i18n/es.js?v={v}"'),
     ('src="/i18n/en.js"', 'src="/i18n/en.js?v={v}"'),
     ('src="/settings.js"', 'src="/settings.js?v={v}"'),
+    ('src="/crew.js"', 'src="/crew.js?v={v}"'),
     ('src="/updates.js"', 'src="/updates.js?v={v}"'),
     ('src="/dock.js"', 'src="/dock.js?v={v}"'),
     # PN-21: the command palette loads BEFORE app.js (index.html script
