@@ -6714,7 +6714,9 @@ def create_app(
                 _audit("unknown_harness", chars={"branch": len(raw_branch)})
                 raise HTTPException(status_code=422, detail="unknown_harness")
 
-        if workspace_id is not None and not _known_workspace(tools, workspace_id):
+        if workspace_id is not None and not await asyncio.to_thread(
+            _known_workspace, tools, workspace_id
+        ):
             _audit("unknown_workspace", harness_name=harness, chars={"branch": len(raw_branch)})
             raise HTTPException(status_code=422, detail="unknown_workspace")
 
@@ -6798,8 +6800,10 @@ def create_app(
             }
 
         if request_id is None:
-            return do_worktree()
-        return launch_receipts.launch_once(f"worktree:{request_id}", do_worktree)
+            return await asyncio.to_thread(do_worktree)
+        return await asyncio.to_thread(
+            launch_receipts.launch_once, f"worktree:{request_id}", do_worktree
+        )
 
     @app.post("/session/new")
     def session_new(request: Request, body: SessionNewRequest) -> dict:

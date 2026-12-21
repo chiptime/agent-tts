@@ -591,3 +591,49 @@ class TestWorktreeHarnessAndAudit:
         assert resp.status_code == 502
         assert resp.json()["detail"] == wts.CREATE_FAILED
         assert _audit_lines(state_dir)[-1]["detail"]["outcome"] == wts.CREATE_FAILED
+
+    def test_create_worktree_runs_off_event_loop(
+        self, tmp_path, monkeypatch, rr, sandbox_tmp_prefix
+    ):
+        import asyncio
+        import threading
+
+        app, _, _ = _make_app(tmp_path, monkeypatch, roots=rr.roots)
+        client = TestClient(app)
+
+        observed: list[tuple[int, bool]] = []
+        orig_to_thread = asyncio.to_thread
+
+        def spy_create(*args, **kwargs):
+            # Inside asyncio.to_thread, there is no running event loop on this thread.
+            has_loop = True
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                has_loop = False
+            observed.append((threading.get_ident(), has_loop))
+            return {
+                "ok": True,
+                "target": str(rr.root / "proj-worktrees" / "feat-bg"),
+                "branch": "feat/bg",
+                "existed": False,
+            }
+
+        to_thread_calls = 0
+
+        async def spy_to_thread(func, /, *args, **kwargs):
+            nonlocal to_thread_calls
+            to_thread_calls += 1
+            return await orig_to_thread(func, *args, **kwargs)
+
+        monkeypatch.setattr(wts, "create_worktree", spy_create)
+        monkeypatch.setattr(asyncio, "to_thread", spy_to_thread)
+
+        resp = client.post(
+            "/session/worktree",
+            json={"cwd": str(rr.repo), "branch": "feat/bg"},
+        )
+        assert resp.status_code == 200
+        assert to_thread_calls >= 1
+        assert len(observed) == 1
+        assert observed[0][1] is False
