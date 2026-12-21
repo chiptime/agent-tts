@@ -32,7 +32,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
-from .config import Settings
+from .config import Settings, TTS_SURFACE_BIN
 
 Runner = Callable[..., subprocess.CompletedProcess]
 # Job factory for the cancellable render: returns a Popen-like handle
@@ -85,6 +85,23 @@ def _contract_detail(reason: str) -> str:
     )
 
 
+def _tts_subprocess_env(settings: Settings) -> dict[str, str]:
+    """Child environment for herdr-tts CLI invocations.
+
+    When herdr-brain runs as a Herdr plugin, the parent server exports
+    ``HERDR_PLUGIN_ROOT=<brain-root>``. Inheriting that foreign root
+    causes ``bin/herdr-tts`` to look for ``lib/tts_engine.py`` inside
+    the brain directory and fail every render. Clearing any foreign
+    ``HERDR_PLUGIN_ROOT`` (one that does not hold ``bin/herdr-tts``)
+    lets ``herdr-tts`` resolve its own installation root cleanly.
+    """
+    env = dict(os.environ)
+    plugin_root = env.get("HERDR_PLUGIN_ROOT", "").strip()
+    if plugin_root and not (Path(plugin_root) / TTS_SURFACE_BIN).is_file():
+        env.pop("HERDR_PLUGIN_ROOT", None)
+    return env
+
+
 def tts_backend_status(
     settings: Settings, runner: Optional[Runner] = None
 ) -> Tuple[str, str]:
@@ -105,6 +122,7 @@ def tts_backend_status(
             capture_output=True,
             text=True,
             timeout=CONTRACT_PROBE_TIMEOUT_S,
+            env=_tts_subprocess_env(settings),
         )
     except Exception as exc:  # noqa: BLE001 — timeout / exec errors → missing
         return TTS_BACKEND_MISSING, _contract_detail(f"probe failed: {exc}")
@@ -148,7 +166,10 @@ def host_supported_protocols(settings, runner=None) -> tuple:
     try:
         proc = run(
             [str(settings.tts_bin), "--contract-capabilities"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env=_tts_subprocess_env(settings),
         )
     except Exception:
         _capabilities_cache[key] = ()
@@ -225,7 +246,13 @@ def render_mp3(
     cmd = _render_command(settings, clean, out_path)
     run: Runner = runner if runner is not None else subprocess.run
     try:
-        proc = run(cmd, capture_output=True, text=True, timeout=settings.tts_timeout_s)
+        proc = run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=settings.tts_timeout_s,
+            env=_tts_subprocess_env(settings),
+        )
     except subprocess.TimeoutExpired as exc:
         raise TTSError(f"tts render timed out after {settings.tts_timeout_s}s") from exc
     except OSError as exc:
@@ -248,8 +275,9 @@ class _PopenRunner:
     is called on every outcome and releases whatever this runner created.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, env: Optional[dict[str, str]] = None) -> None:
         self._err_files: dict = {}
+        self._env = env
 
     def __call__(self, cmd: list, cwd: Optional[str] = None) -> subprocess.Popen:
         err = tempfile.TemporaryFile(mode="w+b")
@@ -257,6 +285,7 @@ class _PopenRunner:
             child = subprocess.Popen(
                 cmd,
                 cwd=cwd,
+                env=self._env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=err,
@@ -317,7 +346,9 @@ def render_mp3_cancellable(
     if not clean:
         raise TTSError("refusing to synthesize empty text")
 
-    launch: JobRunner = runner if runner is not None else _PopenRunner()
+    launch: JobRunner = (
+        runner if runner is not None else _PopenRunner(env=_tts_subprocess_env(settings))
+    )
     cmd = _render_command(settings, clean, out_path)
     try:
         try:
@@ -457,6 +488,7 @@ def render_html(
                 capture_output=True,
                 text=True,
                 timeout=settings.reader_timeout_s,
+                env=_tts_subprocess_env(settings),
             )
         except subprocess.TimeoutExpired as exc:
             raise ReaderError(

@@ -235,6 +235,34 @@ class TestRenderHtml:
         with pytest.raises(ReaderError):
             render_html(settings, "hola", tmp_path, runner=runner)
 
+    def test_strips_foreign_herdr_plugin_root_from_child_env(
+        self, settings: Settings, tmp_path: Path, monkeypatch
+    ):
+        brain_root = tmp_path / "brain"
+        (brain_root / "bin").mkdir(parents=True)
+        (brain_root / "bin" / "herdr-brain").write_text("#!/bin/sh\n")
+        monkeypatch.setenv("HERDR_PLUGIN_ROOT", str(brain_root))
+
+        runner = FakeHtmlRunner()
+        render_html(settings, "# Titulo", tmp_path, runner=runner)
+        assert "HERDR_PLUGIN_ROOT" not in runner.calls[0]["env"]
+
+        mp3_runner = FakeRunner()
+        render_mp3(settings, "hola", tmp_path / "out.mp3", runner=mp3_runner)
+        assert "HERDR_PLUGIN_ROOT" not in mp3_runner.calls[0]["env"]
+
+    def test_preserves_matching_herdr_plugin_root_in_child_env(
+        self, settings: Settings, tmp_path: Path, monkeypatch
+    ):
+        tts_root = tmp_path / "tts-plugin"
+        (tts_root / "bin").mkdir(parents=True)
+        (tts_root / "bin" / "herdr-tts").write_text("#!/bin/sh\n")
+        monkeypatch.setenv("HERDR_PLUGIN_ROOT", str(tts_root))
+
+        runner = FakeHtmlRunner()
+        render_html(settings, "# Titulo", tmp_path, runner=runner)
+        assert runner.calls[0]["env"]["HERDR_PLUGIN_ROOT"] == str(tts_root)
+
 
 class TestBackendContract:
     """The herdr-tts surface contract is explicit and fail-soft."""

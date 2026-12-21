@@ -89,7 +89,7 @@ class TestCacheKey:
     def test_profile_version_changes_key(self, monkeypatch):
         before = cache_key("hola")
         # Probe with "3": the real profile is "2" since the GSR-08 bump.
-        monkeypatch.setattr(reader_module, "READER_PROFILE_VERSION", "3")
+        monkeypatch.setattr(reader_module, "READER_PROFILE_VERSION", "99")
         assert cache_key("hola") != before
 
 
@@ -218,7 +218,7 @@ class TestCacheMechanics:
         cfg = reader_settings(tmp_path)
         cache_one = ReaderCache(cfg, renderer=fake_renderer())
         assert cache_one.render_turn("hola") is not None
-        monkeypatch.setattr(reader_module, "READER_PROFILE_VERSION", "3")
+        monkeypatch.setattr(reader_module, "READER_PROFILE_VERSION", "99")
         second = fake_renderer()
         cache_two = ReaderCache(cfg, renderer=second)
         assert cache_two.render_turn("hola") is not None

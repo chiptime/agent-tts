@@ -56,13 +56,16 @@
       return blocked;
     }
 
-    /* Timed toasts replicate today's openEvents calls EXACTLY — plain
-     * (text, durationMs), no kind, no html mount — so routing the
-     * transition branch through this module changes nothing observable
-     * on the muted and text-only paths. */
+    /* Timed toasts forward announcement.html through the safe toast mount
+     * when the server rendered it; without html they keep the exact plain
+     * 2-arg call (text, durationMs) so unrendered avisos stay unchanged. */
     function showTimed(announcement, prefix, durationMs) {
-      showToast(prefix + announcement.label + ": " + announcement.text,
-        durationMs);
+      var plain = prefix + announcement.label + ": " + announcement.text;
+      if (announcement.html) {
+        showToast(plain, durationMs, null, announcement.html);
+        return;
+      }
+      showToast(plain, durationMs);
     }
 
     /* The persistent blocked toast matches pumpAudio's announcement

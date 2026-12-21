@@ -2283,12 +2283,17 @@ def create_app(
         tools.attach_hook_broker(hook_broker_)
 
     if watcher is None:
+        def _render_announcement_html(text: str) -> Optional[str]:
+            pair = reader_cache.render_turn(text)
+            return pair[0] if pair else None
+
         watcher = AgentWatcher(
             cfg,
             tts_renderer=synth,
             notifier=herd_notifier,
             locale_provider=locale_provider_from(call_context_store),
             send_tracker=send_tracker,
+            html_renderer=_render_announcement_html,
         )
         watcher.start()
 

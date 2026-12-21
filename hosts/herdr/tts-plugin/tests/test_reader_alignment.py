@@ -143,3 +143,54 @@ def test_build_is_deterministic():
     first = rp.build_anchors(REGRESSION_INPUT, lang="es")
     second = rp.build_anchors(REGRESSION_INPUT, lang="es")
     assert first == second
+
+
+def test_inline_markdown_survives_sentence_split_inside_bold():
+    """Bold/inline spans containing sentence punctuation (e.g. '**1. Title**')
+    must stay formatted across sentence anchors instead of leaking raw '**'."""
+    result = rp.render("**1. Dedup del catálogo (P30)**", lang="es", pre_extracted=True)
+    assert "**" not in result.html
+    assert "<strong>1.</strong>" in result.html
+    assert "<strong>Dedup del catálogo (P30)</strong>" in result.html
+
+
+def test_inline_code_protects_inner_markdown_and_supports_nested_bold():
+    result = rp.render(
+        "Usa `foo *bar* [x](https://a.test)` y **`anomaly_results`:** listo.",
+        lang="es",
+        pre_extracted=True,
+    )
+    assert "<code>foo *bar* [x](https://a.test)</code>" in result.html
+    assert "<strong><code>anomaly_results</code>:</strong>" in result.html
+
+
+def test_underscore_emphasis_respects_word_boundaries_and_strikethrough():
+    result = rp.render(
+        "snake_case_var y _cursiva_ y __negrita__ y ~~tachado~~",
+        lang="es",
+        pre_extracted=True,
+    )
+    assert "snake_case_var" in result.html
+    assert "<em>cursiva</em>" in result.html
+    assert "<strong>negrita</strong>" in result.html
+    assert "<del>tachado</del>" in result.html
+
+
+def test_multiline_blockquote_h5_table_and_xss_neutralization():
+    md = (
+        "> primera linea\n> segunda con **negrita**\n\n"
+        "##### Nivel cinco\n\n"
+        "Col A | Col B\n---|---\n1 | 2\n\n"
+        "XSS <script>alert(1)</script> y [mal](javascript:alert(1)) y "
+        "[ok](https://example.com/a_(b))"
+    )
+    result = rp.render(md, lang="es", pre_extracted=True)
+    assert "&gt; segunda" not in result.html
+    assert "<blockquote><p>" in result.html
+    assert "<h5>" in result.html
+    assert "<thead><tr><th>Col A</th><th>Col B</th></tr></thead>" in result.html
+    assert "<script>" not in result.html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in result.html
+    assert "javascript:" not in result.html
+    assert "mal)" not in result.html
+    assert '<a href="https://example.com/a_(b)">ok</a>' in result.html

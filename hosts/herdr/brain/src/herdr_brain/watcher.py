@@ -215,10 +215,12 @@ class AgentWatcher:
         notifier=None,
         locale_provider: Optional[Callable[[], str]] = None,
         send_tracker=None,
+        html_renderer: Optional[Callable[[str], Optional[str]]] = None,
     ):
         self._settings = settings
         self._herdr = herdr or create_mux(settings)
         self._tts = tts_renderer
+        self._html_renderer = html_renderer
         self.hub = hub or AnnouncementHub()
         self._clock = clock
         self._poll_interval = poll_interval_s
@@ -267,6 +269,12 @@ class AgentWatcher:
     def attach_send_tracker(self, tracker) -> None:
         """Wires the send tracker onto this poll cycle (f7g seam)."""
         self._send_tracker = tracker
+
+    def attach_html_renderer(
+        self, renderer: Optional[Callable[[str], Optional[str]]]
+    ) -> None:
+        """Wires an optional fail-soft Markdown->HTML renderer for avisos."""
+        self._html_renderer = renderer
 
     def attach_cycle_job(self, job: Callable[[], None]) -> None:
         """Adds one side job to the watcher's serial cycle (PN-11a):
@@ -589,7 +597,16 @@ class AgentWatcher:
         except Exception:  # noqa: BLE001 — text must never block on TTS
             audio_url = None
 
-        return {
+        rendered_html: Optional[str] = None
+        if self._html_renderer is not None:
+            try:
+                candidate = self._html_renderer(text)
+                if isinstance(candidate, str) and candidate:
+                    rendered_html = candidate
+            except Exception:  # noqa: BLE001 — fail-soft: plain text survives
+                rendered_html = None
+
+        payload = {
             "type": "transition",
             "pane_id": agent.pane_id,
             "agent": agent.agent,
@@ -604,6 +621,9 @@ class AgentWatcher:
             # lands in VS1.8.
             "speech_request_id": f"ann-{uuid.uuid4()}",
         }
+        if rendered_html is not None:
+            payload["html"] = rendered_html
+        return payload
 
     def _done_detail(self, agent: AgentInfo) -> str:
         cap = self._settings.announce_max_chars

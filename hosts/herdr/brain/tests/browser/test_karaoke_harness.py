@@ -205,7 +205,7 @@ EXPECTED_DIGESTS = {
     # pins.js script tag, cockpit.js wiring and the pins.* labels).
     # P132-11 re-pin ("/", both i18n) + new /crew.js: CrewUI census card
     # with inline SVG health rings inside Ajustes (#crew-box).
-    "/": "83c2c557b4a80ea3560ef8516060fc6b97e2ae8ea9688d826a9ee644d22767da",
+    "/": "11665bedbffe4c051e7db51f9a8d33c57a18c80f7e12e3f25ab960f31c45c1fb",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -294,7 +294,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "43a07fdc2668620cdcb896017de1126d09675548819bba722862108381f77e59",
+    "/app.js": "05e5fad4e012a9898303b0276007892ba98016554bce73f6e0047daf7a27cf1b",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "eece99a9f99cece36126c9254f16ea071bc5b0b87a9a181e05abdf2d02c92ee3",
@@ -309,7 +309,7 @@ EXPECTED_DIGESTS = {
     # PN-43: call-engine.js re-pinned for the in-call announcement host
     # label (PN-09 AS-4) — the three announcement toast sites prepend the
     # herd.host_prefix label; the karaoke popup stays un-prefixed.
-    "/call-engine.js": "bd1946466c964c682e74a027c7e33deea416d4c9830438eb45e13f1b36ae116d",
+    "/call-engine.js": "3a4f1b92ed67f3cc3f5fef3083df4e21cd2abbb4abbcaa53aefbca8a09fae3a3",
     "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
     "/push.js": "c114b764e69f2c23ccb8a32bb637b608903d9625d296c9034f8e3d5b17956d09",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
@@ -343,7 +343,7 @@ EXPECTED_DIGESTS = {
     "/toast.js": "cbccb72b22530ff8f83250bebd8d498ca20977db9536aa094aa759bb9632357e",
     "/reader.js": "b99edccdba5adb1c407ebc3064f7045214c0152677a1da2cfa2c388393792989",
     "/speech.js": "23b10e3ffe9b22c7480929cb33d12e4a0e3d378f49b841645ec670634a9fe709",
-    "/announce.js": "e525a591e5268d2cbfc1d93956469b81da41fb3c87b17c43caccbc7ebd00e9df",
+    "/announce.js": "ce0911fcb8857d90e388b905e2c9a8a548a1b1d5a7adcc7342dc5a036f57cdc7",
     # app.js and approval.js re-pinned for the T-07/T-08 spoken-dialog,
     # approval-binding and B1–B8 correction changes (gate speech id +
     # explanation receipts, clarify identity, item-aware playback proof);
