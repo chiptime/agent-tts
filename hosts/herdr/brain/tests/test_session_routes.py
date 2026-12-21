@@ -1444,6 +1444,25 @@ class TestSessionRootsSpaces:
         assert spaces[0]["cwd"] == str((tmp_path / "elsewhere").resolve())
         assert spaces[0]["inside_roots"] is False  # listed, only unpickable
 
+    def test_a_space_whose_cwd_is_exactly_a_root_is_inside_roots(
+        self, tmp_path, monkeypatch
+    ):
+        # Regression: a workspace opened at the root folder itself
+        # (e.g. ~/.dotfiles configured as a root) used to be flagged
+        # outside_roots because a str was compared with a Path.
+        root = tmp_path / "work"
+        root.mkdir()
+        herd = [
+            {"pane_id": "w1:p1", "cwd": str(root), "last_turn_age_s": 1.0,
+             "focused": False},
+        ]
+        client, _ = make_client(
+            tmp_path, monkeypatch, extra_herd=herd, workspaces=SPACES
+        )
+        spaces = client.get("/session/roots").json()["spaces"]
+        assert spaces[0]["cwd"] == str(root.resolve())
+        assert spaces[0]["inside_roots"] is True
+
     def test_the_focused_pane_wins_the_cwd_derivation(self, tmp_path, monkeypatch):
         root = tmp_path / "work"
         focused_dir = root / "focused"
