@@ -598,6 +598,7 @@ _VERSIONED_REFS = (
     # stamps every <script src> automatically.
     ('src="/diff-model.js"', 'src="/diff-model.js?v={v}"'),
     ('src="/pathlinks.js"', 'src="/pathlinks.js?v={v}"'),
+    ('src="/pins.js"', 'src="/pins.js?v={v}"'),
     ('src="/walky.js"', 'src="/walky.js?v={v}"'),
     ('src="/sent.js"', 'src="/sent.js?v={v}"'),
     ('src="/attachments.js"', 'src="/attachments.js?v={v}"'),

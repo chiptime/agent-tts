@@ -1240,6 +1240,7 @@
     historyMore.classList.add("hidden");
     if (historyFind) historyFind.value = "";
     updateHistoryFind(false);
+    if (pinsUI) pinsUI.paneChanged();
   }
 
   function historyFollowPane() {
@@ -1361,6 +1362,7 @@
     historyRenderStart = start;
     reconcileHistoryCards();
     paintHistoryPager();
+    paintPinMarks();
   }
 
   function paintHistoryPager() {
@@ -1491,14 +1493,27 @@
     paintHistoryPager();
   }
 
+  /* The page request in flight (first or older), so a caller that needs the
+   * pages (P132-47: jump to a pinned turn) can wait for it instead of
+   * guessing. Never gates anything else. */
+  var historyInflight = null;
+
+  function trackHistoryRequest(chain) {
+    var tracked = chain.then(function () {
+      if (historyInflight === tracked) historyInflight = null;
+    });
+    historyInflight = tracked;
+    return tracked;
+  }
+
   function loadHistoryFirstPage() {
-    if (!historyModel) return;
+    if (!historyModel) return Promise.resolve();
     var paneId = effectivePaneForReads();
     var req = historyModel.firstPage(paneId);
-    if (!req) return;
+    if (!req) return historyInflight || Promise.resolve();
     var seq = ++historySeq;
     setHistoryBusy(true);
-    readFetch(req.url)
+    return trackHistoryRequest(readFetch(req.url)
       .then(function (resp) {
         if (!resp.ok) throw new Error("HTTP " + resp.status);
         return resp.json();
@@ -1517,16 +1532,16 @@
       })
       .then(function () {
         if (seq === historySeq) setHistoryBusy(false);
-      });
+      }));
   }
 
   function loadHistoryOlderPage() {
-    if (!historyModel) return;
+    if (!historyModel) return Promise.resolve();
     var req = historyModel.olderPage();
-    if (!req) return;
+    if (!req) return historyInflight || Promise.resolve();
     var seq = ++historySeq;
     setHistoryBusy(true);
-    readFetch(req.url)
+    return trackHistoryRequest(readFetch(req.url)
       .then(function (resp) {
         if (!resp.ok) throw new Error("HTTP " + resp.status);
         return resp.json();
@@ -1541,7 +1556,7 @@
       })
       .then(function () {
         if (seq === historySeq) setHistoryBusy(false);
-      });
+      }));
   }
 
   if (historyMore) {
@@ -1570,6 +1585,111 @@
       }
     });
   }
+
+  /* ---------------- PinsSheet (P132-47) ------------------------------
+   * pins.js owns the hold/right-click menu, the 🔖 marks and the sheet; this
+   * wiring only tells it WHICH turn a row is (the glance rows carry their
+   * role+text in data-key, the history rows resolve through the cursor
+   * model) and how to bring a pinned turn back on screen. Pins ride
+   * readFetch for every verb: it IS fetch + the device bearer + the pairing
+   * recovery, which is all a write needs (POST/DELETE already pass the
+   * server's Origin check, same-origin). Nothing is requested here at boot —
+   * the first request is a HOLD / right-click on a turn row (a tap or a
+   * scroll asks nothing: the read-only card invariant), or the sheet
+   * opening — so the harness' blocked_requests stays clean. */
+
+  var PIN_REVEAL_MAX_PAGES = 12;
+  var pinsUI = null;
+
+  function paintPinMarks() {
+    if (pinsUI) pinsUI.paintMarks();
+  }
+
+  function historyTurnOfRow(row, index) {
+    if (!historyModel || !historyTurns) return null;
+    var at = typeof index === "number" ? index : Array.prototype.indexOf.call(historyTurns.children, row);
+    var turn = at >= 0 ? historyModel.turnAt(historyRenderStart + at) : null;
+    if (!turn) return null;
+    return { role: turn.role, text: turn.text || "", ts: turn.created_at || undefined };
+  }
+
+  function glanceTurnOfRow(row) {
+    var role = row.getAttribute("data-role");
+    var key = row.getAttribute("data-key") || "";
+    var cut = key.indexOf("\u0000");
+    var textEl = row.querySelector(".gt-text");
+    var text = cut >= 0 ? key.slice(cut + 1) : (textEl ? textEl.textContent : "");
+    return { role: role, text: text };
+  }
+
+  function loadedHistoryTurns() {
+    var out = [];
+    var count = historyModel ? historyModel.state().count : 0;
+    for (var i = 0; i < count; i++) out.push(historyModel.turnAt(i));
+    return out;
+  }
+
+  /* «Mostrar en el chat»: bring the pinned block back into the history list.
+   * A block above the render window is revealed with revealHistoryThrough; one
+   * older than every loaded page is searched for by walking the older cursor
+   * pages (bounded). Resolves true when the row was found and shown. */
+  function revealPinnedTurn(pin) {
+    if (!historyModel || !historyTurns || !global.Pins) return Promise.resolve(false);
+    var pane = effectivePaneForReads();
+    var pages = 0;
+    selectAgentTab("agent");
+    historyTurns.classList.remove("hidden");
+
+    function land(index) {
+      if (index < historyRenderStart) {
+        revealHistoryThrough(index);
+        paintHistoryMatches();
+        selectHistoryMatch(false);
+      }
+      var row = historyTurns.children[index - historyRenderStart];
+      if (!row) return false;
+      var offset = row.getBoundingClientRect().top - historyTurns.getBoundingClientRect().top -
+        (historyTurns.clientHeight - row.offsetHeight) / 2;
+      historyTurns.scrollTop += offset;
+      /* A programmatic jump must not look like "parked at the oldest edge". */
+      historyJumpTop = historyTurns.scrollTop;
+      if (pinsUI) {
+        pinsUI.paintMarks();
+        pinsUI.flash(row);
+      }
+      return true;
+    }
+
+    function attempt() {
+      if (effectivePaneForReads() !== pane) return false;
+      var index = global.Pins.findTurnIndex(loadedHistoryTurns(), pin);
+      if (index >= 0) return land(index);
+      var st = historyModel.state();
+      if (st.hasMore && pages < PIN_REVEAL_MAX_PAGES) {
+        pages += 1;
+        return loadHistoryOlderPage().then(attempt);
+      }
+      return false;
+    }
+
+    return loadHistoryFirstPage().then(attempt);
+  }
+
+  function createPinsUI() {
+    if (!global.Pins || !$("pins-sheet") || !historyTurns || !glanceTurns) return null;
+    return global.Pins.create({
+      doc: document,
+      t: t,
+      http: readFetch,
+      paneOf: effectivePaneForReads,
+      reveal: revealPinnedTurn,
+      containers: [
+        { el: historyTurns, rowClass: "hturn", turnAt: historyTurnOfRow },
+        { el: glanceTurns, rowClass: "gturn", turnAt: glanceTurnOfRow }
+      ]
+    });
+  }
+  pinsUI = createPinsUI();
 
   /* ---------------- Terminal tab: live pane mirror (doc 05) ----------
    * /pane/{id}/mirror serves the visible window as ANSI runs (masked
@@ -2058,6 +2178,7 @@
     for (i = 0; i < wanted.length; i++) {
       mountReader(wanted[i], turns[i]);
     }
+    paintPinMarks();
 
     /* Terminal text lives in a separate tab and cannot fill an empty reader. */
     if (!turns.length) {
@@ -2124,6 +2245,8 @@
       paintHistoryMatches: paintHistoryMatches,
       refreshWorkspaceFiles: refreshWorkspaceFiles,
       openHistoryTab: openHistoryTab,
+      revealPinnedTurn: revealPinnedTurn,
+      pinsUI: function () { return pinsUI; },
       mountReader: mountReader,
       selectAgentTab: selectAgentTab,
       applyAgentTab: applyAgentTab,
