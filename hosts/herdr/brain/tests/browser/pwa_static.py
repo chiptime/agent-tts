@@ -41,6 +41,7 @@ PWA_STATIC_NAMES = (
     "walky.js",       # P132-03: WalkyUI message sheet, composer, badge and hold exits
     "sent.js",        # P132-07: SentUI sent-line sheet, suggestion chips and Ajustes toggle
     "attachments.js",  # P132-15: composer attachments (paste/camera chips, markers)
+    "pins.js",         # P132-47: PinsSheet UI (hold menu, marks, sheet, jump to the turn)
 )
 
 

@@ -200,11 +200,15 @@ EXPECTED_DIGESTS = {
     # P132-44 re-pin ("/", /cockpit.js, both i18n): the terminal FindBar
     # (⌕ toggle, #terminal-find-bar markup + CSS, cockpit.js find wiring,
     # terminal.find* labels).
-    "/": "e9ef815cd969ba137c544645fe518ba7da5ed09e6869b2f0d61c04c352be6264",
+    # P132-47 re-pin ("/", /cockpit.js, both i18n) + the new /pins.js: the
+    # PinsSheet UI (#pins-open button, sheet/menu/notice markup + CSS, the
+    # pins.js script tag, cockpit.js wiring and the pins.* labels).
+    "/": "1b5b21c58ee11e42951fc03ff61f3127215e8c97c2904044c9eb9578e738247c",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
     "/diff-model.js": "dcc202d78c75cc83f2154e8aef42363e5a4947a95f465203df2f7da6e845d65f",
+    "/pins.js": "539aa9f8178500f8bf11c9541e766073999b3d56b36db1884acf8d26771b9d27",
     "/pathlinks.js": "2ba88bb13f7291ed9f99f6f271bb9270febe00371ece6b4cb62e492313455c00",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
@@ -291,7 +295,7 @@ EXPECTED_DIGESTS = {
     "/app.js": "b23b2a32351b6fc0a17eba0b6c299b15f178155b59ac6b0277f7b85532c0afe3",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
-    "/cockpit.js": "d84d8d3c316f6962d6d8cd5785bad7acc718afebd0eef19f1213b444a6ebae18",
+    "/cockpit.js": "eece99a9f99cece36126c9254f16ea071bc5b0b87a9a181e05abdf2d02c92ee3",
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.
@@ -371,8 +375,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "037022dab1ed31a1ad5f28c305ebbd73ff76353fa215d8d2545fc17b11b11da9",
-    "/i18n/es.js": "27fc3d0a30363f6da335d9039a736a546d5a7a74599dfccf739cdcebf015b41b",
+    "/i18n/en.js": "558c05d98a5283d21a898465c203ccd3b12cad4f9596b4c5b1000fe8a39c02c3",
+    "/i18n/es.js": "896505dc9839a0741204bca73e936ae324364b673699305baf316f89b36853af",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)

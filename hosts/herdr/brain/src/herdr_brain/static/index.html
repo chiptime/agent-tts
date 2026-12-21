@@ -4838,6 +4838,220 @@
       #sent-sheet, #sent-sheet.open,
       #sent-backdrop, #sent-backdrop.open { transition: none; }
     }
+    /* ── PinsSheet (P132-47). The mark is an ABSOLUTE child of the turn row
+     * (never inside .reader-content: the karaoke map and the find marks stay
+     * untouched) and `position: relative` is added only to a pinned row. The
+     * rows' own selectors (#conversation .turn > span:not(.who), the
+     * history-card direct-child rules) are not touched. ── */
+    .hturn.pinned, .gturn.pinned {
+      position: relative;
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    .pin-mark {
+      position: absolute;
+      top: 6px; right: 10px;
+      font-size: 14px;
+      line-height: 1;
+      pointer-events: none;
+    }
+    .hturn.pin-flash, .gturn.pin-flash {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    #pins-open[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+    #pins-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 19;
+      background: rgba(9, 12, 18, 0.5);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.28s ease, visibility 0s 0.28s;
+    }
+    #pins-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 0.28s ease;
+    }
+    #pins-sheet {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      margin-inline: auto;
+      width: 100%;
+      max-width: 560px;
+      height: 85dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 18px 18px 0 0;
+      box-shadow: 0 -12px 40px #0006;
+      z-index: 20;
+      overflow: hidden;
+      transform: translateY(calc(100% + 32px));
+      visibility: hidden;
+      transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.28s;
+    }
+    #pins-sheet.open {
+      transform: translateY(0);
+      visibility: visible;
+      transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    @media (max-width: 480px) {
+      #pins-sheet { height: 100dvh; border: 0; border-radius: 0; }
+    }
+    #pins-close, #pins-detail-back {
+      flex: 0 0 auto;
+      min-width: 48px; min-height: 48px;
+      padding: 0 12px;
+      font-size: 16px; font-weight: 700;
+      background: var(--chip-bg);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    #pins-list {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+    }
+    #pins-list.hidden, #pins-detail.hidden { display: none !important; }
+    .pin-row { display: flex; align-items: stretch; gap: 6px; }
+    .pin-open {
+      flex: 1 1 auto;
+      min-width: 0;
+      min-height: 56px;
+      padding: 10px 12px;
+      text-align: left;
+      font: inherit;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .pin-excerpt {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: var(--fs-sm);
+      line-height: 1.4;
+    }
+    .pin-meta {
+      display: flex;
+      gap: 8px;
+      margin-top: 4px;
+      font-size: var(--fs-xs);
+      color: var(--muted);
+    }
+    .pin-who { font-weight: 700; text-transform: uppercase; letter-spacing: 1px; }
+    .pin-unpin {
+      flex: 0 0 auto;
+      width: 48px; min-height: 48px;
+      font-size: 16px; font-weight: 700;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .pin-state { padding: 18px 8px; text-align: center; color: var(--muted); font-style: italic; }
+    .pin-retry {
+      align-self: center;
+      min-height: 48px; padding: 0 18px;
+      font-weight: 700;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    #pins-detail { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+    #pins-detail-head {
+      flex: 0 0 auto;
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    #pins-detail-meta { flex: 1; min-width: 0; font-size: var(--fs-xs); color: var(--muted); font-weight: 700; }
+    #pins-detail-text {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px 14px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: var(--fs-sm);
+      line-height: 1.5;
+    }
+    #pins-detail-actions {
+      flex: 0 0 auto;
+      display: flex; gap: 8px;
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+      border-top: 1px solid var(--line);
+    }
+    #pins-show, #pins-detail-unpin {
+      flex: 1 1 0;
+      min-height: 48px; padding: 8px 14px;
+      font-weight: 700;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    #pins-show { color: var(--accent); }
+    #pins-detail-unpin { color: var(--danger); }
+    #pins-menu {
+      position: fixed;
+      z-index: 26;
+      min-width: 190px;
+      max-width: 86vw;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      box-shadow: 0 8px 28px #0008;
+    }
+    #pins-menu.hidden { display: none; }
+    #pins-menu button {
+      min-height: 48px;
+      padding: 0 16px;
+      text-align: left;
+      font: inherit; font-weight: 600;
+      color: var(--text);
+      background: transparent;
+      border: 0;
+      border-top: 1px solid var(--line);
+    }
+    #pins-menu button:first-child { border-top: 0; }
+    #pins-menu button:disabled { color: var(--muted); }
+    #pins-notice {
+      position: fixed;
+      left: 50%;
+      bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%);
+      z-index: 28;
+      width: max-content;
+      max-width: min(92vw, 520px);
+      padding: 10px 14px;
+      font-size: var(--fs-sm);
+      color: var(--text);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-shadow: 0 6px 20px #0006;
+      overflow-wrap: anywhere;
+    }
+    #pins-notice.hidden { display: none; }
+    #pins-notice[data-kind="error"] { border-color: var(--danger); color: var(--danger); }
+    @media (prefers-reduced-motion: reduce) {
+      #pins-sheet, #pins-sheet.open,
+      #pins-backdrop, #pins-backdrop.open { transition: none; }
+    }
   </style>
 </head>
 <body>
@@ -4996,6 +5210,7 @@
       <div class="tab-actions">
         <span id="tab-model-tag" class="tab-model-tag hidden" title="Modelo del agente activo" data-i18n-title="tabs.model_tag_title"></span>
         <button id="history-find-toggle" type="button" class="tab-tool-btn tab-search-btn" title="Buscar en la conversación" aria-label="Buscar en la conversación" data-i18n-title="history.find" data-i18n-aria-label="history.find">🔍</button>
+        <button id="pins-open" type="button" class="tab-tool-btn" aria-haspopup="dialog" aria-expanded="false" title="Mensajes fijados" aria-label="Mensajes fijados" data-i18n-title="pins.open_title" data-i18n-aria-label="pins.open_title">🔖</button>
         <button id="cockpit-fullscreen-toggle" type="button" class="tab-tool-btn tab-fullscreen-btn" title="Pantalla completa" aria-label="Pantalla completa" data-i18n-title="tabs.fullscreen" data-i18n-aria-label="tabs.fullscreen">⛶</button>
       </div>
     </div>
@@ -5407,6 +5622,37 @@
     </div>
   </section>
 
+  <!-- Pins sheet (P132-47): the viewed pane's pinned blocks, newest first.
+       window.Pins (pins.js) paints every pinned byte with textContent only;
+       the list is read from GET /pane/{id}/pins when a hold / right-click opens
+       the turn menu or when the sheet opens, never at boot and never on a tap. The hold / right-click menu
+       (#pins-menu) is positioned by pins.js next to the pressed turn. ✕ /
+       backdrop / Escape / Android back all close the sheet. -->
+  <div id="pins-backdrop" aria-hidden="true"></div>
+  <section id="pins-sheet" role="dialog" aria-modal="true" aria-label="Mensajes fijados" data-i18n-aria-label="pins.aria" inert>
+    <div class="cs-head">
+      <span class="cs-title" data-i18n="pins.title">Fijados</span>
+      <button id="pins-close" type="button" title="Cerrar" aria-label="Cerrar" data-i18n-title="pins.close" data-i18n-aria-label="pins.close">✕</button>
+    </div>
+    <div id="pins-list" role="list" aria-busy="false"></div>
+    <div id="pins-detail" class="hidden">
+      <div id="pins-detail-head">
+        <button id="pins-detail-back" type="button" data-i18n="pins.back">← Volver</button>
+        <span id="pins-detail-meta"></span>
+      </div>
+      <div id="pins-detail-text" tabindex="0" role="document" aria-label="Detalle del mensaje fijado" data-i18n-aria-label="pins.detail_aria"></div>
+      <div id="pins-detail-actions">
+        <button id="pins-show" type="button" data-i18n="pins.show">Mostrar en el chat</button>
+        <button id="pins-detail-unpin" type="button" data-i18n="pins.unpin">Quitar pin</button>
+      </div>
+    </div>
+  </section>
+  <div id="pins-menu" class="hidden" role="menu" aria-label="Acciones del mensaje" data-i18n-aria-label="pins.menu_aria">
+    <button id="pins-menu-toggle" type="button" role="menuitem" data-i18n="pins.pin">Fijar mensaje</button>
+    <button id="pins-menu-list" type="button" role="menuitem" data-i18n="pins.list">Ver fijados</button>
+  </div>
+  <div id="pins-notice" class="hidden" role="status" aria-live="polite"></div>
+
   <div id="version-footer">v<span id="app-version">dev</span></div>
 
   <section id="diag-panel" class="hidden">
@@ -5492,6 +5738,7 @@
     <script src="/palette.js"></script>
     <script src="/call-engine.js"></script>
     <script src="/diff-model.js"></script>
+    <script src="/pins.js"></script>
     <script src="/cockpit.js"></script>
     <script src="/herd-sheet.js"></script>
     <script src="/stream-uplink.js"></script>
