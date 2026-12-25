@@ -309,6 +309,13 @@ class CrewClient:
     def herd(self, timeout_s: Optional[float] = None) -> object:
         return self._call("GET", "/crew/v1/herd", timeout_s=timeout_s)
 
+    def load(
+        self, hours: float = 6.0, timeout_s: Optional[float] = None
+    ) -> object:
+        return self._call(
+            "GET", "/crew/v1/load", query={"hours": hours}, timeout_s=timeout_s
+        )
+
     def relay_event(self, payload: dict, timeout_s: Optional[float] = None) -> object:
         """One status event to the lead's relay route (PN-11b S1).
 

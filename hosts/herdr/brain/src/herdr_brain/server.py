@@ -76,6 +76,11 @@ from .config import Settings
 from .consult import ConsultService
 from .crew.aggregate import remote_pane_id, split_pane_id
 from .crew.census import ROLE_UNKNOWN, UNKNOWN_REASON, build_crew_census
+from .crew.load_surface import (
+    build_peer_load_payload,
+    collect_load_census,
+    parse_load_hours,
+)
 from .crew.client import CrewProtocolMismatch, CrewRemoteRefused, CrewUnreachable
 from .crew_runtime import (
     ROLE_PEER,
@@ -2711,6 +2716,26 @@ def create_app(
         the peer relay to doc 10).
         """
         return app.state.loadmon.history_view(host=host, hours=hours)
+
+    @app.get("/load/census", include_in_schema=False)
+    async def load_census(hours: Optional[str] = Query(default=None)) -> dict:
+        """Fleet load census (P132-10): local machine + enrolled crew peers.
+
+        Device-gated read (never exempt). Validates ``hours`` manually with a
+        fixed 422 message (zero input echo) and offloads blocking peer fan-out
+        via ``asyncio.to_thread`` so the event loop never stalls.
+        """
+        try:
+            parsed_hours = parse_load_hours(hours, clamp_max=False)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="invalid hours") from None
+        return await asyncio.to_thread(
+            collect_load_census,
+            app.state.loadmon,
+            state_dir=cfg.state_dir,
+            crew_gateway=crew_gateway,
+            hours=parsed_hours,
+        )
 
     # ── Alert thresholds: GET/PUT /load/alerts (P132-08b) ───────────────
     #
@@ -8080,6 +8105,12 @@ def create_app(
         def _h_herd():
             return tools.herd()
 
+        def _h_load(hours=None):
+            try:
+                return build_peer_load_payload(app.state.loadmon, hours=hours)
+            except ValueError:
+                return 400, {"detail": "invalid hours"}
+
         def _h_view(pane_id):
             return tools.agent_view(pane_id)
 
@@ -8266,6 +8297,7 @@ def create_app(
 
         crew_handlers = {
             "herd": _h_herd,
+            "load": _h_load,
             "view": _h_view,
             "history": _h_history,
             "mirror": _h_mirror,
