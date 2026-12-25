@@ -574,3 +574,32 @@ def test_push_snooze_and_cache_watch_follow_the_write_and_read_matrix():
         assert refusal == access.DEVICE_NOT_PAIRED
 
 
+def test_workspace_image_is_device_gated_read_never_exempt():
+    """P132-26a S5: GET /workspace/image is a device-gated read, never
+    device-exempt, and never accepts query-string tokens."""
+    cfg = gate_settings()
+    assert access.classify("GET", "/workspace/image") == "read"
+    assert access.is_device_exempt("GET", "/workspace/image") is False
+    assert access.query_token_allowed("GET", "/workspace/image") is False
+
+    class EnforcedStore:
+        def enforced(self):
+            return True
+
+        def resolve_status(self, token):
+            return "invalid", None
+
+        def peek(self, token):
+            return None
+
+        def resolve(self, token):
+            return None
+
+    label, refusal = access.guard(
+        {"host": "127.0.0.1"}, "GET", "/workspace/image", cfg, EnforcedStore()
+    )
+    assert label is None
+    assert refusal == access.DEVICE_NOT_PAIRED
+
+
+

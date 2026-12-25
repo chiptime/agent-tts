@@ -34,6 +34,11 @@ from .secrets_mask import mask_text
 #: Hard cap for a single file read (S1): 64 KB, with a truncation flag.
 MAX_FILE_BYTES = 64 * 1024
 
+#: Hard cap for a single raster image served by ``read_image`` /
+#: ``GET /workspace/image`` (P132-26a S3): 16 MiB, checked via ``stat()``
+#: before opening the file and re-checked on read against concurrent growth.
+MAX_IMAGE_BYTES = 16 * 1024 * 1024
+
 #: Upper bound on the text a mask pass runs over (P132-22 S2): the
 #: mask-before-truncate rule needs the pre-truncation text, but a
 #: multi-megabyte file or diff must not balloon regex cost. The window
@@ -387,6 +392,102 @@ def read_file(cwd: str, rel_path: str, cap: int = MAX_FILE_BYTES) -> dict:
         "truncated": truncated,
         "content": content,
         "error": None,
+    }
+
+
+def _sniff_image_mime(head: bytes) -> Optional[str]:
+    """Raster MIME type inferred strictly from magic bytes, or None.
+
+    File extensions are never trusted. SVG is intentionally excluded
+    (P132-26a S4): SVG text is read via :func:`read_file` and rendered
+    as a sandboxed blob in ``<img>``, never served as raw bytes here.
+    """
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    if head.startswith(b"BM"):
+        return "image/bmp"
+    if head.startswith(b"\x00\x00\x01\x00"):
+        return "image/x-icon"
+    return None
+
+
+def read_image(cwd: str, rel_path: str) -> dict:
+    """Fail-closed raster image read for ``GET /workspace/image`` (P132-26a).
+
+    Containment (``resolve_pane_root``, :func:`_containment_error`,
+    :func:`_realpath_outside_error`) and ``stat()`` regular-file + size
+    checks all run BEFORE ``open()``:
+
+    - Missing root/file, traversal, absolute path, NUL, symlink escape,
+      directory, or special file → uniform ``{ok: False, status: 404,
+      error: "unknown-path"}``.
+    - File size ``> MAX_IMAGE_BYTES`` → ``{ok: False, status: 413,
+      error: "image too large", size, limit}`` without opening or
+      reading a single byte.
+    - Non-matching magic bytes (including SVG, HTML, text, empty file)
+      → ``{ok: False, status: 415, error: "unsupported image format"}``.
+    - Valid raster → ``{ok: True, status: 200, media_type, data, size}``.
+    """
+    refused = {"ok": False, "status": 404, "error": "unknown-path"}
+    root = resolve_pane_root(cwd)
+    if root is None:
+        return dict(refused)
+    if _containment_error(root, rel_path) is not None:
+        return dict(refused)
+    if _realpath_outside_error(root, rel_path) is not None:
+        return dict(refused)
+
+    candidate = (root / rel_path).resolve()
+    try:
+        st = candidate.stat()
+    except OSError:
+        return dict(refused)
+    if not stat.S_ISREG(st.st_mode):
+        return dict(refused)
+    if st.st_size > MAX_IMAGE_BYTES:
+        return {
+            "ok": False,
+            "status": 413,
+            "error": "image too large",
+            "size": st.st_size,
+            "limit": MAX_IMAGE_BYTES,
+        }
+
+    try:
+        with open(candidate, "rb") as handle:
+            data = handle.read(MAX_IMAGE_BYTES + 1)
+    except OSError:
+        return dict(refused)
+
+    if len(data) > MAX_IMAGE_BYTES:
+        return {
+            "ok": False,
+            "status": 413,
+            "error": "image too large",
+            "size": len(data),
+            "limit": MAX_IMAGE_BYTES,
+        }
+
+    media_type = _sniff_image_mime(data[:16])
+    if media_type is None:
+        return {
+            "ok": False,
+            "status": 415,
+            "error": "unsupported image format",
+        }
+
+    return {
+        "ok": True,
+        "status": 200,
+        "media_type": media_type,
+        "data": data,
+        "size": len(data),
     }
 
 
@@ -1015,6 +1116,7 @@ __all__ = [
     "MASK_WINDOW_BYTES",
     "MAX_EXIST_PATHS",
     "MAX_FILE_BYTES",
+    "MAX_IMAGE_BYTES",
     "MAX_LIST_DEPTH",
     "MAX_REPOS",
     "MAX_TREE_DEPTH",
@@ -1025,6 +1127,7 @@ __all__ = [
     "list_repos",
     "list_tree",
     "read_file",
+    "read_image",
     "resolve_pane_root",
     "search_workspace",
 ]

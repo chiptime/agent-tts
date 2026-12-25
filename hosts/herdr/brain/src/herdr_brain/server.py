@@ -33,7 +33,7 @@ from typing import Callable, List, Literal, Optional
 from urllib.parse import parse_qs, unquote_plus
 
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Path as PathParam, Query, Request, UploadFile, WebSocket
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -3758,6 +3758,58 @@ def create_app(
             return {**base, "path": path, "content": None}
         payload = workspace.read_file(base["cwd"], path)
         return {**base, **payload}
+
+    _IMAGE_SECURITY_HEADERS = {
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "Cross-Origin-Resource-Policy": "same-origin",
+    }
+
+    @app.get("/workspace/image")
+    async def workspace_image(request: Request) -> Response:
+        """Fail-closed raster image read for one pane's workspace (P132-26a).
+
+        Device-gated read (never exempt). Query parameters are validated
+        manually so 422/404/413/415 responses return fixed strings with
+        zero path, input, or secret echo. Blocking disk I/O runs via
+        ``asyncio.to_thread``. SVG is never served here (415).
+        """
+        pane_id = request.query_params.get("pane_id")
+        path = request.query_params.get("path")
+        if path is None or not path.strip():
+            return JSONResponse(status_code=422, content={"detail": "missing path"})
+        if pane_id is not None and not pane_id.strip():
+            pane_id = None
+        if pane_id is not None and (
+            len(pane_id) > MAX_SESSION_ID_CHARS or re.search(r"[\r\n\t\x00]", pane_id)
+        ):
+            return JSONResponse(status_code=422, content={"detail": "invalid pane_id"})
+
+        base = _workspace_target(pane_id)
+        if not base.get("available"):
+            return JSONResponse(status_code=404, content={"detail": "unknown-path"})
+
+        result = await asyncio.to_thread(workspace.read_image, base["cwd"], path)
+        if not result.get("ok"):
+            status = int(result.get("status", 404))
+            if status == 413:
+                return JSONResponse(
+                    status_code=413, content={"detail": "image too large"}
+                )
+            if status == 415:
+                return JSONResponse(
+                    status_code=415, content={"detail": "unsupported image format"}
+                )
+            return JSONResponse(
+                status_code=404, content={"detail": "unknown-path"}
+            )
+        return Response(
+            content=result["data"],
+            media_type=result["media_type"],
+            headers=_IMAGE_SECURITY_HEADERS,
+        )
 
     @app.get("/workspace/search")
     def workspace_search(
