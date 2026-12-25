@@ -38,6 +38,12 @@ function makeNode() {
       },
     },
     appendChild(child) { node.children.push(child); return child; },
+    get firstChild() { return node.children[0] || null; },
+    removeChild(child) {
+      const i = node.children.indexOf(child);
+      if (i >= 0) node.children.splice(i, 1);
+      return child;
+    },
     setAttribute(name, value) { node.attributes[name] = String(value); },
     addEventListener(type, fn) { (node.listeners[type] = node.listeners[type] || []).push(fn); },
     dispatch(type, event) { (node.listeners[type] || []).forEach((fn) => fn(event)); },
@@ -137,7 +143,7 @@ test("refresh restores an existing matching browser subscription after reopening
   await made.ui.refresh();
   assert.equal(made.ui.state().endpoint, SUBSCRIPTION.endpoint);
   assert.ok(findButton(made.doc.getElementById("push-box"), "push-test"));
-  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key"]);
+  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key", "/push/snooze"]);
 });
 
 test("refresh does not trust a subscription for another server key", async () => {
@@ -198,6 +204,7 @@ test("enable asks permission, subscribes with the public key and posts", async (
   const made = makeUI();
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },  // refresh
+    { status: 200, json: { muted_until_ms: null, muted: false } },    // snooze
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },       // subscribe
   ];
   await made.ui.refresh();
@@ -241,6 +248,7 @@ test("a refused subscription (422) surfaces the server detail", async () => {
   const made = makeUI();
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { muted_until_ms: null, muted: false } },
     { status: 422, json: { detail: "subscription needs keys.p256dh and keys.auth" } },
   ];
   await made.ui.refresh();
@@ -257,6 +265,7 @@ test("disable unsubscribes the server first, then the browser", async () => {
   const made = makeUI();
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { muted_until_ms: null, muted: false } },
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
     { status: 200, json: { ok: true } },
   ];
@@ -301,6 +310,7 @@ test("sendTest posts /push/test and reports the sent count", async () => {
   const made = makeUI();
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { muted_until_ms: null, muted: false } },
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
     { status: 200, json: { sent: 2 } },
   ];
@@ -357,6 +367,7 @@ async function enableWithExisting(existingKey) {
   };
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "BRAINKEY" } },
+    { status: 200, json: { muted_until_ms: null, muted: false } },
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
   ];
   await made.ui.refresh();
@@ -408,7 +419,7 @@ test("denied permission never mutates an existing subscription or the server", a
   assert.equal(made.registration.calls.getSubscription, 0);
   assert.equal(made.registration.calls.unsubscribe, 0);
   assert.equal(made.registration.calls.subscribe.length, 0);
-  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key"]);
+  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key", "/push/snooze"]);
 });
 
 /* ---- PN-08 S3: per-kind switches ----
@@ -553,6 +564,7 @@ test("a successful test leaves a persistent health line on the card", async () =
   const { made } = makeHealthUI(storage);
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { muted_until_ms: null, muted: false } },
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
     { status: 200, json: { sent: 2 } },
   ];
@@ -597,6 +609,7 @@ test("a failed test writes nothing to the health record", async () => {
   const { made } = makeHealthUI(storage);
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { muted_until_ms: null, muted: false } },
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
   ];
   await made.ui.refresh();
@@ -619,4 +632,148 @@ test("a zero-device round trip is recorded honestly too", async () => {
   const line = findHealth(made.doc.getElementById("push-box"));
   assert.ok(line, "0 devices reached is health information");
   assert.match(line.textContent, /0/);
+});
+
+/* ---- P132-61: Snooze / Do Not Disturb (server-backed) ---- */
+
+function findByClass(root, className) {
+  const found = [];
+  const walk = (node) => {
+    for (const child of node.children || []) {
+      const classes = (child.attributes["class"] || "").split(/\s+/);
+      if (classes.includes(className)) found.push(child);
+      walk(child);
+    }
+  };
+  walk(root);
+  return found;
+}
+
+test("snooze card renders 3 presets when unmuted and fetches /push/snooze", async () => {
+  const nowMs = 1_700_000_000_000;
+  const made = makeUI({ now: () => nowMs });
+  made.http.responder.queue = [
+    { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { muted_until_ms: null, muted: false } },
+  ];
+  await made.ui.refresh();
+  const root = made.doc.getElementById("push-box");
+  const presets = findByClass(root, "push-snooze-preset");
+  assert.deepEqual(
+    presets.map((b) => b.attributes["data-preset"]),
+    ["30m", "1h", "4h"]
+  );
+  assert.equal(findByClass(root, "push-snooze-resume").length, 0);
+  assert.deepEqual(made.http.calls.map((c) => c.url), ["/push/key", "/push/snooze"]);
+});
+
+test("snooze preset posts until = now + durationMs and shows role=status + Reanudar", async () => {
+  const nowMs = 1_700_000_000_000;
+  const made = makeUI({ now: () => nowMs });
+  made.http.responder.queue = [
+    { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 200, json: { muted_until_ms: nowMs + 30 * 60 * 1000, muted: true } },
+  ];
+  await made.ui.refresh();
+  const root = made.doc.getElementById("push-box");
+  const btn30 = findByClass(root, "push-snooze-preset")[0];
+  btn30.dispatch("click", {});
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const post = made.http.calls.find((c) => c.options.method === "POST" && c.url === "/push/snooze");
+  assert.ok(post);
+  assert.deepEqual(JSON.parse(post.options.body), { until: nowMs + 30 * 60 * 1000 });
+  const statuses = findByClass(root, "push-snooze-status");
+  assert.equal(statuses.length, 1);
+  assert.equal(statuses[0].attributes.role, "status");
+  assert.match(statuses[0].textContent, /Silenciado hasta las/);
+  assert.equal(findByClass(root, "push-snooze-resume").length, 1);
+  assert.equal(findByClass(root, "push-snooze-preset").length, 0);
+});
+
+test("snooze Reanudar posts {until: null} and restores presets", async () => {
+  const nowMs = 1_700_000_000_000;
+  const made = makeUI({ now: () => nowMs });
+  made.http.responder.queue = [
+    { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { muted_until_ms: nowMs + 60 * 60 * 1000, muted: true } },
+    { status: 200, json: { muted_until_ms: null, muted: false } },
+  ];
+  await made.ui.refresh();
+  const root = made.doc.getElementById("push-box");
+  const resumeBtn = findByClass(root, "push-snooze-resume")[0];
+  assert.ok(resumeBtn);
+  resumeBtn.dispatch("click", {});
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const post = made.http.calls.find((c) => c.options.method === "POST" && c.url === "/push/snooze");
+  assert.deepEqual(JSON.parse(post.options.body), { until: null });
+  assert.equal(findByClass(root, "push-snooze-preset").length, 3);
+  assert.equal(findByClass(root, "push-snooze-status").length, 0);
+});
+
+test("snooze HTTP error preserves previous state and renders inline alert", async () => {
+  const nowMs = 1_700_000_000_000;
+  const made = makeUI({ now: () => nowMs });
+  made.http.responder.queue = [
+    { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
+    { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 500, json: { detail: "store down" } },
+  ];
+  await made.ui.refresh();
+  const root = made.doc.getElementById("push-box");
+  await made.ui.setSnooze(nowMs + 30 * 60 * 1000);
+
+  assert.equal(made.ui.state().snooze.muted, false);
+  assert.equal(findByClass(root, "push-snooze-preset").length, 3);
+  const errs = findByClass(root, "push-snooze-error");
+  assert.equal(errs.length, 1);
+  assert.equal(errs[0].attributes.role, "alert");
+  assert.match(errs[0].textContent, /store down/);
+});
+
+test("stale GET /push/snooze cannot overwrite a newer POST /push/snooze", async () => {
+  const nowMs = 1_700_000_000_000;
+  let resolveStaleGet;
+  const calls = [];
+  const doc = makeDoc();
+  const ui = createPushUI({
+    doc,
+    now: () => nowMs,
+    getRegistration: () => Promise.resolve(null),
+    notificationPermission: () => "granted",
+    request: (url, opts) => {
+      calls.push({ url, opts: opts || {} });
+      if (url === "/push/key") {
+        return Promise.resolve({
+          status: 200,
+          ok: true,
+          json: () => Promise.resolve({ enabled: true, public_key: "PUBKEY" }),
+        });
+      }
+      if (url === "/push/snooze" && (!opts || opts.method !== "POST")) {
+        return new Promise((resolve) => { resolveStaleGet = resolve; });
+      }
+      return Promise.resolve({
+        status: 200,
+        ok: true,
+        json: () => Promise.resolve({ muted_until_ms: nowMs + 3600000, muted: true }),
+      });
+    },
+  });
+
+  const refreshing = ui.refresh();
+  let ticks = 0;
+  while (!resolveStaleGet && ticks++ < 20) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(resolveStaleGet, "expected GET /push/snooze to be issued");
+  await ui.setSnooze(nowMs + 3600000);
+  resolveStaleGet({
+    status: 200,
+    ok: true,
+    json: () => Promise.resolve({ muted_until_ms: null, muted: false }),
+  });
+  await refreshing;
+  assert.equal(ui.state().snooze.muted, true);
+  assert.equal(ui.state().snooze.mutedUntilMs, nowMs + 3600000);
 });

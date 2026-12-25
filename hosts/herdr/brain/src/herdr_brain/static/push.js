@@ -56,6 +56,11 @@
      * the card persists that result and shows it as a line — no new
      * server field. */
     var HEALTH_KEY = "herdr-push-health";
+    var SNOOZE_PRESETS = [
+      { key: "30m", ms: 30 * 60 * 1000, labelKey: "push.snooze_30m", fallback: "30 min" },
+      { key: "1h", ms: 60 * 60 * 1000, labelKey: "push.snooze_1h", fallback: "1 h" },
+      { key: "4h", ms: 4 * 60 * 60 * 1000, labelKey: "push.snooze_4h", fallback: "4 h" },
+    ];
     var now = options.now || function () { return Date.now(); };
 
     function loadPrefs() {
@@ -126,8 +131,15 @@
       }).catch(function () { /* no worker: nothing to tell */ });
     }
 
-    var state = { serverKeys: null, enabled: false, endpoint: null, busy: false };
+    var state = {
+      serverKeys: null,
+      enabled: false,
+      endpoint: null,
+      busy: false,
+      snooze: { muted: false, mutedUntilMs: null, busy: false, error: null, loaded: false },
+    };
     var subscriptionRevision = 0;
+    var snoozeRevision = 0;
     var prefs = loadPrefs();
 
     function tr(key, fallback) {
@@ -226,6 +238,77 @@
       root.appendChild(row);
 
       renderPrefs(root);
+      renderSnooze(root);
+    }
+
+    function isSnoozeActive() {
+      return Boolean(
+        state.snooze.muted &&
+        typeof state.snooze.mutedUntilMs === "number" &&
+        isFinite(state.snooze.mutedUntilMs) &&
+        state.snooze.mutedUntilMs > now()
+      );
+    }
+
+    function formatDeadline(ms) {
+      var d = new Date(ms);
+      var hh = String(d.getHours()).padStart(2, "0");
+      var mm = String(d.getMinutes()).padStart(2, "0");
+      return hh + ":" + mm;
+    }
+
+    function parseSnoozeBody(body) {
+      if (!body || typeof body !== "object") return null;
+      var rawUntil = body.muted_until_ms;
+      var untilMs = (typeof rawUntil === "number" && isFinite(rawUntil)) ? rawUntil : null;
+      var muted = Boolean(body.muted && untilMs !== null && untilMs > now());
+      return { muted: muted, mutedUntilMs: muted ? untilMs : null };
+    }
+
+    /* P132-61: server-backed "No molestar" (DND/Snooze) card. No
+     * localStorage source of truth — state comes exclusively from
+     * GET/POST /push/snooze. All dynamic text uses textContent only. */
+    function renderSnooze(root) {
+      var section = el("div", "push-snooze");
+      section.appendChild(el("div", "push-snooze-title", tr("push.snooze_title", "No molestar")));
+
+      if (isSnoozeActive()) {
+        var deadline = formatDeadline(state.snooze.mutedUntilMs);
+        var status = el(
+          "div",
+          "push-snooze-status",
+          tr("push.snooze_until", "Silenciado hasta las {time}").replace("{time}", deadline)
+        );
+        status.setAttribute("role", "status");
+        section.appendChild(status);
+
+        var resumeActions = el("div", "push-snooze-actions");
+        var resumeBtn = el("button", "push-snooze-resume", tr("push.snooze_resume", "Reanudar"));
+        resumeBtn.setAttribute("type", "button");
+        resumeBtn.disabled = state.snooze.busy;
+        resumeBtn.addEventListener("click", function () { setSnooze(null); });
+        resumeActions.appendChild(resumeBtn);
+        section.appendChild(resumeActions);
+      } else {
+        var actions = el("div", "push-snooze-actions");
+        SNOOZE_PRESETS.forEach(function (preset) {
+          var btn = el("button", "push-snooze-preset", tr(preset.labelKey, preset.fallback));
+          btn.setAttribute("type", "button");
+          btn.setAttribute("data-preset", preset.key);
+          btn.disabled = state.snooze.busy;
+          btn.addEventListener("click", function () { setSnooze(now() + preset.ms); });
+          actions.appendChild(btn);
+        });
+        section.appendChild(actions);
+      }
+
+      if (state.snooze.error) {
+        var errNode = el("div", "push-snooze-error", state.snooze.error);
+        errNode.setAttribute("role", "alert");
+        section.appendChild(errNode);
+      }
+
+      root.appendChild(section);
     }
 
     /* PN-08 S3: one switch per notification kind. The default is every
@@ -263,6 +346,84 @@
 
     /* ---- the wire ---- */
 
+    function refreshSnooze() {
+      var revision = ++snoozeRevision;
+      return request("/push/snooze", { cache: "no-store" })
+        .then(function (resp) {
+          if (!resp.ok) return null;
+          return resp.json().then(parseSnoozeBody, function () { return null; });
+        })
+        .then(function (parsed) {
+          if (revision !== snoozeRevision || state.snooze.busy) return state.snooze;
+          if (parsed) {
+            state.snooze.muted = parsed.muted;
+            state.snooze.mutedUntilMs = parsed.mutedUntilMs;
+            state.snooze.error = null;
+            state.snooze.loaded = true;
+            render();
+          }
+          return state.snooze;
+        })
+        .catch(function () { return null; });
+    }
+
+    function setSnooze(untilMs) {
+      if (state.snooze.busy) return Promise.resolve(null);
+      var revision = ++snoozeRevision;
+      state.snooze.busy = true;
+      state.snooze.error = null;
+      render();
+      var payloadUntil = (typeof untilMs === "number" && isFinite(untilMs)) ? Math.round(untilMs) : null;
+      return request("/push/snooze", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ until: payloadUntil })
+      })
+        .then(function (resp) {
+          if (!resp.ok) {
+            return resp.json().then(
+              function (body) {
+                var detail = body && typeof body.detail === "string"
+                  ? body.detail
+                  : ("error " + resp.status);
+                throw new Error(detail);
+              },
+              function () { throw new Error("error " + resp.status); }
+            );
+          }
+          return resp.json().then(function (body) {
+            var parsed = parseSnoozeBody(body);
+            if (!parsed) throw new Error("invalid response");
+            return parsed;
+          });
+        })
+        .then(function (parsed) {
+          if (revision !== snoozeRevision) return null;
+          state.snooze.muted = parsed.muted;
+          state.snooze.mutedUntilMs = parsed.mutedUntilMs;
+          state.snooze.error = null;
+          state.snooze.loaded = true;
+          return "ok";
+        })
+        .catch(function (err) {
+          if (revision !== snoozeRevision) return null;
+          var detail = err && err.message
+            ? err.message
+            : tr("push.snooze_network_error", "sin conexión");
+          state.snooze.error = payloadUntil === null
+            ? tr("push.snooze_resume_failed", "No se pudo reanudar los avisos: {error}")
+                .replace("{error}", detail)
+            : tr("push.snooze_set_failed", "No se pudo activar «No molestar»: {error}")
+                .replace("{error}", detail);
+          return null;
+        })
+        .then(function (outcome) {
+          state.snooze.busy = false;
+          render();
+          return outcome;
+        });
+    }
+
     function refresh() {
       var revision = ++subscriptionRevision;
       return request("/push/key", { cache: "no-store" })
@@ -277,19 +438,26 @@
           state.serverKeys = info.enabled;
           state.publicKey = info.publicKey;
           render();
-          if (!info.enabled || !info.publicKey || !getRegistration || state.busy ||
-              notificationPermission() !== "granted") return state;
-          return Promise.resolve(getRegistration()).then(function (registration) {
-            if (!registration || !registration.pushManager) return null;
-            return registration.pushManager.getSubscription();
-          }).then(function (subscription) {
-            if (revision === subscriptionRevision && !state.busy && subscription && sameKey(subscription, applicationServerKey(info.publicKey))) {
-              state.endpoint = subscription.endpoint;
-              state.enabled = true;
-              render();
-            }
-            return state;
-          });
+          if (!info.enabled) return state;
+          var snoozePromise = refreshSnooze();
+          var subPromise;
+          if (!info.publicKey || !getRegistration || state.busy ||
+              notificationPermission() !== "granted") {
+            subPromise = Promise.resolve(state);
+          } else {
+            subPromise = Promise.resolve(getRegistration()).then(function (registration) {
+              if (!registration || !registration.pushManager) return null;
+              return registration.pushManager.getSubscription();
+            }).then(function (subscription) {
+              if (revision === subscriptionRevision && !state.busy && subscription && sameKey(subscription, applicationServerKey(info.publicKey))) {
+                state.endpoint = subscription.endpoint;
+                state.enabled = true;
+                render();
+              }
+              return state;
+            });
+          }
+          return Promise.all([snoozePromise, subPromise]).then(function () { return state; });
         })
         .catch(function () { return null; });
     }
@@ -449,6 +617,8 @@
 
     return {
       refresh: refresh,
+      refreshSnooze: refreshSnooze,
+      setSnooze: setSnooze,
       enable: enablePush,
       disable: disablePush,
       sendTest: sendTest,
