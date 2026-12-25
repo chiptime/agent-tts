@@ -20,6 +20,7 @@ naming both versions, before any route — enrolment included:
                                               factors — the token IS
                                               the authentication)
     GET  /crew/v1/herd
+    GET  /crew/v1/load?hours=
     GET  /crew/v1/view?pane_id=
     GET  /crew/v1/history?pane_id=&…
     GET  /crew/v1/pane/{pane_id}/mirror?…
@@ -49,6 +50,7 @@ from .roster import CrewRoster
 #: Handler keys the wiring parent provides (each maps to one route).
 HANDLER_KEYS = (
     "herd",
+    "load",
     "view",
     "history",
     "mirror",
@@ -118,6 +120,7 @@ def _routes() -> dict:
     return {
         ("POST", "/crew/v1/enrol"): ("enrol", "enrol"),
         ("GET", "/crew/v1/herd"): ("herd", "plain"),
+        ("GET", "/crew/v1/load"): ("load", "query"),
         ("GET", "/crew/v1/view"): ("view", "pane_query"),
         ("GET", "/crew/v1/history"): ("history", "pane_query_rest"),
         ("GET", "/crew/v1/pane/{pane}/mirror"): ("mirror", "pane_path_rest"),
@@ -264,6 +267,8 @@ class CrewService:
                 result = handler(member=member, payload=body)
             elif kwargs_kind == "plain":
                 result = handler()
+            elif kwargs_kind == "query":
+                result = handler(**query)
             elif kwargs_kind == "pane_query":
                 call_kwargs["pane_id"] = query.get("pane_id")
                 result = handler(**call_kwargs)

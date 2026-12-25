@@ -220,6 +220,8 @@ def test_load_alerts_put_follows_the_write_matrix():
     assert access.classify("PUT", "/load") == "read"
     assert access.classify("GET", "/load") == "read"
     assert access.classify("GET", "/load/history") == "read"
+    assert access.classify("GET", "/load/census") == "read"
+    assert access.is_device_exempt("GET", "/load/census") is False
     cfg = gate_settings()
     assert access.check_access(
         {"host": "node.tail1234.ts.net"}, "write", cfg
