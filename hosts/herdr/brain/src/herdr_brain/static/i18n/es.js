@@ -397,6 +397,12 @@
     "files.diff_truncated": "Diff cortado por tamaño — falta el resto",
     "files.no_diff_path": "Sin diff para este fichero (sin cambios pendientes o inexistente)",
     "files.diff_error": "No se pudo cargar el diff",
+    "files.img_too_large": "Imagen demasiado grande (máximo 16 MB)",
+    "files.img_unsupported": "Formato de imagen no soportado",
+    "files.img_not_found": "Imagen no encontrada",
+    "files.img_error": "No se pudo cargar la imagen",
+    "files.img_source": "Código fuente",
+    "files.img_preview": "Vista previa",
 
     /* ---- glance ---- */
     "glance.empty": "Sin conversación del agente todavía",

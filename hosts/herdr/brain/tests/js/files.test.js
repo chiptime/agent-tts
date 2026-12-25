@@ -200,3 +200,29 @@ test("highlightLine distinguishes JSON keys from values", () => {
   assert.match(json, /class="tok-key">&quot;ok&quot;<\/span>:/);
   assert.match(json, /class="tok-val">true<\/span>/);
 });
+
+/* ---- image classification & error copy (P132-26b) --------------------- */
+
+test("imageKindOf classifies raster images, svg, and non-images", () => {
+  for (const p of [
+    "a.png", "dir/SHOT.PNG", "x.jpg", "x.JPEG", "a.gif", "a.webp", "a.bmp", "favicon.ico",
+  ]) {
+    assert.equal(Files.imageKindOf(p), "raster", p);
+  }
+  assert.equal(Files.imageKindOf("diagram.svg"), "svg");
+  assert.equal(Files.imageKindOf("assets/LOGO.SVG"), "svg");
+  for (const p of [
+    "app.py", "README.md", "png", ".png", "dir.png/file.txt", "", null, undefined, "a/b/",
+  ]) {
+    assert.equal(Files.imageKindOf(p), null, String(p));
+  }
+});
+
+test("imageErrorKey maps HTTP statuses to honest i18n keys", () => {
+  assert.equal(Files.imageErrorKey(413), "files.img_too_large");
+  assert.equal(Files.imageErrorKey(415), "files.img_unsupported");
+  assert.equal(Files.imageErrorKey(404), "files.img_not_found");
+  assert.equal(Files.imageErrorKey(0), "files.img_error");
+  assert.equal(Files.imageErrorKey(500), "files.img_error");
+  assert.equal(Files.imageErrorKey(null), "files.img_error");
+});

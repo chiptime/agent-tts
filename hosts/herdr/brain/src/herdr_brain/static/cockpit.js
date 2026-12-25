@@ -270,6 +270,7 @@
   var filesViewer = $("files-viewer");
   var filesViewerPath = $("files-viewer-path");
   var filesViewerMeta = $("files-viewer-meta");
+  var filesViewerImgToggle = $("files-viewer-img-toggle");
   var filesViewerClose = $("files-viewer-close");
   var filesViewerContent = $("files-viewer-content");
   var filesDiff = $("files-diff");
@@ -297,6 +298,35 @@
   var filesDiffScope = { ref: null, repo: null };
 
   var filesFetchSeq = 0;  // stale-response guard: only the newest load paints
+  var activeImageUrl = null;
+  var activeSvgPath = null;
+  var activeSvgBody = null;
+  var activeSvgMode = "preview"; // "preview" | "source"
+
+  function revokeActiveImageUrl() {
+    if (activeImageUrl) {
+      if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(activeImageUrl);
+      }
+      activeImageUrl = null;
+    }
+  }
+
+  function resetImageViewerState() {
+    revokeActiveImageUrl();
+    activeSvgPath = null;
+    activeSvgBody = null;
+    activeSvgMode = "preview";
+    if (filesViewerImgToggle) {
+      filesViewerImgToggle.classList.add("hidden");
+      filesViewerImgToggle.classList.remove("active");
+    }
+  }
+
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("pagehide", revokeActiveImageUrl);
+    window.addEventListener("beforeunload", revokeActiveImageUrl);
+  }
 
   function workspaceFilesQuery(extra) {
     var pairs = [];
@@ -379,6 +409,7 @@
       clearSearch();
       return;
     }
+    resetImageViewerState();
     if (filesSearchClear) filesSearchClear.classList.remove("hidden");
     setFilesStatus(t("files.loading"));
     filesTree.classList.add("hidden");
@@ -480,6 +511,7 @@
   }
 
   function refreshWorkspaceFiles() {
+    resetImageViewerState();
     clearSearch();
     setFilesStatus(t("files.loading"));
     filesEmpty.classList.add("hidden");
@@ -633,7 +665,163 @@
     parent.appendChild(item);
   }
 
+  function showFilesViewerChrome() {
+    if (filesSearchBox) filesSearchBox.classList.add("hidden");
+    if (filesSearchResults) filesSearchResults.classList.add("hidden");
+    filesTree.classList.add("hidden");
+    filesDiff.classList.add("hidden");
+    filesViewer.classList.remove("hidden");
+  }
+
+  function paintImageError(path, status) {
+    resetImageViewerState();
+    setFilesStatus("");
+    filesViewerPath.textContent = path;
+    filesViewerMeta.textContent = "";
+    filesViewerContent.textContent = "";
+    var errEl = document.createElement("div");
+    errEl.className = "files-img-error";
+    var errKey = (window.FilesExplorer && window.FilesExplorer.imageErrorKey)
+      ? window.FilesExplorer.imageErrorKey(status)
+      : "files.img_error";
+    errEl.textContent = t(errKey);
+    filesViewerContent.appendChild(errEl);
+    showFilesViewerChrome();
+  }
+
+  function paintImageBlob(path, blob, metaBits) {
+    revokeActiveImageUrl();
+    if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+      paintImageError(path, 0);
+      return;
+    }
+    var url = URL.createObjectURL(blob);
+    activeImageUrl = url;
+    setFilesStatus("");
+    filesViewerPath.textContent = path;
+    if (Array.isArray(metaBits)) {
+      filesViewerMeta.textContent = metaBits.join(" · ");
+    } else {
+      filesViewerMeta.textContent = (blob && typeof blob.size === "number" && window.FilesExplorer)
+        ? window.FilesExplorer.formatSize(blob.size)
+        : "";
+    }
+    filesViewerContent.textContent = "";
+    var wrap = document.createElement("div");
+    wrap.className = "files-img-wrap";
+    var img = document.createElement("img");
+    img.className = "files-img-preview";
+    img.alt = path;
+    img.addEventListener("error", function () {
+      if (activeImageUrl === url) paintImageError(path, 0);
+    });
+    img.src = url;
+    wrap.appendChild(img);
+    filesViewerContent.appendChild(wrap);
+    showFilesViewerChrome();
+  }
+
+  function syncSvgToggleButton() {
+    if (!filesViewerImgToggle) return;
+    var showSource = activeSvgMode === "source";
+    var labelKey = showSource ? "files.img_preview" : "files.img_source";
+    filesViewerImgToggle.classList.remove("hidden");
+    filesViewerImgToggle.classList.toggle("active", showSource);
+    filesViewerImgToggle.title = t(labelKey);
+    filesViewerImgToggle.setAttribute("aria-label", t(labelKey));
+  }
+
+  function paintSvgPreview(path, body) {
+    var bits = [];
+    if (body && body.truncated) bits.push(t("files.truncated"));
+    if (body && typeof body.size === "number") bits.push(window.FilesExplorer.formatSize(body.size));
+    var svgText = (body && body.content) || "";
+    var blob = new Blob([svgText], { type: "image/svg+xml" });
+    activeSvgPath = path;
+    activeSvgBody = body;
+    activeSvgMode = "preview";
+    paintImageBlob(body.path || path, blob, bits);
+    syncSvgToggleButton();
+  }
+
+  function paintCodeTable(path, content, targetLine) {
+    var lang = (window.FilesExplorer && window.FilesExplorer.detectLanguage)
+      ? window.FilesExplorer.detectLanguage(path)
+      : "plain";
+    var lines = content.split("\n");
+    var table = document.createElement("div");
+    table.className = "files-code-table";
+    var targetNum = typeof targetLine === "number" ? targetLine : parseInt(targetLine, 10);
+    var targetEl = null;
+
+    for (var i = 0; i < lines.length; i++) {
+      var lineNum = i + 1;
+      var row = document.createElement("div");
+      row.className = "files-code-row";
+      if (targetNum && lineNum === targetNum) {
+        row.classList.add("is-target");
+        targetEl = row;
+      }
+
+      var numSpan = document.createElement("span");
+      numSpan.className = "files-code-num";
+      numSpan.textContent = String(lineNum);
+      row.appendChild(numSpan);
+
+      var textSpan = document.createElement("span");
+      textSpan.className = "files-code-text";
+      if (window.FilesExplorer && window.FilesExplorer.highlightLine) {
+        textSpan.innerHTML = window.FilesExplorer.highlightLine(lines[i], lang);
+      } else {
+        textSpan.textContent = lines[i];
+      }
+      row.appendChild(textSpan);
+
+      table.appendChild(row);
+    }
+    filesViewerContent.appendChild(table);
+
+    if (targetEl) {
+      requestAnimationFrame(function () {
+        targetEl.scrollIntoView({ block: "center", behavior: "smooth" });
+      });
+    }
+  }
+
+  function openWorkspaceImage(path) {
+    resetImageViewerState();
+    setFilesStatus(t("files.loading"));
+    var seq = ++filesFetchSeq;
+    readFetch("/workspace/image" + workspaceFilesQuery({ path: path }))
+      .then(function (resp) {
+        if (seq !== filesFetchSeq) return;
+        if (!resp.ok) {
+          maybeOfferPairing(resp);
+          paintImageError(path, resp.status);
+          return;
+        }
+        return resp.blob().then(function (blob) {
+          if (seq !== filesFetchSeq) return;
+          paintImageBlob(path, blob);
+        });
+      })
+      .catch(function () {
+        if (seq === filesFetchSeq) paintImageError(path, 0);
+      });
+  }
+
   function openWorkspaceFile(path, targetLine) {
+    resetImageViewerState();
+    var imgKind = (window.FilesExplorer && window.FilesExplorer.imageKindOf)
+      ? window.FilesExplorer.imageKindOf(path)
+      : null;
+    var hasTargetLine = !!(typeof targetLine === "number"
+      ? targetLine > 0
+      : (targetLine && parseInt(targetLine, 10) > 0));
+    if (imgKind === "raster" && !hasTargetLine) {
+      openWorkspaceImage(path);
+      return;
+    }
     setFilesStatus(t("files.loading"));
     fetchWorkspaceJson(
       "/workspace/file" + workspaceFilesQuery({ path: path }),
@@ -642,8 +830,19 @@
   }
 
   function paintFileViewer(path, body, targetLine) {
+    resetImageViewerState();
     if (!body || !body.available) {
       setFilesStatus((body && body.error) || t("files.error"));
+      return;
+    }
+    var imgKind = (window.FilesExplorer && window.FilesExplorer.imageKindOf)
+      ? window.FilesExplorer.imageKindOf(path)
+      : null;
+    var hasTargetLine = !!(typeof targetLine === "number"
+      ? targetLine > 0
+      : (targetLine && parseInt(targetLine, 10) > 0));
+    if (imgKind === "svg" && !body.binary && !hasTargetLine) {
+      paintSvgPreview(path, body);
       return;
     }
     setFilesStatus("");
@@ -663,61 +862,17 @@
       binMsg.textContent = t("files.binary");
       filesViewerContent.appendChild(binMsg);
     } else {
-      var content = body.content || "";
-      var lang = (window.FilesExplorer && window.FilesExplorer.detectLanguage)
-        ? window.FilesExplorer.detectLanguage(path)
-        : "plain";
-      var lines = content.split("\n");
-      var table = document.createElement("div");
-      table.className = "files-code-table";
-      var targetNum = typeof targetLine === "number" ? targetLine : parseInt(targetLine, 10);
-      var targetEl = null;
-
-      for (var i = 0; i < lines.length; i++) {
-        var lineNum = i + 1;
-        var row = document.createElement("div");
-        row.className = "files-code-row";
-        if (targetNum && lineNum === targetNum) {
-          row.classList.add("is-target");
-          targetEl = row;
-        }
-
-        var numSpan = document.createElement("span");
-        numSpan.className = "files-code-num";
-        numSpan.textContent = String(lineNum);
-        row.appendChild(numSpan);
-
-        var textSpan = document.createElement("span");
-        textSpan.className = "files-code-text";
-        if (window.FilesExplorer && window.FilesExplorer.highlightLine) {
-          textSpan.innerHTML = window.FilesExplorer.highlightLine(lines[i], lang);
-        } else {
-          textSpan.textContent = lines[i];
-        }
-        row.appendChild(textSpan);
-
-        table.appendChild(row);
-      }
-      filesViewerContent.appendChild(table);
-
-      if (targetEl) {
-        requestAnimationFrame(function () {
-          targetEl.scrollIntoView({ block: "center", behavior: "smooth" });
-        });
-      }
+      paintCodeTable(path, body.content || "", targetLine);
     }
 
-    if (filesSearchBox) filesSearchBox.classList.add("hidden");
-    if (filesSearchResults) filesSearchResults.classList.add("hidden");
-    filesTree.classList.add("hidden");
-    filesDiff.classList.add("hidden");
-    filesViewer.classList.remove("hidden");
+    showFilesViewerChrome();
   }
 
   /* The aggregate «Cambios» view under `scope` ({ref, repo}); no scope is
    * the working tree. The «Todos los ficheros» way back passes the scope
    * the per-file tap ran under so it returns to the same aggregate. */
   function loadWorkspaceChanges(scope) {
+    resetImageViewerState();
     setFilesStatus(t("files.loading"));
     if (filesSearchBox) filesSearchBox.classList.add("hidden");
     if (filesSearchResults) filesSearchResults.classList.add("hidden");
@@ -1084,7 +1239,22 @@
   if (filesViewerFs) filesViewerFs.addEventListener("click", toggleCockpitFullscreen);
   if (filesDiffFs) filesDiffFs.addEventListener("click", toggleCockpitFullscreen);
 
+  if (filesViewerImgToggle) {
+    filesViewerImgToggle.addEventListener("click", function () {
+      if (!activeSvgBody || !activeSvgPath) return;
+      if (activeSvgMode === "preview") {
+        revokeActiveImageUrl();
+        activeSvgMode = "source";
+        filesViewerContent.textContent = "";
+        paintCodeTable(activeSvgPath, activeSvgBody.content || "", null);
+        syncSvgToggleButton();
+      } else {
+        paintSvgPreview(activeSvgPath, activeSvgBody);
+      }
+    });
+  }
   filesViewerClose.addEventListener("click", function () {
+    resetImageViewerState();
     filesViewer.classList.add("hidden");
     if (filesSearchBox) filesSearchBox.classList.remove("hidden");
     if (filesSearchInput && filesSearchInput.value.trim()) {
@@ -1230,6 +1400,8 @@
    * poll moving the effective pane): everything held for the old pane is
    * dropped, and the reading views reload only when their tab is shown. */
   function historyPaneChanged() {
+    filesFetchSeq++;
+    resetImageViewerState();
     if (!historyModel) return;
     historySeq++;
     historyModel.reset();

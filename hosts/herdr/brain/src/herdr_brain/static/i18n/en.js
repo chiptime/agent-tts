@@ -397,6 +397,12 @@
     "files.diff_truncated": "Diff truncated by size — the rest is missing",
     "files.no_diff_path": "No diff for this file (no pending changes or missing)",
     "files.diff_error": "Could not load the diff",
+    "files.img_too_large": "Image too large (16 MB max)",
+    "files.img_unsupported": "Unsupported image format",
+    "files.img_not_found": "Image not found",
+    "files.img_error": "Could not load image",
+    "files.img_source": "Source",
+    "files.img_preview": "Preview",
 
     /* ---- glance ---- */
     "glance.empty": "No agent conversation yet",
