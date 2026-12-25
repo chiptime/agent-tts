@@ -584,6 +584,7 @@ _VERSIONED_REFS = (
     ('src="/i18n.js"', 'src="/i18n.js?v={v}"'),
     ('src="/i18n/es.js"', 'src="/i18n/es.js?v={v}"'),
     ('src="/i18n/en.js"', 'src="/i18n/en.js?v={v}"'),
+    ('src="/sparkline.js"', 'src="/sparkline.js?v={v}"'),
     ('src="/settings.js"', 'src="/settings.js?v={v}"'),
     ('src="/crew.js"', 'src="/crew.js?v={v}"'),
     ('src="/updates.js"', 'src="/updates.js?v={v}"'),
