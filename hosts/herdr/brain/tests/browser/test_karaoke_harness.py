@@ -209,7 +209,7 @@ EXPECTED_DIGESTS = {
     # (#walky-broadcast) with count-confirmation step and Back initial focus.
     # P132-41 re-pin ("/", /pathlinks.js, /cockpit.js, both i18n): active
     # verified path autolinks in .ht-text/.gt-text/#screen-backlog-text/#mirror-screen.
-    "/": "472057e2bd7705e623571a6c990b3f52b701a404ee6ca559353323b06ebe2b73",
+    "/": "66b2ea2fe62419eabb9cafdaf2c42dc95095231ea9e9ef0f34d20f386ea4c8a9",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -298,7 +298,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "5ecf1423b7e8dea242ccb104d348d486ede7ede349de7dc9474779f05e50e149",
+    "/app.js": "2d8cdf3c4f3f601bee533cf13a64c1f21eb815bc7b3fc454f80bde105d44e0dc",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     "/cockpit.js": "8cfea387144ce9bbc669b235d555925444428bad2f382cab7d69362156a99aac",
@@ -381,14 +381,14 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "4d5bf513f8bbf7187fdd8d189b57d73b39d6c0324de397b89b982255b10ff2e0",
-    "/i18n/es.js": "e4a72fd57cbe7c348d9075d2f1324df5b26dd6c90b614af0a596aa473e047324",
+    "/i18n/en.js": "76856032a79d2f23b34ecca131db7f6b3b211b5d5cadd549882648ed4cff08d3",
+    "/i18n/es.js": "cea6614834c6aaca782cdd980dd66f4a965cbea7c30b3029807dcba5775ee442",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
     # and the ≥1280px 2-column layout; sw.js untouched (no new shell
     # asset), zero new boot fetches (the filter is DOM/localStorage).
-    "/settings.js": "e425ded17a11f9905b0239771ae6ab1973d0c9d30b541ee4ec2b7a4ac1472983",
+    "/settings.js": "f630ab9cb07fc83525e05506dbc0f2e728afbf5c1e518f17cf63ae79b98cf61c",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",
     # On-demand static assets (not fetched at boot, pinned so any byte edit
@@ -431,6 +431,8 @@ EXPECTED_DIGESTS = {
     "/crew.js": "ee3290360db0656c0a4949f6f74e1fb550f1d09f81a7f8303449f2c8dd17a855",
     # P132-32: capability-gated pane/tab action sheet (zero boot fetches).
     "/pane-actions.js": "cb88ae698e70f615fade0380f2a9bc86b010aa18916d57bf1e72806c1d899892",
+    # P132-12: pure SVG Sparkline + on-demand 24h/alerts/fleet views in #load-box.
+    "/sparkline.js": "7bcebac2f24fe3e9441230883359868829e96f23393d05ee983c7cbfcf72d4a7",
 }
 
 

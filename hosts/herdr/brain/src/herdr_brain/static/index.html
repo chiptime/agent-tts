@@ -4669,6 +4669,90 @@
     }
     .load-net, .load-alerts { font-size: 12px; color: var(--muted); }
     .load-waiting { font-size: 13px; color: var(--muted); }
+    .load-mode-bar {
+      display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px;
+    }
+    .load-mode-btn {
+      flex: 1 1 auto; min-height: 44px; min-width: 44px;
+      padding: 0 10px; border: 1px solid var(--line); border-radius: 10px;
+      background: var(--chip-bg); color: var(--text);
+      font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .load-mode-btn.active {
+      background: var(--accent); color: #101418; border-color: var(--accent);
+    }
+    .load-spark-card {
+      display: flex; flex-direction: column; gap: 4px; padding: 6px 0;
+    }
+    .load-spark-card + .load-spark-card { border-top: 1px solid var(--line); }
+    .load-spark-head {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; color: var(--muted);
+    }
+    .sparkline-wrap { width: 100%; box-sizing: border-box; }
+    .sparkline-svg {
+      width: 100%; display: block; color: var(--accent);
+      background: rgba(128, 128, 128, 0.06); border-radius: 6px;
+    }
+    .sparkline-line { stroke: currentColor; stroke-width: 1.75; }
+    .sparkline-threshold { stroke: #e8c064; stroke-width: 1.25; }
+    .sparkline-empty {
+      display: flex; align-items: center; justify-content: center;
+      box-sizing: border-box; width: 100%;
+      font-size: 12px; color: var(--muted);
+      border: 1px dashed var(--line); border-radius: 6px;
+    }
+    .sparkline-legend { font-size: 11px; color: #e8c064; margin-top: 2px; }
+    .load-alerts-note { font-size: 12px; color: var(--muted); margin: 4px 0 8px; }
+    .load-alerts-issues {
+      border: 1px solid var(--danger); border-radius: 8px; padding: 8px;
+      margin-top: 8px; font-size: 12px; color: var(--danger);
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .load-alerts-ok { font-size: 12px; color: #7dd087; margin-top: 6px; }
+    .load-rule-row {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+      padding: 8px 0; border-top: 1px solid var(--line);
+    }
+    .load-rule-row select, .load-rule-row input[type="number"],
+    .load-rule-row input[type="text"] {
+      min-height: 44px; padding: 0 8px; border: 1px solid var(--line);
+      border-radius: 8px; background: var(--chip-bg); color: var(--text);
+      font-size: 13px; box-sizing: border-box; width: 100%;
+    }
+    .load-rule-actions {
+      grid-column: 1 / -1; display: flex; align-items: center;
+      justify-content: space-between; gap: 8px;
+    }
+    .load-rule-toggle {
+      display: inline-flex; align-items: center; gap: 6px;
+      min-height: 44px; font-size: 12px; color: var(--text);
+    }
+    .load-rule-remove, .load-rule-add, .load-rules-save {
+      min-height: 44px; min-width: 44px; padding: 0 12px;
+      border: 1px solid var(--line); border-radius: 8px;
+      background: var(--chip-bg); color: var(--text); font-size: 12px;
+      font-weight: 600; cursor: pointer;
+    }
+    .load-rules-save {
+      background: var(--accent); color: #101418; border-color: var(--accent);
+    }
+    .load-rules-footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .load-census-row {
+      display: flex; flex-direction: column; gap: 4px; padding: 8px 0;
+    }
+    .load-census-row + .load-census-row { border-top: 1px solid var(--line); }
+    .load-census-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .load-census-name { font-size: 13px; font-weight: 700; color: var(--text); }
+    .load-census-state {
+      font-size: 11px; padding: 2px 6px; border: 1px solid var(--line);
+      border-radius: 999px; color: var(--muted);
+    }
+    .load-census-state.fresh { color: #7dd087; border-color: #2f5e3a; }
+    .load-census-state.unreachable { color: #ff8f6b; border-color: #7a3a28; }
+    .load-census-meta { font-size: 12px; color: var(--muted); }
 
     /* ---- S4: offline banner, update action, zen, dock ---- */
     #offline-banner {
@@ -6612,6 +6696,7 @@
     <script src="/i18n.js"></script>
     <script src="/i18n/es.js"></script>
     <script src="/i18n/en.js"></script>
+    <script src="/sparkline.js"></script>
     <script src="/settings.js"></script>
     <script src="/crew.js"></script>
     <script src="/updates.js"></script>
