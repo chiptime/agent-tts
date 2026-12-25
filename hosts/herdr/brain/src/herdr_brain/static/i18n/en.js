@@ -985,7 +985,8 @@
     "paneActions.err_mux": "The multiplexer returned an error.",
     "paneActions.err_auth": "Pair this device to run actions.",
     "paneActions.err_network": "No connection to the brain.",
-    "paneActions.err_generic": "Could not complete the action."
+    "paneActions.err_generic": "Could not complete the action.",
+    "pathlinks.open": "Open {target} in Files"
   };
 
   if (typeof module !== "undefined" && module.exports) {

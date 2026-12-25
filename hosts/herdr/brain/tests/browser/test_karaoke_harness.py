@@ -207,13 +207,15 @@ EXPECTED_DIGESTS = {
     # with inline SVG health rings inside Ajustes (#crew-box).
     # P132-05 re-pin ("/", "/app.js", "/walky.js", both i18n): WalkyBroadcastSheet
     # (#walky-broadcast) with count-confirmation step and Back initial focus.
-    "/": "31f63b9a44d5dc26d1cf0520c1ef9b810da9631036e9128c2e6738d93d5f54dc",
+    # P132-41 re-pin ("/", /pathlinks.js, /cockpit.js, both i18n): active
+    # verified path autolinks in .ht-text/.gt-text/#screen-backlog-text/#mirror-screen.
+    "/": "472057e2bd7705e623571a6c990b3f52b701a404ee6ca559353323b06ebe2b73",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
     "/diff-model.js": "dcc202d78c75cc83f2154e8aef42363e5a4947a95f465203df2f7da6e845d65f",
     "/pins.js": "539aa9f8178500f8bf11c9541e766073999b3d56b36db1884acf8d26771b9d27",
-    "/pathlinks.js": "2ba88bb13f7291ed9f99f6f271bb9270febe00371ece6b4cb62e492313455c00",
+    "/pathlinks.js": "fc297beb659c49d17d225c68962356d61ae2a4eb74f9f4ce12a7156d5d1b7825",
     # send-track.js re-pinned for the correction batch (f7g): the
     # per-receipt seq guard (a lower seq is a stale delivery, ignored),
     # a start for an already-known receipt never regresses it, and a
@@ -299,7 +301,7 @@ EXPECTED_DIGESTS = {
     "/app.js": "5ecf1423b7e8dea242ccb104d348d486ede7ede349de7dc9474779f05e50e149",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
-    "/cockpit.js": "eece99a9f99cece36126c9254f16ea071bc5b0b87a9a181e05abdf2d02c92ee3",
+    "/cockpit.js": "8cfea387144ce9bbc669b235d555925444428bad2f382cab7d69362156a99aac",
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.
@@ -379,8 +381,8 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "2c47b5f426c69dafb35dbb905cb10f0d0a1a70fcabc73cbb8d7cbcef3a4d5965",
-    "/i18n/es.js": "749ca06bb0062ed968be9230e5706567601a6b49b6fe1ce78a9cb6b6a4c6f217",
+    "/i18n/en.js": "4d5bf513f8bbf7187fdd8d189b57d73b39d6c0324de397b89b982255b10ff2e0",
+    "/i18n/es.js": "e4a72fd57cbe7c348d9075d2f1324df5b26dd6c90b614af0a596aa473e047324",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)

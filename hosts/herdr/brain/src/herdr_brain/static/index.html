@@ -2552,6 +2552,29 @@
     #terminal-find-count { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
     #terminal-panel mark.term-match { color: #211b09; background: #ffe299; }
     #terminal-panel mark.term-match.active { background: #ffbd52; outline: 2px solid currentColor; }
+    /* P132-41: verified inline file-path buttons (never inside .reader-content). */
+    button.path-link {
+      display: inline;
+      padding: 2px 3px;
+      margin: 0 -2px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--accent);
+      font: inherit;
+      line-height: inherit;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      cursor: pointer;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+    button.path-link:hover,
+    button.path-link:focus-visible {
+      background: color-mix(in srgb, var(--accent) 16%, transparent);
+      outline: 1px solid var(--accent);
+      outline-offset: 1px;
+    }
     /* Ficheros (W3-P2): read-only workspace explorer inside the agent
      * drawer. The tree and the viewers scroll independently under one
      * toolbar; the palette rides the existing theme variables. */
@@ -6597,6 +6620,7 @@
     <script src="/call-engine.js"></script>
     <script src="/diff-model.js"></script>
     <script src="/pins.js"></script>
+    <script src="/pathlinks.js"></script>
     <script src="/cockpit.js"></script>
     <script src="/pane-actions.js"></script>
     <script src="/herd-sheet.js"></script>
