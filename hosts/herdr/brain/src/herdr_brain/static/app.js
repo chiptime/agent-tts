@@ -7334,6 +7334,7 @@
     statusCards = BrainSettings.createStatusCards({
       doc: document,
       request: function (url, options) { return readFetch(url, options); },
+      write: function (url, options) { return writeFetch(url, options); },
       t: t,
     });
   }

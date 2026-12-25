@@ -277,8 +277,10 @@
     var request = deps.request || function () {
       return Promise.reject(new Error("no transport"));
     };
+    var write = deps.write || request;
     var doc = deps.doc || (typeof document !== "undefined" ? document : null);
     var translate = deps.t || null;
+    var sparkline = deps.sparkline || (global && global.Sparkline) || null;
 
     function tr(key, fallback) {
       if (!translate) return fallback;
@@ -287,6 +289,22 @@
     }
 
     var busy = false;
+    var loadMode = "now";
+    var loadSeq = 0;
+    var historyState = { payload: null, alerts: null, loading: false, failed: false, locked: false };
+    var fleetState = { payload: null, loading: false, failed: false, locked: false };
+    var rulesState = {
+      loaded: false,
+      loading: false,
+      saving: false,
+      failed: false,
+      locked: false,
+      path: "",
+      rows: [],
+      issues: [],
+      notice: "",
+      saveError: "",
+    };
     var cards = {
       quotas: { payload: null, failed: false, locked: false },
       load: { payload: null, failed: false, locked: false },
@@ -405,13 +423,50 @@
       return row;
     }
 
-    function renderLoad() {
-      var root = doc.getElementById("load-box");
-      if (!root) return;
-      clear(root);
-      root.appendChild(titleRow("load.title", "Carga del host",
-        "load.refresh_title", "Actualizar carga",
-        function () { return refreshCard("load"); }));
+    function alertSummaryLine(payload) {
+      var alerts = payload && payload.alerts;
+      if (!alerts || typeof alerts.configured !== "number" || alerts.configured <= 0) return null;
+      return el("div", "load-alerts",
+        tr("load.alerts", "⚠ {active}/{configured} alertas activas")
+          .replace("{active}", String(typeof alerts.active === "number" ? alerts.active : 0))
+          .replace("{configured}", String(alerts.configured)));
+    }
+
+    function modeBar() {
+      var bar = el("div", "load-mode-bar");
+      bar.setAttribute("role", "tablist");
+      var modes = [
+        ["now", "load.mode_now", "Ahora"],
+        ["history", "load.mode_history", "24h"],
+        ["fleet", "load.mode_fleet", "Flota"],
+        ["rules", "load.mode_rules", "Reglas"],
+      ];
+      for (var i = 0; i < modes.length; i++) {
+        (function (spec) {
+          var btn = el("button", "load-mode-btn" + (loadMode === spec[0] ? " active" : ""),
+            tr(spec[1], spec[2]));
+          btn.setAttribute("type", "button");
+          btn.setAttribute("data-load-mode", spec[0]);
+          btn.setAttribute("aria-pressed", loadMode === spec[0] ? "true" : "false");
+          btn.addEventListener("click", function () { switchLoadMode(spec[0]); });
+          bar.appendChild(btn);
+        })(modes[i]);
+      }
+      return bar;
+    }
+
+    function enabledThresholdFor(alertsPayload, metric) {
+      var rows = alertsPayload && Array.isArray(alertsPayload.rows) ? alertsPayload.rows : [];
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (!r || r.enabled === false || r.metric !== metric) continue;
+        if (metric === "disk" && r.path && r.path !== "/") continue;
+        if (typeof r.threshold === "number" && isFinite(r.threshold)) return r.threshold;
+      }
+      return null;
+    }
+
+    function renderLoadNow(root) {
       var card = cards.load;
       if (card.failed && card.payload) {
         root.appendChild(el("div", "cards-refetch-fail",
@@ -439,16 +494,11 @@
         }
         return;
       }
-      var alerts = payload.alerts;
       if (typeof payload.host === "string" && payload.host) {
         root.appendChild(el("div", "push-status", payload.host));
       }
-      if (alerts && typeof alerts.configured === "number" && alerts.configured > 0) {
-        root.appendChild(el("div", "load-alerts",
-          tr("load.alerts", "⚠ {active}/{configured} alertas activas")
-            .replace("{active}", String(typeof alerts.active === "number" ? alerts.active : 0))
-            .replace("{configured}", String(alerts.configured))));
-      }
+      var alertLine = alertSummaryLine(payload);
+      if (alertLine) root.appendChild(alertLine);
       if (typeof payload.cpu_percent !== "number" || !isFinite(payload.cpu_percent)) {
         root.appendChild(el("div", "load-waiting",
           tr("load.waiting", "Esperando la primera muestra del monitor…")));
@@ -464,6 +514,425 @@
       if (rx !== null && tx !== null) {
         root.appendChild(el("div", "load-net", "↓ " + rx + " · ↑ " + tx));
       }
+    }
+
+    function renderLoadHistory(root) {
+      if (historyState.loading) {
+        root.appendChild(el("div", "push-status", tr("common.loading", "Cargando…")));
+        return;
+      }
+      if (historyState.failed || !historyState.payload) {
+        root.appendChild(el("div", "push-status",
+          historyState.locked
+            ? tr("load.locked", "Carga del host bloqueada: empareja este dispositivo")
+            : tr("load.history_fail", "No se pudo cargar el historial — sin conexión")));
+        return;
+      }
+      var samples = Array.isArray(historyState.payload.samples) ? historyState.payload.samples : [];
+      var sparkApi = sparkline || (global && global.Sparkline) || null;
+      var metrics = [
+        { key: "cpu_percent", metric: "cpu", label: tr("load.cpu", "CPU") },
+        { key: "ram_percent", metric: "ram", label: tr("load.ram", "RAM") },
+        { key: "disk_percent", metric: "disk", label: tr("load.disk", "Disco") },
+      ];
+      var ariaWords = {
+        last: tr("load.aria_last", "último"),
+        avg: tr("load.aria_avg", "promedio"),
+        peak: tr("load.aria_peak", "pico"),
+      };
+      for (var i = 0; i < metrics.length; i++) {
+        var m = metrics[i];
+        var card = el("div", "load-spark-card");
+        card.setAttribute("data-spark-metric", m.metric);
+        var head = el("div", "load-spark-head");
+        head.appendChild(el("span", "", m.label));
+        var threshold = enabledThresholdFor(historyState.alerts, m.metric);
+        var series = sparkApi ? sparkApi.extractSeries(samples, m.key) : [];
+        var stats = sparkApi ? sparkApi.computeStats(series) : null;
+        head.appendChild(el("span", "", stats ? Math.round(stats.last) + "%" : "—"));
+        card.appendChild(head);
+        var plot = el("div", "load-spark-plot");
+        if (sparkApi) {
+          sparkApi.render(plot, series, {
+            doc: doc,
+            label: m.label,
+            unit: "%",
+            min: 0,
+            max: 100,
+            height: 56,
+            threshold: threshold,
+            thresholdLabel: tr("load.threshold", "Umbral"),
+            emptyText: tr("load.history_empty", "Sin muestras en las últimas 24h"),
+            ariaWords: ariaWords,
+          });
+        }
+        card.appendChild(plot);
+        root.appendChild(card);
+      }
+    }
+
+    function renderLoadFleet(root) {
+      if (fleetState.loading) {
+        root.appendChild(el("div", "push-status", tr("common.loading", "Cargando…")));
+        return;
+      }
+      if (fleetState.failed || !fleetState.payload) {
+        root.appendChild(el("div", "push-status",
+          fleetState.locked
+            ? tr("load.fleet_locked", "Flota bloqueada: empareja este dispositivo")
+            : tr("load.fleet_fail", "No se pudo cargar la carga de la flota — sin conexión")));
+        return;
+      }
+      var payload = fleetState.payload;
+      if (payload.role === "unknown" && typeof payload.reason === "string" && payload.reason) {
+        root.appendChild(el("div", "quota-reason", payload.reason));
+      }
+      var machines = Array.isArray(payload.machines) ? payload.machines : [];
+      if (machines.length === 0) {
+        root.appendChild(el("div", "push-status", tr("load.fleet_empty", "Sin máquinas en el censo")));
+        return;
+      }
+      var sparkApi = sparkline || (global && global.Sparkline) || null;
+      var ariaWords = {
+        last: tr("load.aria_last", "último"),
+        avg: tr("load.aria_avg", "promedio"),
+        peak: tr("load.aria_peak", "pico"),
+      };
+      for (var i = 0; i < machines.length; i++) {
+        var machine = machines[i] || {};
+        var row = el("div", "load-census-row");
+        var head = el("div", "load-census-head");
+        var name = typeof machine.name === "string" && machine.name ? machine.name : "?";
+        var state = machine.state === "fresh" ? "fresh" : "unreachable";
+        head.appendChild(el("span", "load-census-name", name));
+        head.appendChild(el("span", "load-census-state " + state,
+          state === "fresh"
+            ? tr("load.fleet_fresh", "activo")
+            : tr("load.fleet_unreachable", "sin conexión")));
+        row.appendChild(head);
+        if (state === "fresh") {
+          var snap = machine.snapshot && typeof machine.snapshot === "object" ? machine.snapshot : null;
+          if (snap && snap.available !== false) {
+            var meta = [];
+            if (typeof snap.cpu_percent === "number" && isFinite(snap.cpu_percent)) {
+              meta.push("CPU " + Math.round(snap.cpu_percent) + "%");
+            }
+            if (typeof snap.ram_percent === "number" && isFinite(snap.ram_percent)) {
+              meta.push("RAM " + Math.round(snap.ram_percent) + "%");
+            }
+            if (typeof snap.disk_percent === "number" && isFinite(snap.disk_percent)) {
+              meta.push(tr("load.disk", "Disco") + " " + Math.round(snap.disk_percent) + "%");
+            }
+            if (meta.length > 0) row.appendChild(el("div", "load-census-meta", meta.join(" · ")));
+          }
+          var samples = machine.history && Array.isArray(machine.history.samples)
+            ? machine.history.samples : [];
+          var series = sparkApi ? sparkApi.extractSeries(samples, "cpu_percent") : [];
+          var sparkBox = el("div", "load-census-spark");
+          if (sparkApi) {
+            sparkApi.render(sparkBox, series, {
+              doc: doc,
+              label: name + " CPU",
+              unit: "%",
+              min: 0,
+              max: 100,
+              height: 28,
+              compact: true,
+              emptyText: tr("load.history_empty", "Sin muestras"),
+              ariaWords: ariaWords,
+            });
+          }
+          row.appendChild(sparkBox);
+        }
+        root.appendChild(row);
+      }
+    }
+
+    function renderLoadRules(root) {
+      var alertLine = alertSummaryLine(cards.load.payload);
+      if (alertLine) root.appendChild(alertLine);
+      if (rulesState.loading) {
+        root.appendChild(el("div", "push-status", tr("common.loading", "Cargando…")));
+        return;
+      }
+      if (rulesState.failed && !rulesState.loaded) {
+        root.appendChild(el("div", "push-status",
+          rulesState.locked
+            ? tr("load.rules_locked", "Reglas bloqueadas: empareja este dispositivo")
+            : tr("load.rules_fail", "No se pudieron cargar las reglas — sin conexión")));
+        return;
+      }
+      root.appendChild(el("div", "load-alerts-note",
+        tr("load.rules_note", "Al guardar se regenera la tabla [[alerts]] de load-alerts.toml.")));
+      if (rulesState.path) {
+        root.appendChild(el("div", "quota-reason", rulesState.path));
+      }
+      if (rulesState.rows.length === 0) {
+        root.appendChild(el("div", "push-status", tr("load.rules_empty", "Sin reglas configuradas")));
+      }
+      var metrics = ["cpu", "ram", "disk", "net_rx", "net_tx"];
+      for (var i = 0; i < rulesState.rows.length; i++) {
+        (function (idx, rule) {
+          var row = el("div", "load-rule-row");
+          var metricSel = el("select", "load-rule-metric");
+          metricSel.setAttribute("aria-label", "metric");
+          for (var j = 0; j < metrics.length; j++) {
+            var opt = el("option", "", metrics[j]);
+            opt.value = metrics[j];
+            if (metrics[j] === rule.metric) opt.selected = true;
+            metricSel.appendChild(opt);
+          }
+          metricSel.addEventListener("change", function () { rule.metric = metricSel.value; });
+          row.appendChild(metricSel);
+
+          var thrInput = el("input", "load-rule-threshold");
+          thrInput.setAttribute("type", "number");
+          thrInput.setAttribute("step", "any");
+          thrInput.setAttribute("aria-label", "threshold");
+          thrInput.value = rule.threshold === null || rule.threshold === undefined ? "" : String(rule.threshold);
+          thrInput.addEventListener("input", function () {
+            var n = Number(thrInput.value);
+            rule.threshold = thrInput.value.trim() === "" ? "" : (isFinite(n) ? n : thrInput.value);
+          });
+          row.appendChild(thrInput);
+
+          var pathInput = el("input", "load-rule-path");
+          pathInput.setAttribute("type", "text");
+          pathInput.setAttribute("placeholder", tr("load.rules_path", "Ruta disco"));
+          pathInput.value = typeof rule.path === "string" ? rule.path : "/";
+          pathInput.addEventListener("input", function () { rule.path = pathInput.value; });
+          row.appendChild(pathInput);
+
+          var ifaceInput = el("input", "load-rule-iface");
+          ifaceInput.setAttribute("type", "text");
+          ifaceInput.setAttribute("placeholder", tr("load.rules_iface", "Interfaz red"));
+          ifaceInput.value = typeof rule.iface === "string" ? rule.iface : "";
+          ifaceInput.addEventListener("input", function () { rule.iface = ifaceInput.value || null; });
+          row.appendChild(ifaceInput);
+
+          var actions = el("div", "load-rule-actions");
+          var toggleLabel = el("label", "load-rule-toggle");
+          var toggle = el("input", "load-rule-enabled");
+          toggle.setAttribute("type", "checkbox");
+          toggle.checked = rule.enabled !== false;
+          toggle.addEventListener("change", function () { rule.enabled = !!toggle.checked; });
+          toggleLabel.appendChild(toggle);
+          toggleLabel.appendChild(el("span", "", tr("load.rules_enabled", "Activa")));
+          actions.appendChild(toggleLabel);
+
+          var removeBtn = el("button", "load-rule-remove", tr("load.rules_remove", "Quitar"));
+          removeBtn.setAttribute("type", "button");
+          removeBtn.addEventListener("click", function () {
+            rulesState.rows.splice(idx, 1);
+            renderLoad();
+          });
+          actions.appendChild(removeBtn);
+
+          row.appendChild(actions);
+          root.appendChild(row);
+        })(i, rulesState.rows[i]);
+      }
+
+      var footer = el("div", "load-rules-footer");
+      var addBtn = el("button", "load-rule-add", tr("load.rules_add", "+ Añadir regla"));
+      addBtn.setAttribute("type", "button");
+      addBtn.disabled = rulesState.saving;
+      addBtn.addEventListener("click", function () {
+        rulesState.rows.push({
+          metric: "cpu",
+          threshold: 80,
+          path: "/",
+          iface: null,
+          reannounce_s: 900,
+          enabled: true,
+        });
+        renderLoad();
+      });
+      footer.appendChild(addBtn);
+
+      var saveBtn = el("button", "load-rules-save", tr("load.rules_save", "Guardar reglas"));
+      saveBtn.setAttribute("type", "button");
+      saveBtn.disabled = rulesState.saving;
+      saveBtn.addEventListener("click", function () { saveRules(); });
+      footer.appendChild(saveBtn);
+      root.appendChild(footer);
+
+      if (rulesState.notice) {
+        root.appendChild(el("div", "load-alerts-ok", rulesState.notice));
+      }
+      if (rulesState.saveError || (rulesState.issues && rulesState.issues.length > 0)) {
+        var issueBox = el("div", "load-alerts-issues");
+        if (rulesState.saveError) issueBox.appendChild(el("div", "", rulesState.saveError));
+        for (var k = 0; k < rulesState.issues.length; k++) {
+          var issue = rulesState.issues[k] || {};
+          var text = (issue.row ? "#" + issue.row + ": " : "") + (issue.reason || String(issue));
+          issueBox.appendChild(el("div", "", text));
+        }
+        root.appendChild(issueBox);
+      }
+    }
+
+    function renderLoad() {
+      var root = doc.getElementById("load-box");
+      if (!root) return;
+      clear(root);
+      root.appendChild(titleRow("load.title", "Carga del host",
+        "load.refresh_title", "Actualizar carga",
+        function () {
+          if (loadMode === "history") return fetchLoadHistory();
+          if (loadMode === "fleet") return fetchLoadFleet();
+          if (loadMode === "rules") return fetchLoadRules();
+          return refreshCard("load");
+        }));
+      root.appendChild(modeBar());
+      if (loadMode === "history") renderLoadHistory(root);
+      else if (loadMode === "fleet") renderLoadFleet(root);
+      else if (loadMode === "rules") renderLoadRules(root);
+      else renderLoadNow(root);
+    }
+
+    function fetchLoadHistory() {
+      var seq = ++loadSeq;
+      historyState.loading = true;
+      historyState.failed = false;
+      historyState.locked = false;
+      renderLoad();
+      return Promise.all([
+        fetchJson("/load/history?hours=24"),
+        fetchJson("/load/alerts"),
+      ]).then(function (results) {
+        if (seq !== loadSeq) return null;
+        historyState.loading = false;
+        var hist = results[0];
+        historyState.payload = hist ? hist.payload : null;
+        historyState.failed = historyState.payload === null;
+        historyState.locked = historyState.failed && !!(hist && hist.locked);
+        historyState.alerts = results[1] ? results[1].payload : null;
+        renderLoad();
+        return historyState.payload;
+      });
+    }
+
+    function fetchLoadFleet() {
+      var seq = ++loadSeq;
+      fleetState.loading = true;
+      fleetState.failed = false;
+      fleetState.locked = false;
+      renderLoad();
+      return fetchJson("/load/census").then(function (result) {
+        if (seq !== loadSeq) return null;
+        fleetState.loading = false;
+        fleetState.payload = result ? result.payload : null;
+        fleetState.failed = fleetState.payload === null;
+        fleetState.locked = fleetState.failed && !!(result && result.locked);
+        renderLoad();
+        return fleetState.payload;
+      });
+    }
+
+    function cloneRuleRow(row) {
+      return {
+        metric: typeof row.metric === "string" ? row.metric : "cpu",
+        threshold: row.threshold,
+        path: typeof row.path === "string" ? row.path : "/",
+        iface: typeof row.iface === "string" ? row.iface : null,
+        reannounce_s: typeof row.reannounce_s === "number" ? row.reannounce_s : 900,
+        enabled: row.enabled !== false,
+      };
+    }
+
+    function fetchLoadRules() {
+      var seq = ++loadSeq;
+      rulesState.loading = true;
+      rulesState.failed = false;
+      rulesState.locked = false;
+      rulesState.notice = "";
+      rulesState.saveError = "";
+      renderLoad();
+      return fetchJson("/load/alerts").then(function (result) {
+        if (seq !== loadSeq) return null;
+        rulesState.loading = false;
+        if (!result || !result.payload) {
+          rulesState.failed = true;
+          rulesState.locked = !!(result && result.locked);
+          renderLoad();
+          return null;
+        }
+        rulesState.loaded = true;
+        rulesState.path = typeof result.payload.path === "string" ? result.payload.path : "";
+        rulesState.rows = Array.isArray(result.payload.rows)
+          ? result.payload.rows.map(cloneRuleRow) : [];
+        rulesState.issues = Array.isArray(result.payload.issues) ? result.payload.issues : [];
+        renderLoad();
+        return result.payload;
+      });
+    }
+
+    function saveRules() {
+      if (rulesState.saving) return Promise.resolve(null);
+      var seq = ++loadSeq;
+      rulesState.saving = true;
+      rulesState.notice = "";
+      rulesState.saveError = "";
+      rulesState.issues = [];
+      renderLoad();
+      var body = JSON.stringify({ rows: rulesState.rows });
+      return Promise.resolve().then(function () {
+        return write("/load/alerts", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: body,
+        });
+      }).then(function (resp) {
+        if (!resp) throw new Error("no response");
+        return resp.json().then(function (data) {
+          return { ok: resp.ok, status: resp.status, data: data };
+        }, function () {
+          return { ok: resp.ok, status: resp.status, data: null };
+        });
+      }).then(function (res) {
+        if (seq !== loadSeq) return null;
+        rulesState.saving = false;
+        if (res.ok && res.data) {
+          rulesState.rows = Array.isArray(res.data.rows) ? res.data.rows.map(cloneRuleRow) : [];
+          rulesState.issues = Array.isArray(res.data.issues) ? res.data.issues : [];
+          rulesState.notice = tr("load.rules_saved", "Reglas guardadas");
+          renderLoad();
+          return fetchJson("/load").then(function (loadRes) {
+            if (seq !== loadSeq) return null;
+            settleCard("load", loadRes);
+            renderLoad();
+            return res.data;
+          });
+        }
+        var detail = res.data && res.data.detail;
+        if (detail && Array.isArray(detail.issues)) {
+          rulesState.issues = detail.issues;
+        } else if (res.data && Array.isArray(res.data.issues)) {
+          rulesState.issues = res.data.issues;
+        }
+        rulesState.saveError = res.status === 403
+          ? tr("load.rules_locked", "Reglas bloqueadas: empareja este dispositivo")
+          : tr("load.rules_save_fail", "No se pudieron guardar las reglas");
+        renderLoad();
+        return null;
+      }, function () {
+        if (seq !== loadSeq) return null;
+        rulesState.saving = false;
+        rulesState.saveError = tr("load.rules_save_fail", "No se pudieron guardar las reglas");
+        renderLoad();
+        return null;
+      });
+    }
+
+    function switchLoadMode(mode) {
+      loadMode = mode;
+      loadSeq++;
+      if (mode === "history") return fetchLoadHistory();
+      if (mode === "fleet") return fetchLoadFleet();
+      if (mode === "rules") return fetchLoadRules();
+      renderLoad();
+      return Promise.resolve(null);
     }
 
     function titleRow(titleKey, titleFallback, refreshTitleKey, refreshTitleFallback, onRefresh) {
