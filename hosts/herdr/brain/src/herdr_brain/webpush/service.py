@@ -24,6 +24,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 from ..approval import GATE_EVENT_CLOSED, GATE_EVENT_PROPOSED
 from ..audit import AuditLog
 from ..secrets_mask import mask_text, masking_enabled
+from .cache_watch import CacheWatchStore
 from .cachewarn import CacheWarnEngine
 from .coordinator import (
     HERD_TAG,
@@ -36,6 +37,7 @@ from .coordinator import (
     gate_tag,
 )
 from .sender import PushSender
+from .snooze import SnoozeStore
 from .store import SubscriptionStore, push_service_origin
 from .vapid import VapidKeys, load_or_create_keys
 
@@ -116,6 +118,7 @@ class WebPushService:
         coalesce_window_s: float = 2.0,
         cachewarn_ttl_s: float = 300.0,
         cachewarn_warn_before_s: float = 60.0,
+        cachewarn_global_enabled: bool = True,
     ):
         self._clock = clock or time.time
         self._audit = audit_log
@@ -137,6 +140,13 @@ class WebPushService:
         )
         self._cache_engine = CacheWarnEngine(
             ttl_s=cachewarn_ttl_s, warn_before_s=cachewarn_warn_before_s
+        )
+        self._cachewarn_global_enabled = bool(cachewarn_global_enabled)
+        self._snooze = SnoozeStore(
+            Path(state_dir), clock=lambda: int(self._clock() * 1000)
+        )
+        self._cache_watch = CacheWatchStore(
+            Path(state_dir), clock=lambda: int(self._clock() * 1000)
         )
         self._coordinator = NotificationCoordinator(
             window_s=coalesce_window_s,
@@ -224,6 +234,88 @@ class WebPushService:
     def subscriptions(self) -> list:
         """Endpoints, oldest first — the ``push list`` view."""
         return [record.endpoint for record in self._store.list()]
+
+    # -- snooze / DND (P132-60b) -------------------------------------------
+
+    def snooze_state(self) -> dict:
+        """Current push snooze/DND state (auto-expires on read)."""
+        until = self._snooze.muted_until_ms()
+        return {
+            "muted_until_ms": until,
+            "muted": until is not None,
+        }
+
+    def set_snooze(
+        self, until_ms: Optional[int], *, device: str = ""
+    ) -> dict:
+        """Persist a snooze/DND deadline; retract live herd slot on mute."""
+        stored = self._snooze.set_until(until_ms)
+        muted = stored is not None
+        if muted:
+            self._retract_herd()
+        if self._audit is not None:
+            self._audit.record({
+                "action": "push.snooze",
+                "device": device or None,
+                "detail": {
+                    "muted": muted,
+                    "muted_until_ms": stored,
+                    "outcome": "muted" if muted else "resumed",
+                },
+            })
+        return {
+            "muted_until_ms": stored,
+            "muted": muted,
+        }
+
+    def _retract_herd(self) -> None:
+        """Send a ``cleared`` retraction on ``HERD_TAG`` so active alerts close."""
+        payload = {
+            "v": 1,
+            "kind": "cleared",
+            "pane_id": None,
+            "title": "No molestar",
+            "body": "Notificaciones en pausa.",
+            "tag": HERD_TAG,
+        }
+        self._dispatch(payload, HERD_TAG)
+
+    # -- cache watch (P132-60b) --------------------------------------------
+
+    def list_cache_watch(self) -> dict:
+        """Current per-pane cache-watch list and global toggle."""
+        return {
+            "panes": self._cache_watch.list_watched(),
+            "global_enabled": self._cachewarn_global_enabled,
+        }
+
+    def set_cache_watch(
+        self,
+        pane_id: str,
+        watched: bool,
+        *,
+        label: str = "",
+        device: str = "",
+    ) -> dict:
+        """Toggle per-pane cache watching, prune stale rows, and audit."""
+        now_watched = self._cache_watch.set_watched(pane_id, watched, label=label)
+        self._cache_watch.prune_stale()
+        if self._audit is not None:
+            self._audit.record({
+                "action": "push.cache_watch",
+                "pane_id": pane_id,
+                "device": device or None,
+                "detail": {
+                    "watched": bool(now_watched),
+                    "outcome": "watched" if now_watched else "unwatched",
+                },
+            })
+        return {
+            "pane_id": pane_id,
+            "watched": bool(now_watched),
+            "panes": self._cache_watch.list_watched(),
+            "global_enabled": self._cachewarn_global_enabled,
+        }
 
     # -- notifications ------------------------------------------------------
 
@@ -402,9 +494,18 @@ class WebPushService:
         self._coordinator.tick(now)
         if panes is None:
             return
-        for pane_id, label, idle_s in panes:
+        pane_list = list(panes)
+        if self._cache_watch.list_watched():
+            self._cache_watch.touch_seen(
+                pane_id for pane_id, _label, _idle_s in pane_list
+            )
+        for pane_id, label, idle_s in pane_list:
             due = self._cache_engine.observe(pane_id, float(idle_s))
             if due is None:
+                continue
+            if not self._cache_watch.should_notify(
+                pane_id, global_enabled=self._cachewarn_global_enabled
+            ):
                 continue
             tag = cache_tag(pane_id)
             payload = cache_warn_payload(label, due["idle_s"], due["expires_in_s"])
@@ -416,10 +517,13 @@ class WebPushService:
 
     def _dispatch(self, payload: dict, topic: str) -> int:
         """Encrypts and sends to every subscription; keeps the store
-        honest about who is gone. Sends nothing when soft-off, when the
+        honest about who is gone. Sends nothing when soft-off, when
+        snoozed (except ``kind == "cleared"`` retractions), when the
         store is corrupt, or on a store read failure — never a guess.
         A relayed pane's payload is host-stamped here, at the facade's
         own delivery seam (PN-11b S2)."""
+        if payload.get("kind") != "cleared" and self._snooze.is_muted():
+            return 0
         payload = self._stamp_relay_host(payload)
         if self._sender is None:
             return 0
