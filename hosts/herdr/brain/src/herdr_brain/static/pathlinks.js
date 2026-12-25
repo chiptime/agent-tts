@@ -216,6 +216,9 @@
       if (run < runs.length && runs[run][0] <= index) continue;
       var printed = m[1];
       var path = trimDots(printed);
+      /* An HTML closing tag (`</b>`, `</div>`, `</script>`) is not a
+       * root-absolute file path. */
+      if (index > 0 && text.charAt(index - 1) === "<" && path.charAt(0) === "/") continue;
       if (!isPath(path)) continue;
       var suffixed = m[2] !== undefined || m[4] !== undefined;
       /* Dots trimmed off the end leave the suffix behind them
@@ -252,10 +255,179 @@
     return out;
   }
 
+  /* Split plain text into ordered text/link segments using only paths
+   * present in `verified` (a Set or plain boolean map). Non-verified
+   * matches remain plain text; concatenating every segment's `.text`
+   * always reproduces `text` verbatim. Zero DOM. */
+  function buildSegments(text, verified) {
+    if (typeof text !== "string" || !text) return [];
+    var has = function (p) {
+      if (!verified) return false;
+      if (typeof verified.has === "function") return verified.has(p);
+      return verified[p] === true;
+    };
+    var matches = findPaths(text);
+    if (!matches.length) return [{ type: "text", text: text }];
+    var segments = [];
+    var offset = 0;
+    for (var i = 0; i < matches.length; i++) {
+      var m = matches[i];
+      if (!has(m.path)) continue;
+      if (m.start > offset) {
+        segments.push({ type: "text", text: text.slice(offset, m.start) });
+      }
+      var seg = { type: "link", text: m.raw, path: m.path };
+      if (m.line !== undefined) seg.line = m.line;
+      if (m.col !== undefined) seg.col = m.col;
+      segments.push(seg);
+      offset = m.end;
+    }
+    if (!segments.length) return [{ type: "text", text: text }];
+    if (offset < text.length) {
+      segments.push({ type: "text", text: text.slice(offset) });
+    }
+    return segments;
+  }
+
+  /* Pure batched verifier with per-pane cache and epoch guard.
+   * - Emits ZERO fetches when `paths` has no uncached candidates.
+   * - Sends at most `maxBatch` (default 64) unique paths per request.
+   * - Discards stale responses when `reset()` or a pane switch bumps epoch. */
+  function createVerifier(options) {
+    var opts = options || {};
+    var fetchExist = opts.fetchExist;
+    var onUpdate = typeof opts.onUpdate === "function" ? opts.onUpdate : function () {};
+    var maxBatch = typeof opts.maxBatch === "number" && opts.maxBatch > 0 ? Math.floor(opts.maxBatch) : 64;
+    var debounceMs = typeof opts.debounceMs === "number" && opts.debounceMs >= 0 ? opts.debounceMs : 20;
+
+    var currentPane = null;
+    var epoch = 0;
+    var cache = new Map();     // path -> true | false
+    var inflight = new Set();  // path currently requested
+    var queued = [];           // unique uncached paths waiting for flush
+    var queuedSet = new Set();
+    var timer = null;
+
+    function clearTimer() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+
+    function reset(paneId) {
+      clearTimer();
+      epoch += 1;
+      currentPane = paneId === undefined ? null : paneId;
+      cache = new Map();
+      inflight = new Set();
+      queued = [];
+      queuedSet = new Set();
+    }
+
+    function lookup(paneId, path) {
+      if (paneId !== currentPane) return undefined;
+      return cache.has(path) ? cache.get(path) : undefined;
+    }
+
+    function verifiedSet(paneId) {
+      var out = new Set();
+      if (paneId !== currentPane) return out;
+      cache.forEach(function (exists, path) {
+        if (exists === true) out.add(path);
+      });
+      return out;
+    }
+
+    function flush() {
+      clearTimer();
+      if (!queued.length || typeof fetchExist !== "function" || currentPane === null) {
+        return Promise.resolve();
+      }
+      var batchList = queued.slice();
+      queued = [];
+      queuedSet = new Set();
+      var reqPane = currentPane;
+      var reqEpoch = epoch;
+      var chunks = [];
+      for (var i = 0; i < batchList.length; i += maxBatch) {
+        var chunk = batchList.slice(i, i + maxBatch);
+        for (var j = 0; j < chunk.length; j++) inflight.add(chunk[j]);
+        chunks.push(chunk);
+      }
+      return Promise.all(chunks.map(function (chunk) {
+        return Promise.resolve()
+          .then(function () { return fetchExist(reqPane, chunk); })
+          .then(function (existsList) {
+            if (reqEpoch !== epoch || reqPane !== currentPane) return false;
+            var found = new Set(Array.isArray(existsList) ? existsList : []);
+            var changed = false;
+            for (var k = 0; k < chunk.length; k++) {
+              var p = chunk[k];
+              inflight.delete(p);
+              var isHit = found.has(p);
+              if (cache.get(p) !== isHit) {
+                cache.set(p, isHit);
+                if (isHit) changed = true;
+              }
+            }
+            return changed;
+          })
+          .catch(function () {
+            if (reqEpoch !== epoch || reqPane !== currentPane) return false;
+            for (var k = 0; k < chunk.length; k++) {
+              var p = chunk[k];
+              inflight.delete(p);
+              cache.set(p, false);
+            }
+            return false;
+          });
+      })).then(function (results) {
+        if (reqEpoch !== epoch || reqPane !== currentPane) return;
+        for (var r = 0; r < results.length; r++) {
+          if (results[r]) {
+            onUpdate(reqPane);
+            return;
+          }
+        }
+      });
+    }
+
+    function ensure(paneId, paths) {
+      if (!paneId) return false;
+      if (paneId !== currentPane) reset(paneId);
+      if (!Array.isArray(paths) || !paths.length) return false;
+      var added = false;
+      for (var i = 0; i < paths.length; i++) {
+        var p = paths[i];
+        if (typeof p !== "string" || !p) continue;
+        if (cache.has(p) || inflight.has(p) || queuedSet.has(p)) continue;
+        queuedSet.add(p);
+        queued.push(p);
+        added = true;
+      }
+      if (!added) return false;
+      if (timer === null) {
+        timer = setTimeout(function () { flush(); }, debounceMs);
+      }
+      return true;
+    }
+
+    return {
+      ensure: ensure,
+      flush: flush,
+      reset: reset,
+      lookup: lookup,
+      verifiedSet: verifiedSet,
+    };
+  }
+
   var api = {
     MAX_SCAN_CHARS: MAX_SCAN_CHARS,
     findPaths: findPaths,
     uniquePaths: uniquePaths,
+    buildSegments: buildSegments,
+    createVerifier: createVerifier,
   };
 
   if (typeof module !== "undefined" && module.exports) {

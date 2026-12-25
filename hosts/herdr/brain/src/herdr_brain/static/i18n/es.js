@@ -985,7 +985,8 @@
     "paneActions.err_mux": "El multiplexor devolvió un error.",
     "paneActions.err_auth": "Empareja este dispositivo para ejecutar acciones.",
     "paneActions.err_network": "Sin conexión con el brain.",
-    "paneActions.err_generic": "No se pudo completar la acción."
+    "paneActions.err_generic": "No se pudo completar la acción.",
+    "pathlinks.open": "Abrir {target} en Ficheros"
   };
 
   if (typeof module !== "undefined" && module.exports) {

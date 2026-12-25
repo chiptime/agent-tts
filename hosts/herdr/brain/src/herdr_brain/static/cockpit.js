@@ -1240,7 +1240,162 @@
     historyMore.classList.add("hidden");
     if (historyFind) historyFind.value = "";
     updateHistoryFind(false);
+    if (pathVerifier) pathVerifier.reset();
     if (pinsUI) pinsUI.paneChanged();
+  }
+
+  /* ---------------- Verified file-path autolinks (P132-41) -----------
+   * Scans rendered plain-text surfaces (.ht-text, .gt-text,
+   * #screen-backlog-text, #mirror-screen) with PathLinks.findPaths.
+   * ZERO network requests when no candidates exist (keeps boot and
+   * legacy suites clean). Builds all DOM with createElement /
+   * createTextNode / textContent ONLY — never innerHTML. Never mutates
+   * .reader-content so karaoke/reader.readableReplay stay byte-identical. */
+
+  function openPathLink(path, line) {
+    if (!path) return;
+    applyAgentTab("files");
+    localStorage.setItem(TAB_KEY, currentAgentTabId);
+    openWorkspaceFile(path, line);
+  }
+
+  function makePathLinkButton(seg) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "path-link";
+    btn.setAttribute("data-path", seg.path);
+    if (typeof seg.line === "number") btn.setAttribute("data-line", String(seg.line));
+    var label = t("pathlinks.open", { target: seg.text });
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.textContent = seg.text;
+    btn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      openPathLink(seg.path, seg.line);
+    });
+    return btn;
+  }
+
+  function fetchWorkspaceExist(paneId, paths) {
+    var qs = paneId ? "?pane_id=" + encodeURIComponent(paneId) : "";
+    return readFetch("/workspace/exist" + qs, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: paths })
+    }).then(function (resp) {
+      if (!resp.ok) return [];
+      return resp.json().then(function (body) {
+        return (body && Array.isArray(body.exists)) ? body.exists : [];
+      });
+    });
+  }
+
+  var pathVerifier = (global.PathLinks && typeof global.PathLinks.createVerifier === "function")
+    ? global.PathLinks.createVerifier({
+        fetchExist: fetchWorkspaceExist,
+        maxBatch: 64,
+        debounceMs: 20,
+        onUpdate: function () { repaintAllPathLinks(); }
+      })
+    : null;
+
+  function paintPathLinksInTextEl(el, text) {
+    if (!el || !global.PathLinks || !pathVerifier || typeof text !== "string" || !text) return;
+    var matches = global.PathLinks.findPaths(text);
+    if (!matches.length) return;
+    var paneId = effectivePaneForReads();
+    if (!paneId) return;
+    var candidates = [];
+    for (var i = 0; i < matches.length; i++) candidates.push(matches[i].path);
+    pathVerifier.ensure(paneId, candidates);
+    var verified = pathVerifier.verifiedSet(paneId);
+    if (!verified.size) return;
+    var segments = global.PathLinks.buildSegments(text, verified);
+    var hasLink = false;
+    for (var j = 0; j < segments.length; j++) {
+      if (segments[j].type === "link") { hasLink = true; break; }
+    }
+    if (!hasLink) return;
+    var frag = document.createDocumentFragment();
+    for (var k = 0; k < segments.length; k++) {
+      var seg = segments[k];
+      if (seg.type === "link") frag.appendChild(makePathLinkButton(seg));
+      else frag.appendChild(document.createTextNode(seg.text));
+    }
+    el.textContent = "";
+    el.appendChild(frag);
+  }
+
+  function paintPathLinksInMirror(root) {
+    if (!root || !global.PathLinks || !pathVerifier) return;
+    var paneId = effectivePaneForReads();
+    if (!paneId) return;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var nodes = [];
+    while (walker.nextNode()) {
+      var node = walker.currentNode;
+      var parent = node.parentNode;
+      if (parent && parent.closest && (parent.closest("button.path-link") || parent.closest("mark.term-match"))) {
+        continue;
+      }
+      if (node.nodeValue && node.nodeValue.indexOf("/") !== -1) nodes.push(node);
+    }
+    if (!nodes.length) return;
+    var candidates = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var ms = global.PathLinks.findPaths(nodes[i].nodeValue);
+      for (var m = 0; m < ms.length; m++) candidates.push(ms[m].path);
+    }
+    if (!candidates.length) return;
+    pathVerifier.ensure(paneId, candidates);
+    var verified = pathVerifier.verifiedSet(paneId);
+    if (!verified.size) return;
+    for (var n = 0; n < nodes.length; n++) {
+      var cur = nodes[n];
+      var text = cur.nodeValue;
+      var segments = global.PathLinks.buildSegments(text, verified);
+      var hasLink = false;
+      for (var s = 0; s < segments.length; s++) {
+        if (segments[s].type === "link") { hasLink = true; break; }
+      }
+      if (!hasLink || !cur.parentNode) continue;
+      var frag = document.createDocumentFragment();
+      for (var k = 0; k < segments.length; k++) {
+        var seg = segments[k];
+        if (seg.type === "link") frag.appendChild(makePathLinkButton(seg));
+        else frag.appendChild(document.createTextNode(seg.text));
+      }
+      cur.parentNode.replaceChild(frag, cur);
+    }
+  }
+
+  function repaintAllPathLinks() {
+    if (!pathVerifier) return;
+    if (historyTurns && historyModel) {
+      var hasFindQuery = !!(historyFind && historyFind.value.trim());
+      for (var row = 0; row < historyTurns.children.length; row++) {
+        var el = historyTurns.children[row];
+        var body = el.querySelector(".ht-text");
+        if (!body || (hasFindQuery && body.querySelector("mark"))) continue;
+        var turn = historyModel.turnAt(historyRenderStart + row);
+        if (turn && turn.text) paintPathLinksInTextEl(body, turn.text);
+      }
+    }
+    if (glanceTurns) {
+      for (var g = 0; g < glanceTurns.children.length; g++) {
+        var gnode = glanceTurns.children[g];
+        if (!gnode.classList.contains("gturn") || gnode.classList.contains("has-rendered")) continue;
+        var gt = gnode.querySelector(".gt-text");
+        if (gt) paintPathLinksInTextEl(gt, gt.textContent || "");
+      }
+    }
+    if (screenBacklog && !screenBacklog.classList.contains("hidden") &&
+        screenBacklogState && !screenBacklogState.failed && screenBacklogState.text) {
+      paintPathLinksInTextEl(screenBacklogText, screenBacklogState.text);
+    }
+    if (mirrorScreen && mirrorWrap && !mirrorWrap.classList.contains("hidden")) {
+      paintPathLinksInMirror(mirrorScreen);
+    }
   }
 
   function historyFollowPane() {
@@ -1269,7 +1424,9 @@
     var textEl = document.createElement("span");
     textEl.className = "ht-text";
     /* textContent only: transcript text is data to read, never markup. */
-    textEl.textContent = turn.text || "";
+    var rawText = turn.text || "";
+    textEl.textContent = rawText;
+    paintPathLinksInTextEl(textEl, rawText);
     el.appendChild(roleEl);
     el.appendChild(textEl);
     return el;
@@ -1414,6 +1571,7 @@
         offset = hit.end;
       }
       body.append(text.slice(offset));
+      if (!matched && !carded) paintPathLinksInTextEl(body, text);
       if (carded && !matched) body.classList.remove("revealed");
     }
   }
@@ -1742,6 +1900,7 @@
           mirrorEmpty.classList.toggle("hidden", runs.length > 0);
           /* P132-44: the repaint wiped any find marks with the runs. */
           syncTermFindRepaint();
+          if (runs.length) paintPathLinksInMirror(mirrorScreen);
         }
       })
       .catch(function () { /* the next poll beat retries */ });
@@ -1770,6 +1929,7 @@
       screenBacklogText.textContent = t("terminal.scrollback_fail");
     } else if (screenBacklogState.text) {
       screenBacklogText.textContent = screenBacklogState.text;
+      paintPathLinksInTextEl(screenBacklogText, screenBacklogState.text);
     } else {
       screenBacklogText.textContent = t("terminal.scrollback_empty");
     }
@@ -2177,6 +2337,10 @@
      * surface stays until the formatted payload arrives. */
     for (i = 0; i < wanted.length; i++) {
       mountReader(wanted[i], turns[i]);
+      if (!wanted[i].classList.contains("has-rendered")) {
+        var gtEl = wanted[i].querySelector(".gt-text");
+        if (gtEl) paintPathLinksInTextEl(gtEl, turns[i].text);
+      }
     }
     paintPinMarks();
 
