@@ -4575,6 +4575,26 @@
     /* PN-08 S4: the last /push/test round trip (the only existing
      * contract that measures real delivery), shown under the status. */
     .push-health { font-size: 12px; color: var(--muted); }
+    /* P132-61: Snooze / Do Not Disturb card inside #push-box. */
+    .push-snooze {
+      margin-top: 6px; padding-top: 8px;
+      border-top: 1px solid var(--line);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .push-snooze-title { font-size: 12px; font-weight: 700; color: var(--text); }
+    .push-snooze-status { font-size: 13px; color: var(--text); }
+    .push-snooze-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .push-snooze-preset,
+    .push-snooze-resume {
+      min-height: 44px; min-width: 72px; padding: 0 14px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--chip-bg); color: var(--text);
+      font-size: 13px; cursor: pointer;
+    }
+    .push-snooze-resume { font-weight: 600; }
+    .push-snooze-preset:disabled,
+    .push-snooze-resume:disabled { opacity: 0.55; }
+    .push-snooze-error { font-size: 12px; color: var(--danger); }
 
     /* Status cards (POST-08): Cuotas de IA + Carga del host ride the
      * pairing/push card language inside the Ajustes sheet. Bars are

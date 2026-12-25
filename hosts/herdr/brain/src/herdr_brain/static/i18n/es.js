@@ -749,6 +749,15 @@
     "push.kind_send-stalled": "Envío colgado",
     "push.health_one": "Última prueba: llegó a 1 dispositivo · hace {when}",
     "push.health_many": "Última prueba: llegó a {sent} dispositivos · hace {when}",
+    "push.snooze_title": "No molestar",
+    "push.snooze_30m": "30 min",
+    "push.snooze_1h": "1 h",
+    "push.snooze_4h": "4 h",
+    "push.snooze_until": "Silenciado hasta las {time}",
+    "push.snooze_resume": "Reanudar",
+    "push.snooze_network_error": "sin conexión",
+    "push.snooze_set_failed": "No se pudo activar «No molestar»: {error}",
+    "push.snooze_resume_failed": "No se pudo reanudar los avisos: {error}",
 
     /* ---- status cards (POST-08): cuotas de IA + carga del host ---- */
     "quotas.title": "Cuotas de IA",

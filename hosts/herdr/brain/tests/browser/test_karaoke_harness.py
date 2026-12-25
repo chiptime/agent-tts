@@ -209,7 +209,8 @@ EXPECTED_DIGESTS = {
     # (#walky-broadcast) with count-confirmation step and Back initial focus.
     # P132-41 re-pin ("/", /pathlinks.js, /cockpit.js, both i18n): active
     # verified path autolinks in .ht-text/.gt-text/#screen-backlog-text/#mirror-screen.
-    "/": "66b2ea2fe62419eabb9cafdaf2c42dc95095231ea9e9ef0f34d20f386ea4c8a9",
+    # P132-61: «No molestar» (snooze/DND) card CSS in index.html.
+    "/": "8706d26305133080ec26c88aec3c60d0b438174cb14a3f361bd66683dd0c1a5e",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -315,7 +316,8 @@ EXPECTED_DIGESTS = {
     # herd.host_prefix label; the karaoke popup stays un-prefixed.
     "/call-engine.js": "3a4f1b92ed67f3cc3f5fef3083df4e21cd2abbb4abbcaa53aefbca8a09fae3a3",
     "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
-    "/push.js": "c114b764e69f2c23ccb8a32bb637b608903d9625d296c9034f8e3d5b17956d09",
+    # P132-61: server-backed «No molestar» (snooze/DND) card in push.js.
+    "/push.js": "ee007767db21095db1afde086edd2896d1c09c38a3f6569cc73b4a3aa8d7bf54",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
     # dialogs.js re-pinned for the parity-f7d follow-up: MODEL_SWITCH_COMMANDS
     # gains pi (/switch, omp's own box on the same TUI) and opencode +
@@ -381,8 +383,9 @@ EXPECTED_DIGESTS = {
     # PN-26: dialogs.wizard_edit_sent (a sent step offers no Edit and
     # says why) and dialogs.wizard_send_failed (a failed send's own
     # abort message; a refusal or drift keeps wizard_changed).
-    "/i18n/en.js": "76856032a79d2f23b34ecca131db7f6b3b211b5d5cadd549882648ed4cff08d3",
-    "/i18n/es.js": "cea6614834c6aaca782cdd980dd66f4a965cbea7c30b3029807dcba5775ee442",
+    # P132-61: push.snooze_* keys in both i18n catalogs.
+    "/i18n/en.js": "5ba84ce2e847fb872bed7e073a26906b8a5da07fd38032de8438ccf7fdd8dfa7",
+    "/i18n/es.js": "e5518400e38f84c31ba9b2d6e899d9334f612ad84462e267c3d2ec79a695ed36",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)

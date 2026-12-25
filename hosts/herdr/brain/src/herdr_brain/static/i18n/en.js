@@ -749,6 +749,15 @@
     "push.kind_send-stalled": "Send stalled",
     "push.health_one": "Last test: reached 1 device · {when} ago",
     "push.health_many": "Last test: reached {sent} devices · {when} ago",
+    "push.snooze_title": "Do not disturb",
+    "push.snooze_30m": "30 min",
+    "push.snooze_1h": "1 h",
+    "push.snooze_4h": "4 h",
+    "push.snooze_until": "Muted until {time}",
+    "push.snooze_resume": "Resume",
+    "push.snooze_network_error": "no connection",
+    "push.snooze_set_failed": "Could not enable Do not disturb: {error}",
+    "push.snooze_resume_failed": "Could not resume notifications: {error}",
 
     /* ---- status cards (POST-08): AI quotas + host load ---- */
     "quotas.title": "AI quotas",

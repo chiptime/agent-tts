@@ -24,6 +24,7 @@ def _push_page(karaoke_app, *, key_body=None, test_body=None, subscribe_body=Non
         "/push/key",
         key_body or {"enabled": True, "public_key": PUBLIC_KEY},
     )
+    harness.respond("/push/snooze", {"muted_until_ms": None, "muted": False})
     if subscribe_body is not None:
         harness.respond("/push/subscribe", subscribe_body, method="POST")
     if test_body is not None:
