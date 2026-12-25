@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import time
 from pathlib import Path
@@ -77,7 +78,10 @@ class SnoozeStore:
             self._muted_until_ms = None
             return
         except (OSError, ValueError) as exc:
-            logger.warning("push snooze file unreadable, staying unmuted: %s", exc)
+            logger.warning(
+                "push snooze file unreadable, staying unmuted (%s)",
+                type(exc).__name__,
+            )
             self._muted_until_ms = None
             return
         value = raw.get("muted_until_ms") if isinstance(raw, dict) else None
@@ -117,6 +121,8 @@ class SnoozeStore:
                 until_ms, (int, float)
             ):
                 raise TypeError("until_ms must be epoch milliseconds or None")
+            if isinstance(until_ms, float) and not math.isfinite(until_ms):
+                raise ValueError("until_ms must be finite")
             until_ms = int(until_ms)
             if until_ms <= self._clock():
                 until_ms = None

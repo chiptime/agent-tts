@@ -6130,6 +6130,125 @@ def create_app(
         })
         return result
 
+    @app.get("/push/snooze")
+    def push_snooze_get() -> dict:
+        """Read-only push snooze/DND state (P132-60b). Device-gated read."""
+        push = _push_or_503()
+        return push.snooze_state()
+
+    @app.post("/push/snooze")
+    async def push_snooze_set(request: Request) -> dict:
+        """Set or clear the global push snooze/DND deadline (P132-60b).
+
+        Manual JSON validation (C5) rejects malformed payloads, extra
+        keys, booleans, strings, and non-finite floats with a fixed 422
+        detail and zero input echo. Disk writes offload via
+        ``asyncio.to_thread`` (C8).
+        """
+        push = _push_or_503()
+        try:
+            payload = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            raise HTTPException(
+                status_code=422, detail="invalid JSON body"
+            ) from None
+        if not isinstance(payload, dict):
+            raise HTTPException(
+                status_code=422, detail="body must be a JSON object"
+            )
+        if set(payload) != {"until"}:
+            raise HTTPException(
+                status_code=422, detail="request body must contain only until"
+            )
+        raw_until = payload["until"]
+        if raw_until is None:
+            until_ms: Optional[int] = None
+        elif isinstance(raw_until, bool) or not isinstance(
+            raw_until, (int, float)
+        ):
+            raise HTTPException(status_code=422, detail="invalid until")
+        elif isinstance(raw_until, float) and not math.isfinite(raw_until):
+            raise HTTPException(status_code=422, detail="invalid until")
+        else:
+            until_ms = int(raw_until)
+        device = audit_device(request) or ""
+        try:
+            return await asyncio.to_thread(
+                push.set_snooze, until_ms, device=device
+            )
+        except PushStoreError:
+            logger.error("push snooze refused: store error")
+            raise HTTPException(
+                status_code=500,
+                detail="No se pudo guardar el estado de silencio push.",
+            ) from None
+
+    @app.get("/push/cache-watch")
+    def push_cache_watch_get() -> dict:
+        """Read-only per-pane cache-watch list (P132-60b). Device-gated read."""
+        push = _push_or_503()
+        return push.list_cache_watch()
+
+    @app.post("/push/cache-watch")
+    async def push_cache_watch_set(request: Request) -> dict:
+        """Add or remove one pane from the cache-watch list (P132-60b).
+
+        Manual JSON validation (C5) rejects malformed payloads, extra
+        keys, invalid ``pane_id``, non-boolean ``watched``, and non-str
+        ``label`` with a fixed 422 detail, zero input echo, and zero
+        audit entry. Disk writes offload via ``asyncio.to_thread`` (C8).
+        """
+        push = _push_or_503()
+        try:
+            payload = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            raise HTTPException(
+                status_code=422, detail="invalid JSON body"
+            ) from None
+        if not isinstance(payload, dict):
+            raise HTTPException(
+                status_code=422, detail="body must be a JSON object"
+            )
+        keys = set(payload)
+        if not ({"pane_id", "watched"} <= keys <= {"pane_id", "watched", "label"}):
+            raise HTTPException(
+                status_code=422,
+                detail="request body must contain pane_id, watched, and optional label",
+            )
+        pane_id = payload["pane_id"]
+        if (
+            not isinstance(pane_id, str)
+            or not pane_id.strip()
+            or len(pane_id) > MAX_SESSION_ID_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in pane_id)
+        ):
+            raise HTTPException(status_code=422, detail="invalid pane_id")
+        watched = payload["watched"]
+        if not isinstance(watched, bool):
+            raise HTTPException(
+                status_code=422, detail="watched must be a boolean"
+            )
+        label = payload.get("label", "")
+        if not isinstance(label, str):
+            raise HTTPException(
+                status_code=422, detail="label must be a string"
+            )
+        device = audit_device(request) or ""
+        try:
+            return await asyncio.to_thread(
+                push.set_cache_watch,
+                pane_id,
+                watched,
+                label=label,
+                device=device,
+            )
+        except PushStoreError:
+            logger.error("push cache-watch refused: store error")
+            raise HTTPException(
+                status_code=500,
+                detail="No se pudo guardar la lista de vigilancia de caché.",
+            ) from None
+
     # -- Brain messages, operator half (S13) --------------------------------
 
     @app.post("/msg/send")

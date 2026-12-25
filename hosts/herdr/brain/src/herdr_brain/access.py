@@ -259,9 +259,10 @@ _WRITE_RULES = (
     ("PATCH", re.compile(r"^/approval/[^/]+$")),
     ("POST", re.compile(r"^/devices/revoke$")),
     # S5 web push: subscribing/unsubscribing changes which phones the
-    # brain may wake, and a transport test IS a delivery — all three are
-    # writes behind the device gate and the audit log.
-    ("POST", re.compile(r"^/push/(subscribe|unsubscribe|test)$")),
+    # brain may wake, a transport test IS a delivery, and snooze /
+    # cache-watch mutate persisted push state — all behind Origin +
+    # device pairing and the audit log.
+    ("POST", re.compile(r"^/push/(subscribe|unsubscribe|test|snooze|cache-watch)$")),
     # S13 operator messages: the send types into a real pane (through
     # the walky delivery gate). The inbox read stays a read.
     ("POST", re.compile(r"^/msg/send$")),

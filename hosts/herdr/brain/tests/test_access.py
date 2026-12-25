@@ -525,3 +525,52 @@ def test_mux_crud_routes_are_classified_as_write_and_not_exempt():
     assert access.classify("POST", "/tab/a/b/close") == "read"
     assert access.classify("POST", "/pane/a/b/rename") == "read"
 
+
+def test_push_snooze_and_cache_watch_follow_the_write_and_read_matrix():
+    """P132-60b S5: POST /push/snooze and POST /push/cache-watch are
+    write-classified (Origin + device pairing, never exempt); GET routes
+    are device-gated reads (never exempt)."""
+    cfg = gate_settings()
+    for path in ("/push/snooze", "/push/cache-watch"):
+        assert access.classify("POST", path) == "write"
+        assert access.is_device_exempt("POST", path) is False
+        assert access.classify("GET", path) == "read"
+        assert access.is_device_exempt("GET", path) is False
+        assert access.classify("DELETE", path) == "read"
+        assert access.classify("PUT", path) == "read"
+        assert access.classify("POST", f"{path}/extra") == "read"
+        assert access.check_access(
+            {"host": "node.tail1234.ts.net"}, "write", cfg
+        ) == access.ORIGIN_REQUIRED
+        assert access.check_access(
+            {"host": "node.tail1234.ts.net", "origin": "https://node.tail1234.ts.net"},
+            "write",
+            cfg,
+        ) is None
+
+    class EnforcedStore:
+        def enforced(self):
+            return True
+
+        def resolve_status(self, token):
+            return "invalid", None
+
+        def peek(self, token):
+            return None
+
+        def resolve(self, token):
+            return None
+
+    for method, path in (
+        ("GET", "/push/snooze"),
+        ("POST", "/push/snooze"),
+        ("GET", "/push/cache-watch"),
+        ("POST", "/push/cache-watch"),
+    ):
+        label, refusal = access.guard(
+            {"host": "127.0.0.1"}, method, path, cfg, EnforcedStore()
+        )
+        assert label is None
+        assert refusal == access.DEVICE_NOT_PAIRED
+
+

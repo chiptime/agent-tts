@@ -113,7 +113,10 @@ class CacheWatchStore:
             self._entries = []
             return
         except (OSError, ValueError) as exc:
-            logger.warning("cache-watch file unreadable, starting empty: %s", exc)
+            logger.warning(
+                "cache-watch file unreadable, starting empty (%s)",
+                type(exc).__name__,
+            )
             self._entries = []
             return
         rows = raw.get("panes") if isinstance(raw, dict) else None
