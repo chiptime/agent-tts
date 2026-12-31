@@ -74,6 +74,11 @@
   var PUBLIC_ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
   /* Approver states after which the `?r=` link is consumed. */
   var APPROVE_TERMINAL = { approved: true, "wrong-code": true, declined: true, gone: true, answered: true };
+  /* P132-59: the QR pairing deep link's code, as `herdr-brain pair`
+   * mints it (pairing.CODE_LENGTH 8 from CODE_ALPHABET); the claim
+   * input's own maxlength bounds the upper end. Only a value in this
+   * shape may pre-fill the form — anything else is junk to forget. */
+  var PAIR_CODE_SHAPE = /^[A-Za-z0-9]{1,12}$/;
   /* The network line states only what the socket says (the server's
    * class); the front door's word is shown as a claim. Built-in Spanish
    * mirrors the i18n/es.js dictionary. */
@@ -167,6 +172,20 @@
     var approveLinkId = readApproveLink();
     var approveLinkHandled = false;
     var approve = null;
+    /* P132-59: the QR pairing deep link (`<url>?pair=<code>`, what
+     * `herdr-brain pair` prints). Read ONCE, synchronously, here — the
+     * boot script consumes its own params (?pane_id=, ?h=) later with a
+     * replaceState that drops the whole query, so a lazy read could
+     * miss the code. `pairLinkParam` is true for ANY `pair` parameter:
+     * the address bar must forget it even when the value is junk.
+     * `pairLinkCode` holds only a code-shaped value (the pre-fill). */
+    var pairLinkParam = /[?&]pair(=|&|$)/.test((loc && typeof loc.search === "string") ? loc.search : "");
+    var pairLinkCode = pairLinkParam ? readPairCode() : null;
+    var pairLinkRevealed = false;
+    /* Stripped at once — before /devices settles — so the one-time
+     * code never lingers in history or a screenshot (S3). Only `pair`
+     * goes: every other parameter and the hash stay. */
+    if (pairLinkParam) stripQueryKey("pair");
     var timerId = null;
     var timerNode = null;
 
@@ -398,6 +417,10 @@
         code.setAttribute("placeholder", tr("pair.code_placeholder", "Código (8 caracteres)"));
         code.setAttribute("maxlength", "12");
         code.setAttribute("autocomplete", "off");
+        /* P132-59 S1: the deep link's code rides every render until the
+         * claim is submitted — a later rebuild (the boot /devices
+         * answer, a refresh) must not wipe the pre-filled input. */
+        if (pairLinkCode) code.value = pairLinkCode;
         var label = el("input", "pair-label");
         label.setAttribute("type", "text");
         label.setAttribute("placeholder", tr("pair.label_placeholder", "Nombre del dispositivo"));
@@ -409,6 +432,9 @@
         form.appendChild(submit);
         form.addEventListener("submit", function (event) {
           event.preventDefault();
+          /* The link's one-time pre-fill was spent on this submit; what
+           * the operator types next is theirs, not the link's. */
+          pairLinkCode = null;
           pair(code.value || "", label.value || "").then(function (outcome) {
             if (outcome !== "ok") {
               var line = el("div", "pair-error", pairErrorText(outcome));
@@ -522,6 +548,7 @@
           state = next;
           render();
           consumeApproveLink();
+          consumePairCode();
           return state;
         })
         .catch(function () { return null; });
@@ -983,6 +1010,33 @@
       return PUBLIC_ID_SHAPE.test(id) ? id : null;
     }
 
+    /* ---- P132-59: the QR pairing deep link (?pair=<code>) ---- */
+
+    function readPairCode() {
+      if (!loc || typeof loc.search !== "string") return null;
+      var match = loc.search.match(/[?&]pair=([^&]*)/);
+      if (!match) return null;
+      var code;
+      try { code = decodeURIComponent(match[1]); } catch (err) { return null; }
+      return PAIR_CODE_SHAPE.test(code) ? code : null;
+    }
+
+    /* Runs after every settled /devices answer. Nothing to do without a
+     * code in hand; a paired device has no claim form to pre-fill (the
+     * link is silently dropped — nothing it could do); an unpaired one
+     * gets Ajustes opened on the pairing card with the caret in the
+     * pre-filled code input. The URL was already cleaned at boot. */
+    function consumePairCode() {
+      if (pairLinkRevealed || !pairLinkCode) return;
+      pairLinkRevealed = true;
+      if (state.current) {
+        pairLinkCode = null;
+        return;
+      }
+      openSettings();
+      revealPairingForm();
+    }
+
     /* Runs after every settled /devices answer. Without a link it is a
      * no-op — the whole approver flow costs a normal load nothing. */
     function consumeApproveLink() {
@@ -1169,17 +1223,26 @@
 
     /* Drops ?r= and keeps every other parameter: a reload must not
      * re-open a request that is already answered. */
-    function stripApproveLink() {
+    /* Removes ONE query key from the address bar via replaceState —
+     * every other parameter (in order) and the hash fragment stay. The
+     * `r` approver link (P132-58) and the `pair` deep link (P132-59)
+     * share this; each names the key it owns. Best effort by
+     * construction: no history, no write. */
+    function stripQueryKey(key) {
       if (!history_ || typeof history_.replaceState !== "function" || !loc) return;
       var kept = [];
       if (typeof loc.search === "string" && loc.search.length > 1) {
-        kept = loc.search.substring(1).split("&").filter(function (pair) {
-          return pair !== "" && pair.split("=")[0] !== "r";
+        kept = loc.search.substring(1).split("&").filter(function (part) {
+          return part !== "" && part.split("=")[0] !== key;
         });
       }
       var search = kept.length ? "?" + kept.join("&") : "";
       var url = (loc.pathname || "/") + search + (loc.hash || "");
       try { history_.replaceState(history_.state, "", url); } catch (err) { /* offline origin */ }
+    }
+
+    function stripApproveLink() {
+      stripQueryKey("r");
     }
 
     function retryApprove() {

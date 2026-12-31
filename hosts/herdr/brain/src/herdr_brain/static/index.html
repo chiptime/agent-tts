@@ -665,6 +665,68 @@
       font-style: italic;
       text-align: center;
     }
+    /* «Otra vez» / «Again» quick row (P132-37): the last successful
+     * launch, one tap away. Scoped rules, existing tokens only (the
+     * panel-2 token count in this file is pinned by the CSS pins). */
+    #new-again {
+      margin-bottom: var(--sp-2);
+    }
+    #new-again[hidden] {
+      display: none;
+    }
+    .ns-again {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font: inherit;
+      text-align: left;
+      color: var(--text);
+      background: var(--panel);
+      border: 1px solid var(--accent);
+      border-radius: 12px;
+      box-sizing: border-box;
+      cursor: pointer;
+    }
+    .ns-again[disabled] {
+      opacity: 0.6;
+      cursor: default;
+      border-color: var(--line);
+    }
+    .ns-again-kicker {
+      flex: 0 0 auto;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+    }
+    .ns-again[disabled] > .ns-again-kicker {
+      color: var(--muted);
+    }
+    .ns-again-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px 8px;
+      font-size: 14px;
+      overflow-wrap: anywhere;
+    }
+    .ns-again-harness {
+      font-weight: 600;
+    }
+    .ns-again-folder {
+      color: var(--muted);
+    }
+    .ns-again-reason {
+      margin-top: 6px;
+      font-size: var(--fs-sm);
+      color: var(--muted);
+    }
     #new-launch {
       width: 100%;
       min-height: 48px;
@@ -6736,6 +6798,12 @@
     </div>
     <div id="new-sheet-body">
       <div id="new-roots-empty" class="hidden" data-i18n="newsession.roots_empty"></div>
+      <!-- «Otra vez» (P132-37): the last successful launch as one tap.
+           JS-built (textContent only) from localStorage brain.new.again;
+           hidden until a launch has succeeded on this device, and
+           disabled with an honest reason whenever the live offer no
+           longer lists its harness or folder. -->
+      <div id="new-again" hidden></div>
       <div class="ns-field">
         <label class="ns-label" for="new-harness" data-i18n="newsession.harness">Agente</label>
         <select id="new-harness"></select>

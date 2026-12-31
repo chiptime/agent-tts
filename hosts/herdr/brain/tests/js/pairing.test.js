@@ -1375,3 +1375,109 @@ test("P132-58: the es dictionary renders the P132-58 cards byte-identical to the
   assert.equal(await renderAsker(esT), await renderAsker(undefined));
   assert.equal(await renderApprover(esT), await renderApprover(undefined));
 });
+
+/* ---- P132-59: the QR pairing deep link (?pair=<code>) ----
+ *
+ * `herdr-brain pair` prints <url>?pair=<code> (and a QR of it). An
+ * UNPAIRED device that opens it gets the claim form revealed with the
+ * code pre-filled and focused; the address bar forgets the one-time
+ * code at once (history.replaceState drops ONLY `pair`). */
+
+const PAIR_CODE = "AB23CD45";
+
+/* The unpaired device that opened ?pair=<code>. */
+function pairLinkUI(search, overrides) {
+  const history = makeHistory();
+  const ctx = makePairUI(Object.assign({
+    location: makeLocation(search), history,
+  }, overrides));
+  ctx.wire.on("GET", "/devices", () => ({
+    status: 200, json: { enforced: true, current: null, devices: [] },
+  }));
+  ctx.history = history;
+  return ctx;
+}
+
+test("P132-59 S1: an unpaired device with ?pair= reveals the form with the code pre-filled and focused", async () => {
+  const ctx = pairLinkUI("?pair=" + PAIR_CODE);
+  await ctx.ui.refresh(); await settle();
+  const input = box(ctx).querySelector(".pair-code");
+  assert.ok(input, "the claim form is rendered");
+  assert.equal(input.value, PAIR_CODE, "the code from the link is pre-filled");
+  assert.equal(input.focused, true, "the code input holds the caret");
+  assert.equal(box(ctx).scrollCalls.length >= 1, true, "the card is scrolled into view");
+  assert.ok(ctx.events.includes("open-settings"), "Ajustes opens on the pairing card");
+});
+
+test("P132-59 S1: the pre-fill survives a re-render until the claim is submitted", async () => {
+  const ctx = pairLinkUI("?pair=" + PAIR_CODE);
+  await ctx.ui.refresh(); await settle();
+  assert.equal(box(ctx).querySelector(".pair-code").value, PAIR_CODE);
+  /* The boot /devices answer (or any later refresh) rebuilds the card:
+   * the link's code must not vanish with the old input. */
+  await ctx.ui.refresh(); await settle();
+  assert.equal(box(ctx).querySelector(".pair-code").value, PAIR_CODE);
+});
+
+test("P132-59 S1: a paired device opening ?pair= gets no pre-filled form and no error", async () => {
+  const ctx = pairLinkUI("?pair=" + PAIR_CODE);
+  ctx.storage.items[TOKEN_KEY] = "tok-1";
+  ctx.wire.on("GET", "/devices", () => ({ status: 200, json: PAIRED_DEVICES }));
+  await ctx.ui.refresh(); await settle();
+  assert.equal(box(ctx).querySelector(".pair-code"), null, "a paired card has no claim form");
+  assert.equal(ctx.events.includes("open-settings"), false, "nothing yanks Ajustes open");
+  assert.equal(ctx.events.includes("paired:" + "móvil"), false, "the link never pairs anything");
+});
+
+test("P132-59 S2: without ?pair= the code input stays empty", async () => {
+  const ctx = pairLinkUI("");
+  await ctx.ui.refresh(); await settle();
+  assert.equal(box(ctx).querySelector(".pair-code").value, "");
+  assert.equal(box(ctx).querySelector(".pair-code").focused, undefined);
+  assert.equal(ctx.events.includes("open-settings"), false);
+});
+
+test("P132-59 S2: a code-shaped value only — junk never lands in the input", async () => {
+  const ctx = pairLinkUI("?pair=%3Cscript%3Ealert(1)%3C%2Fscript%3E");
+  await ctx.ui.refresh(); await settle();
+  assert.equal(box(ctx).querySelector(".pair-code").value, "");
+  assert.equal(box(ctx).querySelector(".pair-code").focused, undefined);
+});
+
+test("P132-59 S3: ?pair= is stripped from the URL at once, keeping every other query parameter", async () => {
+  const ctx = pairLinkUI("?pair=" + PAIR_CODE + "&v=7");
+  /* Stripped the moment the module read it — before /devices settles —
+   * so the one-time code never lingers in history or a screenshot. */
+  assert.deepEqual(ctx.history.calls.map((h) => h.url), ["/?v=7"], "only ?pair= is stripped");
+  await ctx.ui.refresh(); await settle();
+  assert.equal(ctx.history.calls.length, 1, "one replaceState, never a second");
+  assert.equal(box(ctx).querySelector(".pair-code").value, PAIR_CODE, "the code was read first");
+});
+
+test("P132-59 S3: the strip composes with ?r= (the approver link survives byte-for-byte)", () => {
+  const ctx = pairLinkUI("?pair=" + PAIR_CODE + "&r=" + PUBLIC_ID);
+  assert.deepEqual(ctx.history.calls.map((h) => h.url), ["/?r=" + PUBLIC_ID]);
+});
+
+test("P132-59 S3: a lone ?pair= leaves a clean path and the hash fragment stays last", () => {
+  const lone = pairLinkUI("?pair=" + PAIR_CODE);
+  assert.deepEqual(lone.history.calls.map((h) => h.url), ["/"]);
+  const hashed = pairLinkUI("", { location: Object.assign(makeLocation("?pair=" + PAIR_CODE), { hash: "#ajustes" }) });
+  assert.deepEqual(hashed.history.calls.map((h) => h.url), ["/#ajustes"]);
+  const trailing = pairLinkUI("?pair=" + PAIR_CODE + "&v=7&");
+  assert.deepEqual(trailing.history.calls.map((h) => h.url), ["/?v=7"], "no dangling & or =");
+});
+
+test("P132-59 S3: without ?pair= the boot never rewrites the address bar", async () => {
+  const ctx = pairLinkUI("?v=7");
+  await ctx.ui.refresh(); await settle();
+  assert.deepEqual(ctx.history.calls, []);
+});
+
+test("P132-59 S3: the strip still happens when /devices never answers", async () => {
+  const ctx = pairLinkUI("?pair=" + PAIR_CODE);
+  ctx.wire.on("GET", "/devices", () => ({ status: 500, json: {} }));
+  await ctx.ui.refresh(); await settle();
+  assert.deepEqual(ctx.history.calls.map((h) => h.url), ["/"], "the code left the URL regardless");
+  assert.equal(box(ctx).querySelector(".pair-code"), null, "no state settled, no form to pre-fill");
+});

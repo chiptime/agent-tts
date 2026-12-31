@@ -5583,15 +5583,19 @@
 
   /* @new-session-pure-start */
   function newSessionModel() {
+    /* Folder display name: the last path segment, or the whole string
+     * when there is no separator. Shared by the folder list and the
+     * «Again» record's label (P132-37). */
+    function basename(p) {
+      var parts = String(p).split("/");
+      return parts[parts.length - 1] || String(p);
+    }
+
     /* Folder list building: roots (label or basename fallback) plus
      * recents (basename labels), malformed rows dropped, recents that
      * repeat a root or each other kept once. Pure data shaping — the
      * server re-validates everything at launch. */
     function folderChoices(roots, recents) {
-      function basename(p) {
-        var parts = String(p).split("/");
-        return parts[parts.length - 1] || String(p);
-      }
       var rootRows = [];
       var rootPaths = {};
       var validRoots = Array.isArray(roots) ? roots : [];
@@ -6023,6 +6027,98 @@
       return { code: detail || "worktree.create_failed", i18nKey: "newsession.wt_err_create", detail: detail };
     }
 
+    /* ---- P132-37: «Otra vez» / «Again» (local-first) ----
+     * The last successful launch, remembered in localStorage under
+     * `brain.new.again`, offered back as one tap. Pure shaping only:
+     * what is remembered, how it reads back, whether the live offer
+     * still honours it, and the fresh id every tap mints. */
+
+    /* WHAT is remembered: harness, folder and the workspace targeting,
+     * plus the folder's display label. The initial task and title are
+     * per-session content — never persisted, never replayed — and no
+     * secret ever rides this record. A missing harness or cwd is no
+     * record at all. */
+    function againRecord(form, meta) {
+      form = form || {};
+      meta = meta || {};
+      var harness = typeof form.harness === "string" ? form.harness : "";
+      var cwd = typeof form.cwd === "string" ? form.cwd : "";
+      if (!harness || !cwd) return null;
+      var label = typeof meta.label === "string" && meta.label ? meta.label : basename(cwd);
+      return {
+        v: 1,
+        host: typeof meta.host === "string" ? meta.host : "",
+        harness: harness,
+        cwd: cwd,
+        workspace_id: typeof form.workspace_id === "string" ? form.workspace_id : "",
+        label: label,
+      };
+    }
+
+    /* Reads the stored record back. Only the known fields survive (a
+     * stale token or task planted next to them never does); junk, a
+     * wrong host or a malformed shape all read as nothing. */
+    function parseAgainRecord(raw, host) {
+      if (typeof raw !== "string" || !raw) return null;
+      var data;
+      try { data = JSON.parse(raw); } catch (err) { return null; }
+      if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+      if (data.v !== 1) return null;
+      if (typeof data.host !== "string" || !data.host || data.host !== host) return null;
+      return againRecord(
+        { harness: data.harness, cwd: data.cwd, workspace_id: data.workspace_id },
+        { host: data.host, label: data.label }
+      );
+    }
+
+    /* The honest verdict against the LIVE offer (calm-load: the row is
+     * drawn from storage first, this decides whether it may launch).
+     * The harness must be listed, and the folder must still be offered
+     * by any of the sheet's lists — isCwdStillOffered, the very rule
+     * the sheet's own selection rides. A saved workspace must still be
+     * listed WITH that folder: the space moving is not the same launch.
+     * No offer to check against (the roots read failed) verifies
+     * nothing — never a launch on faith. */
+    function againOffered(record, offer) {
+      if (!record) return { offered: false, reason: "unverified" };
+      if (!offer || !Array.isArray(offer.harnesses)) return { offered: false, reason: "unverified" };
+      if (offer.harnesses.indexOf(record.harness) === -1) return { offered: false, reason: "harness" };
+      var spaces = Array.isArray(offer.spaces) ? offer.spaces : [];
+      if (!isCwdStillOffered(record.cwd, offer.sections, spaces)) return { offered: false, reason: "cwd" };
+      if (record.workspace_id) {
+        var target = trimFolderSlash(record.cwd);
+        var spaceOk = false;
+        for (var i = 0; i < spaces.length; i++) {
+          if (spaces[i].workspace_id === record.workspace_id &&
+              trimFolderSlash(spaces[i].cwd) === target) { spaceOk = true; break; }
+        }
+        if (!spaceOk) return { offered: false, reason: "cwd" };
+      }
+      return { offered: true, reason: "" };
+    }
+
+    /* S7: a FRESH request id per «Again» tap. This takes no retry hold
+     * on purpose: launchRequestId reuses the held id when the five
+     * launch inputs match — and Again's saved inputs match by
+     * construction, so riding the hold would replay the server's cached
+     * answer instead of launching. Every tap is a new explicit launch. */
+    function againRequestId(uuidFn, nowMs, random) {
+      return mintRequestId(uuidFn, nowMs, random);
+    }
+
+    /* The exact wire body: the saved parameters, title and task null
+     * (nothing typed is replayed), and the fresh id. */
+    function againBody(record, requestId) {
+      return {
+        harness: record.harness,
+        cwd: record.cwd,
+        workspace_id: record.workspace_id || null,
+        title: null,
+        task: null,
+        request_id: requestId,
+      };
+    }
+
     return {
       folderChoices: folderChoices,
       folderSections: folderSections,
@@ -6042,6 +6138,11 @@
       resumeRequestId: resumeRequestId,
       launchRequestId: launchRequestId,
       resumeRows: resumeRows,
+      againRecord: againRecord,
+      parseAgainRecord: parseAgainRecord,
+      againOffered: againOffered,
+      againRequestId: againRequestId,
+      againBody: againBody,
     };
   }
   /* @new-session-pure-end */
@@ -6060,6 +6161,14 @@
   var newRootsEmptyEl = $("new-roots-empty");
   var newResumeHarnessSel = $("new-resume-harness");
   var newResumeListEl = $("new-resume-list");
+  /* P132-37: the «Otra vez» / «Again» row. The last successful launch
+   * is remembered under this localStorage key (harness, folder,
+   * workspace, label — never a task, title, secret or token); storage
+   * is a convenience, never a dependency: every touch is guarded so a
+   * full or blocked localStorage can never fail a launch. */
+  var NEW_AGAIN_KEY = "brain.new.again";
+  var newAgainEl = $("new-again");
+  var newAgainInFlight = false;
   var newWtToggleBtn = $("new-wt-toggle");
   var newWtToggleStateEl = $("new-wt-toggle-state");
   var newWtPanelEl = $("new-wt-panel");
@@ -6094,7 +6203,11 @@
   /* P132-36: cached offer so star/unstar responses re-render cleanly
    * without extra fetches or corrupting UI state on error. Epoch guards
    * discard stale async responses after close, refresh, or newer input. */
-  var newLastOffer = { roots: [], recents: [], spaces: [], favourites: [] };
+  /* `harnesses` is null until a /session/roots read has answered on
+   * this page: an EMPTY list is a real verdict (the server offers no
+   * agent), null is "not verified yet" — the «Again» row tells the
+   * two apart (P132-37 S6). */
+  var newLastOffer = { roots: [], recents: [], spaces: [], favourites: [], harnesses: null };
   var newRefreshEpoch = 0;
   var newStarPending = {};
   var newCompleteTimer = null;
@@ -6134,6 +6247,10 @@
     }
     newSheetOpen = true;
     setNewSheet(true);
+    /* P132-37 calm-load: the «Otra vez» row is drawn from storage before
+     * any fetch answers, judged against the last known offer; the fresh
+     * offer below re-judges it (and disarms it if the read says so). */
+    renderNewAgain();
     refreshNewSheet();
     if (!handedOver) {
       try { history.pushState({ herdrNewSheet: true }, ""); } catch (err) { /* non-http */ }
@@ -6369,7 +6486,15 @@
   function refreshNewSheet() {
     var epoch = ++newRefreshEpoch;
     readFetch("/session/roots")
-      .then(function (resp) { return resp.json(); })
+      .then(function (resp) {
+        /* P132-37 S6: a non-2xx answer is a FAILED read, not an empty
+         * offer — it rides the catch below, where the «Again» row says
+         * "could not verify" instead of blaming a harness the server
+         * never ruled on. The sheet's own outcome is the same as any
+         * other failed read: no roots, nothing launchable. */
+        if (!resp.ok) throw new Error("session/roots " + resp.status);
+        return resp.json();
+      })
       .then(function (body) {
         if (epoch !== newRefreshEpoch) return;
         body = body || {};
@@ -6378,6 +6503,7 @@
           recents: body.recents || [],
           spaces: body.spaces || [],
           favourites: Array.isArray(body.favourites) ? body.favourites : [],
+          harnesses: Array.isArray(body.harnesses) ? body.harnesses : [],
         };
         newSessionState.rootsConfigured =
           Array.isArray(newLastOffer.roots) && newLastOffer.roots.length > 0;
@@ -6390,6 +6516,11 @@
         if (epoch !== newRefreshEpoch) return;
         newSessionState.rootsConfigured = false;
         showNewRootsEmpty(true);
+        /* P132-37 S6: nothing could be verified — the row stays honest
+         * and disabled ("could not verify", never blaming a harness)
+         * until a later read answers. */
+        newLastOffer.harnesses = null;
+        renderNewAgain();
         updateNewLaunchGate();
       });
     readFetch("/operator/config")
@@ -6609,6 +6740,9 @@
       if (!spaceStill) newSessionState.workspaceId = "";
     }
     updateNewLaunchGate();
+    /* P132-37: every offer render (the fresh read, a star toggle) re-judges
+     * the «Otra vez» row against the lists it just drew. */
+    renderNewAgain();
   }
 
   /* ---------------- Folder typeahead combobox (P132-36 S2) ----------------
@@ -7130,12 +7264,172 @@
       .then(function (body) {
         if (!body) return;
         newLaunchRetry = null;  /* parsed success ends the operation (PN-17 S1) */
+        /* P132-37 S5: a successful launch is what «Otra vez» remembers
+         * (harness, folder, workspace — never the typed task or title).
+         * The worktree launch is not remembered: its folder is created
+         * per launch, so "the same folder" would not be the same launch. */
+        saveAgainRecord(launchForm);
         showToast(t("newsession.launched"), 4000);
         closeNewSheet();
         refreshHerd();  /* the new pane joins the conversation list */
       })
       .catch(function () { showToast(t("newsession.launch_failed"), 4000); })
       .then(function () { if (newSheetOpen) updateNewLaunchGate(); });
+  }
+
+  /* ---------------- «Otra vez» / «Again» inside #new-sheet (P132-37) ----------------
+   * Local-first: the last successful launch lives in localStorage and
+   * is drawn on sheet open BEFORE any fetch answers (calm-load), then
+   * re-judged against the live offer. Zero boot fetches, zero fetches
+   * of its own. Every rendered string is textContent only. */
+
+  function loadAgainRecord() {
+    try {
+      return nsModel.parseAgainRecord(localStorage.getItem(NEW_AGAIN_KEY), window.location.host);
+    } catch (err) {
+      return null;  /* blocked storage: no «Again», never a broken sheet */
+    }
+  }
+
+  /* The folder's display label from the offer the launch was made from
+   * (the same label the sheet's own button shows). A launch that
+   * targeted a space is named by the SPACE's label — that is the button
+   * the operator picked — else by the root/recent row. "" lets the
+   * record fall back to the folder's basename. */
+  function againLabelFor(cwd, workspaceId) {
+    var spaces = nsModel.spaceRows(newLastOffer.spaces);
+    var k;
+    if (workspaceId) {
+      for (k = 0; k < spaces.length; k++) {
+        if (spaces[k].workspace_id === workspaceId && spaces[k].cwd === cwd) return spaces[k].label;
+      }
+    }
+    var choices = nsModel.folderChoices(newLastOffer.roots, newLastOffer.recents);
+    var rows = choices.roots.concat(choices.recents);
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].path === cwd) return rows[i].label;
+    }
+    for (k = 0; k < spaces.length; k++) {
+      if (spaces[k].cwd === cwd) return spaces[k].label;
+    }
+    return "";
+  }
+
+  function saveAgainRecord(launchForm) {
+    try {
+      var record = nsModel.againRecord(launchForm, {
+        host: window.location.host,
+        label: againLabelFor(launchForm.cwd, launchForm.workspace_id),
+      });
+      if (record) localStorage.setItem(NEW_AGAIN_KEY, JSON.stringify(record));
+    } catch (err) { /* storage full or blocked: «Again» is a convenience */ }
+  }
+
+  /* The live offer, in the shape againOffered judges. */
+  function againOffer() {
+    return {
+      harnesses: newLastOffer.harnesses,
+      sections: nsModel.folderSections(newLastOffer.roots, newLastOffer.recents, newLastOffer.favourites),
+      spaces: nsModel.spaceRows(newLastOffer.spaces),
+    };
+  }
+
+  /* Draws the row from storage. Armed (tappable) only when the live
+   * offer still lists the harness and the folder (S6); otherwise it
+   * stays visible and disabled with the honest reason — never a dead
+   * row, never a launch on faith. Hidden while nothing is remembered. */
+  function renderNewAgain() {
+    if (!newAgainEl) return;
+    while (newAgainEl.firstChild) newAgainEl.removeChild(newAgainEl.firstChild);
+    var record = loadAgainRecord();
+    newAgainEl.hidden = !record;
+    if (!record) return;
+    var verdict = nsModel.againOffered(record, againOffer());
+    var row = document.createElement("button");
+    row.type = "button";
+    row.className = "ns-again";
+    row.setAttribute("data-testid", "new-again");
+    row.title = record.cwd;
+    var kicker = document.createElement("span");
+    kicker.className = "ns-again-kicker";
+    kicker.textContent = t("newsession.again");
+    var body = document.createElement("span");
+    body.className = "ns-again-body";
+    var agent = document.createElement("span");
+    agent.className = "ns-again-harness";
+    agent.textContent = record.harness;
+    var folder = document.createElement("span");
+    folder.className = "ns-again-folder";
+    folder.textContent = record.label;
+    body.appendChild(agent);
+    body.appendChild(folder);
+    row.appendChild(kicker);
+    row.appendChild(body);
+    if (verdict.offered) {
+      row.disabled = newAgainInFlight;
+      row.addEventListener("click", launchAgain);
+    } else {
+      row.disabled = true;
+      var reason = document.createElement("div");
+      reason.className = "ns-again-reason";
+      reason.setAttribute("role", "status");
+      reason.setAttribute("data-testid", "new-again-reason");
+      reason.textContent = verdict.reason === "harness" ? t("newsession.again_unoffered_harness")
+        : verdict.reason === "cwd" ? t("newsession.again_unoffered_cwd")
+        : t("newsession.again_unverified");
+      newAgainEl.appendChild(row);
+      newAgainEl.appendChild(reason);
+      return;
+    }
+    newAgainEl.appendChild(row);
+  }
+
+  /* S5/S7: one tap is one NEW explicit launch with the saved parameters
+   * and a FRESH request id. Never the launch retry hold (PN-17 S1):
+   * its reuse-by-form would match these very inputs and replay the
+   * server's cached answer instead of launching. The live offer armed
+   * the row; the same check runs again here, so a stale arm can never
+   * post an unoffered harness or folder (S6). The in-flight guard keeps
+   * a double tap from becoming two tabs from one intention. */
+  function launchAgain() {
+    if (newAgainInFlight) return;
+    var record = loadAgainRecord();
+    if (!record) { renderNewAgain(); return; }
+    if (!nsModel.againOffered(record, againOffer()).offered) { renderNewAgain(); return; }
+    var requestId = nsModel.againRequestId(
+      function () {
+        return window.crypto && window.crypto.randomUUID
+          ? window.crypto.randomUUID() : null;
+      },
+      Date.now(),
+      Math.random()
+    );
+    newAgainInFlight = true;
+    renderNewAgain();
+    fetch("/session/new", withDeviceAuth({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(nsModel.againBody(record, requestId)),
+    }))
+      .then(function (resp) {
+        if (resp.status === 200) return resp.json();
+        maybeOfferPairing(resp);
+        return null;
+      })
+      .then(function (body) {
+        if (!body) {
+          showToast(t("newsession.launch_failed"), 4000);
+          return;
+        }
+        showToast(t("newsession.launched"), 4000);
+        closeNewSheet();
+        refreshHerd();  /* the new pane joins the conversation list */
+      })
+      .catch(function () { showToast(t("newsession.launch_failed"), 4000); })
+      .then(function () {
+        newAgainInFlight = false;
+        if (newSheetOpen) renderNewAgain();
+      });
   }
 
   function launchWorktreeSession(taskText) {

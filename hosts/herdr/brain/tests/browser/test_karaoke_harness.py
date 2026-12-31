@@ -225,7 +225,7 @@ EXPECTED_DIGESTS = {
     # .hold-btn gate CSS, isDestructiveOption/createHoldButton in
     # dialogs.js, the dialog-card and hook-card wiring in app.js, the
     # hold.* strings in both i18n; still no new var(--panel-2) occurrence.
-    "/": "223f89a132719676480faf6586331cc307bf9b1242325690484e8581be14416d",
+    "/": "11627b04c85364ba78610eec736ea0e450e9670abe49c0f9ce9aee8954ad3dc2",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -316,7 +316,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "0306c6afc150d319bfe4e3859d66883da1327a6eaeed4de6b0663c9476b0c423",
+    "/app.js": "0e2cc4b9706b8d822958daa3afaaaa2a45a8ebf2b660c007465fb3ca4826bedb",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -410,8 +410,8 @@ EXPECTED_DIGESTS = {
     # approver's 1-of-3 challenge) in both i18n catalogs.
     # P132-27: files.diff_split / files.diff_split_title (the side-by-side
     # diff toggle) in both i18n catalogs.
-    "/i18n/en.js": "0b0c8692824cf21f5aa9c7e116cd2b54e2e43c1e99e29f91d8e20caf0462dd20",
-    "/i18n/es.js": "5497ef17295175bccdb6df71dd45ba626a6c5092dc205c958ea83071b56c3333",
+    "/i18n/en.js": "13123e9ce8e76e8001643d90dd72250bbeb3078f901601d9a51ffc1aa482414e",
+    "/i18n/es.js": "c6cb39589c873312d6743cb3cf3675bbb8b3424b97f948127a15f97e67899e41",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
@@ -443,7 +443,7 @@ EXPECTED_DIGESTS = {
     # asker card with the poll secret in the x-brain-pair-poll header,
     # the ?r= approver card with the 56px code choices). Zero new boot
     # fetches: the approver view loads only when ?r= is present.
-    "/pairing.js": "49570d79253a817f712348c68fe841235bde12a68e96429956819daf08e00dbf",
+    "/pairing.js": "625e88315e27c8869493ad7531643cf1ca8306442ebbbbcadf0198b58ca43add",
     "/stream-uplink.js": "b6219ada4a8f5753cdd3608b6e5733eba477f0027c79811b00914c85230f2324",
     "/stream-worklet.js": "af0ce65c1775eac8babad1c6727c345b30c59906581edd4f07d70ac8d2b61eec",
     "/tts-engine.js": "9af61a2bf9d708c552206d57bcba0bf0b730c4722c014f3c9ab807d890bd0aba",
