@@ -346,6 +346,14 @@
     "hold.fail": "No se pudo responder: {detail}",
     "hold.fail_locked": "No se pudo responder: empareja este dispositivo",
     "hold.fail_offline": "No se pudo responder: sin conexión con el brain",
+    /* P132-66b: tarjeta de hook-permission (input real, opciones, tap-guard, nota de error). */
+    "holdpermission.more_lines": "+{n} líneas",
+    "holdpermission.guard": "Tarjeta recién mostrada: toca otra vez para responder",
+    "holdpermission.option_no_decision": "Esta opción no declara una decisión para el brain; responde con Permitir o Denegar",
+    "holdpermission.option_no_decision_hint": "Algunas opciones no declaran decisión; responde con Permitir o Denegar.",
+    "holdpermission.fail_option": "No se pudo enviar «{option}»: {detail}",
+    "holdpermission.fail_locked_option": "No se pudo enviar «{option}»: empareja este dispositivo",
+    "holdpermission.fail_offline_option": "No se pudo enviar «{option}»: sin conexión con el brain",
 
     /* ---- cockpit tabs ---- */
     "tabs.aria": "Vistas del agente",
@@ -832,6 +840,18 @@
     "push.watch_network_error": "sin conexión",
     "push.watch_load_failed": "No se pudo cargar la vigilancia de caché: {error}",
     "push.watch_update_failed": "No se pudo actualizar la vigilancia de caché: {error}",
+    /* P132-62b: suscripciones push activas (solo lectura). */
+    "push.subs_title": "Suscripciones push activas",
+    "push.subs_empty": "Ningún dispositivo suscrito",
+    "push.subs_unknown_device": "Dispositivo sin nombre",
+    "push.subs_unknown_host": "host desconocido",
+    "push.subs_status_ok": "entregando",
+    "push.subs_status_failing": "fallando",
+    "push.subs_status_unconfirmed": "sin confirmar",
+    "push.subs_status_unknown": "estado desconocido",
+    "push.subs_network_error": "sin conexión",
+    "push.subs_invalid": "respuesta no válida",
+    "push.subs_load_failed": "No se pudo cargar las suscripciones push: {error}",
 
     /* ---- status cards (POST-08): cuotas de IA + carga del host ---- */
     "quotas.title": "Cuotas de IA",

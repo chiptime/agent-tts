@@ -26,6 +26,8 @@ def _push_page(karaoke_app, *, key_body=None, test_body=None, subscribe_body=Non
     )
     harness.respond("/push/snooze", {"muted_until_ms": None, "muted": False})
     harness.respond("/push/cache-watch", {"panes": [], "global_enabled": False})
+    # P132-62b: the same Settings-open seam also reads the subscriptions list.
+    harness.respond("/push/subscriptions", {"subscriptions": []})
     if subscribe_body is not None:
         harness.respond("/push/subscribe", subscribe_body, method="POST")
     if test_body is not None:

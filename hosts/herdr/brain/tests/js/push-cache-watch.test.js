@@ -92,7 +92,8 @@ test("refresh fetches /push/cache-watch and renders empty state honestly", async
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
   });
   await ui.refresh();
-  assert.deepEqual(calls.map((c) => c.url), ["/push/key", "/push/snooze", "/push/cache-watch"]);
+  // P132-62b: the same Settings-open seam also reads the subscriptions list.
+  assert.deepEqual(calls.map((c) => c.url), ["/push/key", "/push/snooze", "/push/cache-watch", "/push/subscriptions"]);
   const root = doc.getElementById("push-box");
   assert.equal(findByClass(root, "push-watch").length, 1);
   assert.equal(findByClass(root, "push-watch-empty").length, 1);

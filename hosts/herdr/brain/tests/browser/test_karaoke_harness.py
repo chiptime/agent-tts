@@ -217,7 +217,11 @@ EXPECTED_DIGESTS = {
     # P132-27/28: #files-diff-split-toggle in the diff head (hidden below
     # 1280px), the .diff-pair / .diff-half side-by-side grid CSS; still no
     # new var(--panel-2) occurrence.
-    "/": "7cedd7df00f91b7970897bc908fd6406b0cb895ce57502712a47627993ecd2cf",
+    # P132-62b/66b: .push-subs (the active subscriptions list in #push-box)
+    # and the hook-permission card's <pre>, per-option buttons and note;
+    # "/", "/app.js", "/push.js" and both i18n re-pinned; still no new
+    # var(--panel-2) occurrence.
+    "/": "991fc143e43b35ae730fe1740d5c6657049670b8377b8e5079d3bc3f30483ad0",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -308,7 +312,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "f543fffdbd6dd68297f9de24a9c637731d86cb857f6311dd14afc3c9ea45ccd0",
+    "/app.js": "b1b52acf3ce1f459e7266d6523c72264da21cc11899701aeaefca7ec43e99eac",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -330,7 +334,7 @@ EXPECTED_DIGESTS = {
     "/call-engine.js": "3a4f1b92ed67f3cc3f5fef3083df4e21cd2abbb4abbcaa53aefbca8a09fae3a3",
     "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
     # P132-61: server-backed «No molestar» (snooze/DND) card in push.js.
-    "/push.js": "8c26a32241cd01242b3234f2494fd7ccc239ba84694e1ad1c8245770b95ac702",
+    "/push.js": "ee19570a67a6afa75b065779b8461c4ca9ccb87731d759dbc286cbc02b1c0b62",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
     # dialogs.js re-pinned for the parity-f7d follow-up: MODEL_SWITCH_COMMANDS
     # gains pi (/switch, omp's own box on the same TUI) and opencode +
@@ -402,8 +406,8 @@ EXPECTED_DIGESTS = {
     # approver's 1-of-3 challenge) in both i18n catalogs.
     # P132-27: files.diff_split / files.diff_split_title (the side-by-side
     # diff toggle) in both i18n catalogs.
-    "/i18n/en.js": "e4a6edffb25986fc63b003b9d3cc05d6bde04a3e4bcf9d68b6fec33aed407aec",
-    "/i18n/es.js": "82d5328798fdf251f46b4e00e7a190be7b2acf30c2eb9e630edb8e031027ee96",
+    "/i18n/en.js": "027cb2c460d093f6fe68b1e99fe3521c0ecc591d160518765cb0b14747417f08",
+    "/i18n/es.js": "c77fe547a2fccde4ccc4d79e20794149b5168a5a7811f95b90907882aedc0285",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)

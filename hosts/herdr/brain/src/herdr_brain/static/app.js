@@ -126,6 +126,12 @@
   var holdWhat = $("hook-permission-what");
   var holdAllow = $("hp-allow");
   var holdDeny = $("hp-deny");
+  var holdInput = $("hook-permission-input");
+  var holdMore = $("hook-permission-more");
+  var holdOptions = $("hook-permission-options");
+  var holdOptionHint = $("hook-permission-option-hint");
+  var holdBinary = $("hook-permission-binary");
+  var holdNote = $("hook-permission-note");
   var mirrorScreen = $("mirror-screen");
   var convList = $("conv-list");
   var herdNote = $("herd-note");
@@ -2549,9 +2555,28 @@
    * belong to any Claude pane, not just the viewed one — so it rides the
    * 5s state beat. The card answers the OLDEST hold first (the broker
    * lists oldest-first); more pending shows a count, answered cards
-   * refresh on the same beat. */
+   * refresh on the same beat.
+   *
+   * P132-66b (Collie parity): the card shows the REAL input — the server
+   * masks it whole and cuts it to 8 lines before it reaches the wire —
+   * in a <pre>, one button per option the hook declared, a 400 ms
+   * tap-guard when the card appears or the top hold changes, and an
+   * honest in-card note for a guarded tap or a failed answer. Every
+   * dynamic string is written with textContent: a markup payload in the
+   * input, an option label or a description stays literal text. */
+  var HOLD_TAP_GUARD_MS = 400;
+  var HOLD_INPUT_MAX_LINES = 8;
   var holdsPending = [];
   var holdsBusy = false;
+  /* The request the card shows and when it came up: a new request_id
+   * restarts the tap-guard and drops the previous note. */
+  var holdShownId = null;
+  var holdShownAt = 0;
+  /* The options row is rebuilt only for a new request, so a 5s beat
+   * never yanks focus or hover off a button under the operator's thumb. */
+  var holdOptionsBuiltFor = null;
+  var holdsNote = null;
+  var holdsClock = function () { return Date.now(); };
 
   function refreshHolds() {
     readFetch("/hook/permissions")
@@ -2569,10 +2594,100 @@
       });
   }
 
+  /* The input view: at most HOLD_INPUT_MAX_LINES lines (the server
+   * already cut to 8; the cap here is defence in depth) and the count
+   * of every line not shown — the server's plus any cut here. */
+  function projectHoldInput(first) {
+    var text = typeof first.tool_input === "string" ? first.tool_input : "";
+    var lines = text ? text.replace(/\r\n?/g, "\n").split("\n") : [];
+    var shown = lines.slice(0, HOLD_INPUT_MAX_LINES).join("\n");
+    var serverExtra = Number(first.tool_input_extra_lines);
+    var extra = (isFinite(serverExtra) && serverExtra > 0 ? Math.floor(serverExtra) : 0) +
+      Math.max(0, lines.length - HOLD_INPUT_MAX_LINES);
+    return { shown: shown, extra: extra };
+  }
+
+  /* One button per declared option. Only an explicit `allow`/`deny`
+   * decides anything: an option the hook left without a decision is
+   * shown disabled (the binary protocol has no "option index" to send
+   * and inventing `allow` would fail open on a security card). The
+   * binary Permitir/Denegar row hides only when the decided options
+   * cover BOTH decisions — the operator always keeps a way to deny. */
+  function renderHoldOptions(first) {
+    while (holdOptions.firstChild) holdOptions.removeChild(holdOptions.firstChild);
+    var options = Array.isArray(first.options) ? first.options : [];
+    var sawAllow = false;
+    var sawDeny = false;
+    var sawUndecided = false;
+    options.forEach(function (opt) {
+      if (!opt || typeof opt !== "object") return;
+      var label = typeof opt.label === "string" ? opt.label : "";
+      if (!label.trim()) return;
+      var decision = (opt.decision === "allow" || opt.decision === "deny") ? opt.decision : null;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "hp-option";
+      if (typeof opt.id === "string" && opt.id) btn.setAttribute("data-option-id", opt.id);
+      var labelNode = document.createElement("span");
+      labelNode.className = "hp-option-label";
+      labelNode.textContent = label;
+      btn.appendChild(labelNode);
+      if (typeof opt.description === "string" && opt.description.trim()) {
+        var desc = document.createElement("span");
+        desc.className = "hp-option-desc";
+        desc.textContent = opt.description;
+        btn.appendChild(desc);
+      }
+      if (!decision) {
+        btn.setAttribute("data-undecided", "1");
+        btn.setAttribute("aria-disabled", "true");
+        btn.setAttribute("title", t("holdpermission.option_no_decision"));
+        btn.disabled = true;
+        sawUndecided = true;
+      } else {
+        btn.setAttribute("data-decision", decision);
+        if (decision === "allow") sawAllow = true;
+        if (decision === "deny") sawDeny = true;
+        btn.addEventListener("click", function () { answerHold(decision, label); });
+      }
+      holdOptions.appendChild(btn);
+    });
+    holdBinary.classList.toggle("hidden", sawAllow && sawDeny);
+    holdOptionHint.textContent = sawUndecided ? t("holdpermission.option_no_decision_hint") : "";
+    holdOptionHint.classList.toggle("hidden", !sawUndecided);
+  }
+
+  /* Busy disables every button; the undecided ones stay disabled. */
+  function setHoldButtonsDisabled(flag) {
+    var buttons = holdBox.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].disabled = Boolean(flag) || buttons[i].getAttribute("data-undecided") === "1";
+    }
+  }
+
+  function setHoldNote(text, tone) {
+    holdsNote = text ? { text: text, tone: tone || "info" } : null;
+    renderHoldNote();
+  }
+
+  function renderHoldNote() {
+    holdNote.textContent = holdsNote ? holdsNote.text : "";
+    holdNote.classList.toggle("hidden", !holdsNote);
+    holdNote.classList.toggle("hp-note-warn", !!holdsNote && holdsNote.tone === "warn");
+    holdNote.classList.toggle("hp-note-error", !!holdsNote && holdsNote.tone === "error");
+    holdNote.setAttribute("role", holdsNote && holdsNote.tone === "error" ? "alert" : "status");
+  }
+
   function renderHolds() {
     var first = holdsPending[0] || null;
     var show = !!first;
     if (show) {
+      var key = String(first.request_id);
+      if (key !== holdShownId) {
+        holdShownId = key;
+        holdShownAt = holdsClock();
+        holdsNote = null;
+      }
       var where = first.pane_id || first.session_id || "";
       var what = (first.tool_name || "?") + ": " + (first.summary || "");
       if (where) what = where + " · " + what;
@@ -2580,15 +2695,39 @@
         what += "\n+" + (holdsPending.length - 1) + " " + t("holdpermission.more");
       }
       holdWhat.textContent = what;
+      var view = projectHoldInput(first);
+      holdInput.textContent = view.shown;
+      holdInput.classList.toggle("hidden", !view.shown);
+      holdMore.textContent = view.extra > 0
+        ? t("holdpermission.more_lines", { n: view.extra })
+        : "";
+      holdMore.classList.toggle("hidden", !(view.extra > 0));
+      if (key !== holdOptionsBuiltFor) {
+        renderHoldOptions(first);
+        holdOptionsBuiltFor = key;
+      }
+    } else {
+      holdShownId = null;
+      holdOptionsBuiltFor = null;
     }
     holdBox.classList.toggle("hidden", !show);
+    renderHoldNote();
+    setHoldButtonsDisabled(holdsBusy);
   }
 
-  function answerHold(decision) {
+  function answerHold(decision, label) {
     var current = holdsPending[0];
     if (!current || holdsBusy) return;
+    /* S5: a tap within 400 ms of the card appearing — or of the top
+     * hold changing under the operator's thumb — is a stray tap, not an
+     * answer. It never reaches the network; the card says why. */
+    if (holdsClock() - holdShownAt < HOLD_TAP_GUARD_MS) {
+      setHoldNote(t("holdpermission.guard"), "warn");
+      return;
+    }
     holdsBusy = true;
-    [holdAllow, holdDeny].forEach(function (button) { button.disabled = true; });
+    setHoldNote(null);
+    setHoldButtonsDisabled(true);
     fetch("/hook/permissions/" + encodeURIComponent(current.request_id) + "/answer",
       withDeviceAuth({
         method: "POST",
@@ -2618,25 +2757,34 @@
           function (body) { return body && body.detail; },
           function () { return null; }
         ).then(function (detail) {
-          showToast(
+          /* S6: the card stays, the buttons come back, and the note
+           * names the option that failed — never a fake OK. */
+          setHoldNote(
             resp.status === 403
-              ? t("hold.fail_locked")
-              : t("hold.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
-            6000
+              ? t("holdpermission.fail_locked_option", { option: label })
+              : t("holdpermission.fail_option", {
+                  option: label,
+                  detail: typeof detail === "string" ? detail : "error " + resp.status
+                }),
+            "error"
           );
         });
       })
       .catch(function () {
-        showToast(t("hold.fail_offline"), 6000);
+        setHoldNote(t("holdpermission.fail_offline_option", { option: label }), "error");
       })
       .then(function () {
         holdsBusy = false;
-        [holdAllow, holdDeny].forEach(function (button) { button.disabled = false; });
+        renderHolds();
       });
   }
 
-  holdAllow.addEventListener("click", function () { answerHold("allow"); });
-  holdDeny.addEventListener("click", function () { answerHold("deny"); });
+  holdAllow.addEventListener("click", function () {
+    answerHold("allow", t("holdpermission.allow"));
+  });
+  holdDeny.addEventListener("click", function () {
+    answerHold("deny", t("holdpermission.deny"));
+  });
 
   pendingBanner.addEventListener("click", function () {
     if (pendingBannerTapPane && pendingBannerTapPane !== selectedPane) {

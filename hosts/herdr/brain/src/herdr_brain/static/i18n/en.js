@@ -346,6 +346,14 @@
     "hold.fail": "Could not answer: {detail}",
     "hold.fail_locked": "Could not answer: pair this device",
     "hold.fail_offline": "Could not answer: no connection to the brain",
+    /* P132-66b: hook-permission card (real input, options, tap-guard, error note). */
+    "holdpermission.more_lines": "+{n} more lines",
+    "holdpermission.guard": "Card just shown: tap again to answer",
+    "holdpermission.option_no_decision": "This option declares no decision for the brain; answer with Allow or Deny",
+    "holdpermission.option_no_decision_hint": "Some options declare no decision; answer with Allow or Deny.",
+    "holdpermission.fail_option": "Could not send «{option}»: {detail}",
+    "holdpermission.fail_locked_option": "Could not send «{option}»: pair this device",
+    "holdpermission.fail_offline_option": "Could not send «{option}»: no connection to the brain",
 
     /* ---- cockpit tabs ---- */
     "tabs.aria": "Agent views",
@@ -831,6 +839,18 @@
     "push.watch_network_error": "no connection",
     "push.watch_load_failed": "Could not load cache watch: {error}",
     "push.watch_update_failed": "Could not update cache watch: {error}",
+    /* P132-62b: active push subscriptions (read-only). */
+    "push.subs_title": "Active push subscriptions",
+    "push.subs_empty": "No device subscribed",
+    "push.subs_unknown_device": "Unnamed device",
+    "push.subs_unknown_host": "unknown host",
+    "push.subs_status_ok": "delivering",
+    "push.subs_status_failing": "failing",
+    "push.subs_status_unconfirmed": "unconfirmed",
+    "push.subs_status_unknown": "unknown state",
+    "push.subs_network_error": "no connection",
+    "push.subs_invalid": "invalid response",
+    "push.subs_load_failed": "Could not load push subscriptions: {error}",
 
     /* ---- status cards (POST-08): AI quotas + host load ---- */
     "quotas.title": "AI quotas",
