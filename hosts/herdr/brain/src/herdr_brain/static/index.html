@@ -4608,6 +4608,89 @@
       background: var(--panel-2, var(--chip-bg)); color: var(--text);
       font-size: 13px; cursor: pointer;
     }
+    /* P132-58: pair-request / pair-approve (the 1-of-3 challenge) inside
+     * #pairing-box. Backgrounds ride DEFINED tokens only (never a new
+     * --panel-2 occurrence — static-css-pins pins its count). The code
+     * choices and the refusal are 56px targets (S8, measured at 390x844);
+     * the single-column grid holds on every viewport, like Collie. */
+    .pair-ask-start,
+    .pair-ask-actions button,
+    .pair-ask-cancel,
+    .pair-ask-close,
+    .pair-approve-done,
+    .pair-approve-retry {
+      min-height: 44px; padding: 0 14px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--chip-bg); color: var(--text);
+      font-size: 13px; cursor: pointer;
+    }
+    .pair-ask-start { align-self: flex-start; font-weight: 600; }
+    .pair-ask { display: flex; flex-direction: column; gap: 10px; }
+    .pair-ask-url {
+      min-height: 44px; padding: 0 12px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--chip-bg); color: var(--text);
+      font-size: 13px; text-transform: none;
+    }
+    .pair-ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pair-ask-actions button:disabled { opacity: 0.55; }
+    .pair-ask-note { font-size: 12px; color: var(--muted); }
+    .pair-ask-code-label { font-size: 12px; font-weight: 700; color: var(--text); }
+    .pair-ask-code {
+      padding: 14px 8px; text-align: center;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--chip-bg); color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 32px; font-weight: 700; letter-spacing: 0.3em;
+    }
+    .pair-timer { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .pair-approve { display: flex; flex-direction: column; gap: 10px; }
+    .pair-approve-open { display: flex; flex-direction: column; gap: 8px; }
+    .pair-approve-title { font-size: 15px; font-weight: 700; color: var(--text); }
+    .pair-approve-asker { font-size: 14px; font-weight: 600; color: var(--text); }
+    .pair-approve-route { font-size: 13px; color: var(--muted); }
+    .pair-approve-claim { font-size: 12px; color: var(--muted); }
+    .pair-approve-caution {
+      font-size: 12px; line-height: 1.5; color: var(--text);
+      background: var(--warn-wash); border: 1px solid var(--warn);
+      border-radius: 10px; padding: 8px 10px;
+    }
+    .pair-approve-name-label {
+      display: flex; flex-direction: column; gap: 4px;
+      font-size: 12px; font-weight: 700; color: var(--text);
+    }
+    .pair-approve-label {
+      min-height: 44px; padding: 0 12px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--chip-bg); color: var(--text);
+      font-size: 15px; font-weight: 400;
+    }
+    .pair-approve-pick { font-size: 13px; font-weight: 700; color: var(--text); }
+    .pair-approve-note { font-size: 12px; color: var(--muted); }
+    .pair-approve-choices { display: grid; grid-template-columns: 1fr; gap: 8px; }
+    .pair-approve-choice,
+    .pair-approve-deny {
+      min-height: 56px; padding: 0 12px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--chip-bg); color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 22px; font-weight: 700; letter-spacing: 0.3em;
+      cursor: pointer;
+    }
+    .pair-approve-deny {
+      font-family: inherit; font-size: 14px; letter-spacing: normal;
+    }
+    .pair-approve-choice:disabled,
+    .pair-approve-deny:disabled,
+    .pair-approve-done:disabled,
+    .pair-approve-retry:disabled { opacity: 0.55; }
+    .pair-approve-result {
+      font-size: 13px; line-height: 1.5; color: var(--text);
+      background: var(--chip-bg); border: 1px solid var(--line);
+      border-radius: 10px; padding: 8px 10px;
+    }
+    .pair-approve-result-ok { border-color: var(--accent); }
+    .pair-approve-result-bad { border-color: var(--danger); }
     /* Web Push card (S5): rides the pairing box's visual language. */
     .push-title { font-size: 13px; font-weight: 700; color: var(--text); }
     .push-status { font-size: 13px; color: var(--muted); }

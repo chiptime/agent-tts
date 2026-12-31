@@ -9,10 +9,20 @@
  * by nothing, because the phone asking to be paired is the one party
  * that cannot yet prove anything.
  *
+ * P132-58 adds the second way in for a device without terminal access
+ * (the P132-57 pair-request backend, Collie ADR 0139): the ASKER posts
+ * `/pair/request` and shows a 6-char code; an already-paired device
+ * that opens `?r=<public_id>` becomes the APPROVER and must tap that
+ * code among three choices — there is no plain Yes, because picking
+ * the right code proves the person can see the other screen. A wrong
+ * tap or «No es mi dispositivo» kills the request server-side.
+ *
  * Pure DOM module in the toast.js/approval.js shape: no dependencies,
- * every seam (request, storage, doc, openSettings, onPaired) injected
- * so the node --test suite drives it with a fake DOM. UI copy matches
- * the PWA's Spanish. */
+ * every seam (request, storage, doc, openSettings, onPaired, clock,
+ * location, history, window) injected so the node --test suite drives
+ * it with a fake DOM on test time. Server-supplied text (asker family,
+ * network class, codes, labels) only ever lands through textContent.
+ * UI copy matches the PWA's Spanish. */
 (function (global) {
   "use strict";
 
@@ -41,6 +51,38 @@
    * (access.py confines it there — the list here mirrors the server's
    * allowlist for appending, not for accepting). */
   var QUERY_TOKEN_PATHS = [/^\/events$/, /^\/audio\/[^/]+$/];
+  /* P132-58: the poll secret travels ONLY in this header (the server
+   * rejects it as a query parameter with a 400), never in a URL. */
+  var PAIR_POLL_HEADER = "x-brain-pair-poll";
+  /* The server's request TTL (pair_request.REQUEST_TTL_S); the poll
+   * cadence and the 1 s countdown tick. */
+  var REQUEST_TTL_S = 120;
+  var REQUEST_POLL_MS = 2000;
+  var TICK_MS = 1000;
+  /* The device label bound the server enforces (normalize_label). */
+  var LABEL_MAX = 48;
+  /* The safe shape of the server's "Browser on OS" asker family. Only
+   * a string in that shape may pre-fill the device label. */
+  var ASKER_FAMILY = /^[A-Za-z]+ on [A-Za-z]+$/;
+  /* The approver link's id: the store's token_urlsafe(16). */
+  var PUBLIC_ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
+  /* Approver states after which the `?r=` link is consumed. */
+  var APPROVE_TERMINAL = { approved: true, "wrong-code": true, declined: true, gone: true, answered: true };
+  /* The network line states only what the socket says (the server's
+   * class); the front door's word is shown as a claim. Built-in Spanish
+   * mirrors the i18n/es.js dictionary. */
+  var ROUTE_WORDS = {
+    loopback: "esta máquina (o una puerta de entrada en ella)",
+    tailnet: "una dirección de tailnet",
+    lan: "una dirección de red local",
+    internet: "una dirección de internet",
+    unknown: "una dirección que Brain no reconoce"
+  };
+  var CLAIM_WORDS = {
+    loopback: "esta máquina",
+    tailnet: "una dirección de tailnet",
+    remote: "fuera de esta máquina"
+  };
 
   function createPairingUI(options) {
     var request = options.request;
@@ -48,11 +90,10 @@
     var doc = options.doc || document;
     var openSettings = options.openSettings || function () {};
     var onPaired = options.onPaired || function () {};
-    /* i18n (S4): the page injects the dictionary runtime's t(); the
+    /* i18n (S4): the page may inject the dictionary runtime's t(); the
      * built-in Spanish lines stay the fallback (and the node suite's
      * single source). The device label and the code are DATA — they
-     * never translate. */
-    var translate = options.t || null;
+     * never translate. (P132-58: the lookup itself lives in tr().) */
     /* POST-11 purge seams: the Cache Storage and service-worker
      * registration handles the browser owns (app.js injects them like
      * push.js's getRegistration). All purge work is browser-local —
@@ -60,11 +101,33 @@
     var caches_ = options.caches || null;
     var getRegistration = options.getRegistration || null;
     var sessionStore = options.sessionStorage || null;
+    /* P132-58 seams. The browser owns the clock, the address bar and
+     * the page lifecycle; the node suite injects fakes so the 2 s poll
+     * and the countdown run on test time. Every default is
+     * feature-checked — a bare global (the suite) needs none of them. */
+    var loc = options.location || (global.location || null);
+    var history_ = options.history || (global.history || null);
+    var win = options.win || (typeof global.addEventListener === "function" ? global : null);
+    var setInterval_ = options.setInterval || function (fn, ms) { return global.setInterval(fn, ms); };
+    var clearInterval_ = options.clearInterval || function (id) { global.clearInterval(id); };
+    var now = options.now || function () { return Date.now(); };
+    var clipboard = options.clipboard || null;
 
     function tr(key, fallback) {
+      /* P132-58: resolved per call, not once at creation. app.js wires
+       * this card without a `t` (unlike callsUI/themesUI), so the
+       * dictionary runtime the page already loaded (i18n.js) is the
+       * next source; a key the dictionary lacks still renders the
+       * built-in Spanish — never the key itself. */
+      var translate = options.t || dictionary();
       if (!translate) return fallback;
       var value = translate(key);
       return value && value !== key ? value : fallback;
+    }
+
+    function dictionary() {
+      var i18n = global.I18N;
+      return i18n && typeof i18n.t === "function" ? i18n.t : null;
     }
     /* B1: fired when THIS device's local credential dies (self-revoke,
      * or a revoke response that leaves no current device while a token
@@ -84,6 +147,22 @@
      * `herdr-brain devices restore` later, and a poll refreshing it
      * away would hide the loss again. */
     var recoverNote = null;
+    /* P132-58 — the ASKER: this device's open pair request. The poll
+     * secret lives here and in the x-brain-pair-poll header only: never
+     * in a URL, never rendered. One timer slot drives both the asker
+     * poll and the approver countdown (the two flows cannot be live on
+     * one device at once: the asker is unpaired, the approver paired). */
+    var ask = null;
+    /* P132-58 — the APPROVER: the `?r=<public_id>` link, read ONCE at
+     * creation (app.js consumes the other boot params later in the same
+     * script) and resolved after the first /devices answer settles
+     * whether this device may approve at all. With no link nothing below
+     * ever runs: zero boot traffic on a normal load. */
+    var approveLinkId = readApproveLink();
+    var approveLinkHandled = false;
+    var approve = null;
+    var timerId = null;
+    var timerNode = null;
 
     function token() {
       try { return storage.getItem(TOKEN_KEY) || null; } catch (err) { return null; }
@@ -272,6 +351,17 @@
               "como «{backup}» — recupérala con `herdr-brain devices restore`.")
             .replace("{backup}", recoverNote)));
       }
+      /* P132-58 S1: an approver link on a device that is not paired.
+       * Honest words and nothing else — the server would refuse the
+       * read anyway, so no view is ever fetched and no control that
+       * could answer a challenge is built. */
+      if (approve && approve.status === "not-paired") {
+        root.appendChild(el("div", "pair-hint pair-hint-approve",
+          tr("pair.approve_not_paired",
+            "No emparejado: este dispositivo no está emparejado, así que no " +
+            "puede aprobar la solicitud. Solo un dispositivo emparejado puede " +
+            "dejar entrar a otro.")));
+      }
 
       var status = el("div", "pair-status");
       if (state.current) {
@@ -289,6 +379,12 @@
       root.appendChild(status);
 
       if (!state.current) {
+        /* P132-58 S9: an open (or just-finished) pair request owns the
+         * card — the claim form would be a second, confusing way in. */
+        if (ask) {
+          root.appendChild(renderAsk());
+          return;
+        }
         var form = el("form", "pair-form");
         var code = el("input", "pair-code");
         code.setAttribute("type", "text");
@@ -315,6 +411,14 @@
           });
         });
         root.appendChild(form);
+        /* P132-58 S9: the second way in for a device with no terminal.
+         * Offered only while unpaired — a paired device is an approver,
+         * never an asker (the server has no live approver to show it). */
+        var askStart = el("button", "pair-ask-start",
+          tr("pair.ask_start", "Pedir aprobación desde otro dispositivo"));
+        askStart.setAttribute("type", "button");
+        askStart.addEventListener("click", function () { startRequest(); });
+        root.appendChild(askStart);
         /* PN-01 D2: while an offer is pending, EVERY render re-reveals the
          * form. The boot /devices answer can land after the offer's own
          * render and rebuild the card — detaching the input that had the
@@ -326,6 +430,8 @@
       /* Paired: the device list with revoke buttons. Revoking yourself
        * (the "Desvincular" row) is how a device un-pairs. A device with
        * an expiresAt shows when its token runs out (S11). */
+      /* P132-58 S2-S6: the approver card sits above the device list. */
+      if (approve) root.appendChild(renderApprove());
       var list = el("div", "pair-devices");
       (state.devices || []).forEach(function (device) {
         var row = el("div", "pair-device");
@@ -401,9 +507,15 @@
           return null;  /* an older brain predates pairing */
         })
         .then(function (next) {
-          if (!next) return null;
+          if (!next) {
+            /* P132-58: the pairing state never settled, so an approver
+             * link cannot be judged — say so instead of guessing. */
+            approveLinkUnavailable();
+            return null;
+          }
           state = next;
           render();
+          consumeApproveLink();
           return state;
         })
         .catch(function () { return null; });
@@ -421,21 +533,25 @@
             function () { return "error " + resp.status; }
           );
         }
-        return resp.json().then(function (body) {
-          /* The token exists exactly once, here: store it BEFORE any
-           * further call and never log it. */
-          try { storage.setItem(TOKEN_KEY, body.token); } catch (err) { /* private mode */ }
-          state.current = body.label;
-          state.enforced = true;
-          offerPending = false;
-          /* The server sets `recovered`/`backup` only when the claim
-           * replaced a corrupt registry (parity wave 2 S2); the
-           * valid-registry answer carries neither. */
-          recoverNote = body.recovered ? (body.backup || "") : null;
-          onPaired(body.label);
-          return refresh().then(function () { return "ok"; });
-        });
+        return resp.json().then(adoptToken);
       });
+    }
+
+    /* The ONE place a freshly issued device token is kept (P132-58):
+     * POST /pair's claim and an approved pair-request's poll answer
+     * both land here. The token exists exactly once, on the wire — store
+     * it BEFORE any further call and never log it. */
+    function adoptToken(body) {
+      try { storage.setItem(TOKEN_KEY, body.token); } catch (err) { /* private mode */ }
+      state.current = body.label;
+      state.enforced = true;
+      offerPending = false;
+      /* The server sets `recovered`/`backup` only when the claim
+       * replaced a corrupt registry (parity wave 2 S2); the
+       * valid-registry answer carries neither. */
+      recoverNote = body.recovered ? (body.backup || "") : null;
+      onPaired(body.label);
+      return refresh().then(function () { return "ok"; });
     }
 
     function revokeDevice(label) {
@@ -508,6 +624,699 @@
       return null;
     }
 
+    /* ---- P132-58: shared clock, link and text helpers ---- */
+
+    function startTimer(tick) {
+      stopTimer();
+      timerId = setInterval_(tick, TICK_MS);
+    }
+
+    function stopTimer() {
+      if (timerId === null) return;
+      var id = timerId;
+      timerId = null;
+      clearInterval_(id);
+    }
+
+    function clockText(seconds) {
+      var total = Math.max(0, Math.ceil(seconds));
+      var minutes = Math.floor(total / 60);
+      var rest = total - minutes * 60;
+      return minutes + ":" + (rest < 10 ? "0" : "") + rest;
+    }
+
+    function timerText(seconds) {
+      return tr("pair.ends_in", "Termina en {time}").replace("{time}", clockText(seconds));
+    }
+
+    function makeTimerNode(seconds) {
+      timerNode = el("div", "pair-timer");
+      timerNode.setAttribute("role", "timer");
+      /* The card is an aria-live region: a per-second countdown must
+       * not become a per-second announcement. */
+      timerNode.setAttribute("aria-live", "off");
+      timerNode.textContent = timerText(seconds);
+      return timerNode;
+    }
+
+    function paintTimer(seconds) {
+      if (timerNode) timerNode.textContent = timerText(seconds);
+    }
+
+    /* The approval link carries ONLY the public id — the QR's 128-bit
+     * handle. The poll secret never enters a URL. */
+    function approvalUrl(publicId) {
+      var origin = loc && loc.origin && loc.origin !== "null" ? loc.origin : "";
+      return origin + "/?r=" + encodeURIComponent(publicId);
+    }
+
+    function pollHeaders(secret) {
+      var headers = {};
+      headers[PAIR_POLL_HEADER] = secret;
+      return headers;
+    }
+
+    function readJson(resp) {
+      return resp.json().then(function (body) { return { resp: resp, body: body }; },
+        function () { return { resp: resp, body: {} }; });
+    }
+
+    function retryAfterSeconds(resp) {
+      var raw = null;
+      try {
+        raw = resp && resp.headers && typeof resp.headers.get === "function"
+          ? resp.headers.get("Retry-After") : null;
+      } catch (err) { raw = null; }
+      var seconds = parseInt(raw, 10);
+      return isNaN(seconds) || seconds < 0 ? null : seconds;
+    }
+
+    function revealCard() {
+      var root = options.root || doc.getElementById("pairing-box");
+      if (root && typeof root.scrollIntoView === "function") {
+        try { root.scrollIntoView({ block: "start" }); } catch (err) { /* exotic options */ }
+      }
+    }
+
+    /* ---- P132-58 S9: the asker (this device asks a paired device) ---- */
+
+    function startRequest() {
+      if (state.current) return Promise.resolve("paired");
+      if (ask && (ask.status === "open" || ask.status === "busy")) {
+        return Promise.resolve(ask.status);
+      }
+      ask = { status: "busy", message: "", copied: false };
+      render();
+      return request("/pair/request", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+        cache: "no-store"
+      }).then(readJson).then(function (outcome) {
+        var resp = outcome.resp;
+        var body = outcome.body;
+        if (resp.ok && body.public_id && body.poll_secret && body.code) {
+          ask = {
+            publicId: String(body.public_id),
+            pollSecret: String(body.poll_secret),
+            code: String(body.code),
+            status: "open",
+            message: "",
+            copied: false,
+            polling: false,
+            deadlineAt: now() + (Number(body.expires_in_s) || REQUEST_TTL_S) * 1000,
+            nextPollAt: now() + REQUEST_POLL_MS
+          };
+          render();
+          startTimer(askTick);
+          return "open";
+        }
+        stopTimer();
+        ask = { status: "error", message: askErrorText(resp, body) };
+        render();
+        if (resp.status === 409 && body.error === "no-approver") return "no-approver";
+        if (resp.status === 429) return "rate-limited";
+        return "error";
+      }, function () {
+        stopTimer();
+        ask = { status: "error",
+          message: tr("pair.ask_error", "No se pudo conectar con Brain. Inténtalo de nuevo.") };
+        render();
+        return "error";
+      });
+    }
+
+    /* Honest refusal texts. The server's 409/429 are answers, not
+     * failures to hide: the wait is shown when Retry-After carries one. */
+    function askErrorText(resp, body) {
+      if (resp.status === 409 && body.error === "no-approver") {
+        return tr("pair.ask_no_approver",
+          "Todavía no hay ningún dispositivo emparejado. Empareja primero uno " +
+          "con `herdr-brain pair` en la máquina.");
+      }
+      if (resp.status === 429) {
+        var wait = retryAfterSeconds(resp);
+        if (wait !== null) {
+          return tr("pair.ask_rate_limited", "Demasiadas solicitudes. Inténtalo de nuevo en {time}.")
+            .replace("{time}", clockText(wait));
+        }
+        return tr("pair.ask_rate_limited_unknown",
+          "Demasiadas solicitudes. Inténtalo de nuevo más tarde.");
+      }
+      return tr("pair.ask_error", "No se pudo conectar con Brain. Inténtalo de nuevo.");
+    }
+
+    /* One 1 s tick paints the countdown; every second tick polls. */
+    function askTick() {
+      if (!ask || ask.status !== "open") { stopTimer(); return; }
+      var remaining = (ask.deadlineAt - now()) / 1000;
+      if (remaining <= 0) { endAsk("expired"); return; }
+      paintTimer(remaining);
+      if (now() >= ask.nextPollAt) {
+        ask.nextPollAt = now() + REQUEST_POLL_MS;
+        pollRequest();
+      }
+    }
+
+    function pollRequest() {
+      var current = ask;
+      if (!current || current.status !== "open" || current.polling) return;
+      current.polling = true;
+      request("/pair/request/" + encodeURIComponent(current.publicId), {
+        headers: pollHeaders(current.pollSecret),
+        cache: "no-store"
+      }).then(readJson).then(function (outcome) {
+        if (current !== ask) return;
+        current.polling = false;
+        if (current.status !== "open") return;
+        var resp = outcome.resp;
+        var body = outcome.body;
+        /* 404 is the server's one answer for an unknown id AND a wrong
+         * secret (constant time); 400 means the secret left the header. */
+        if (resp.status === 404 || resp.status === 400) { endAsk("gone"); return; }
+        if (!resp.ok) return;  /* transient: the TTL bounds the retries */
+        if (body.status === "pending") {
+          current.deadlineAt = now() + (Number(body.expires_in_s) || 0) * 1000;
+          return;
+        }
+        if (body.status === "approved" && body.token) { collectApproval(body); return; }
+        if (body.status === "refused") { endAsk("refused"); return; }
+        if (body.status === "expired") { endAsk("expired"); return; }
+        endAsk("gone");  /* cancelled, collected, anything else */
+      }, function () {
+        if (current === ask) current.polling = false;  /* network: bounded by the TTL */
+      });
+    }
+
+    function endAsk(status) {
+      stopTimer();
+      if (!ask) return;
+      ask.status = status;
+      ask.polling = false;
+      render();
+    }
+
+    /* The approved poll hands the token over exactly once: same
+     * persistence path as POST /pair (adoptToken), then the paired
+     * state. The asker card leaves NOW — the device is paired already. */
+    function collectApproval(body) {
+      stopTimer();
+      ask = null;
+      var done = adoptToken(body);
+      render();
+      return done;
+    }
+
+    function cancelRequest() {
+      var current = ask;
+      if (!current) return Promise.resolve("none");
+      stopTimer();
+      ask = null;
+      render();
+      if (current.status !== "open") return Promise.resolve("closed");
+      return request("/pair/request/" + encodeURIComponent(current.publicId), {
+        method: "DELETE",
+        headers: pollHeaders(current.pollSecret),
+        cache: "no-store"
+      }).then(function (resp) {
+        return resp.ok ? "cancelled" : "cancel-failed";
+      }, function () { return "cancel-failed"; });
+    }
+
+    /* Leaving the page while a request is open cancels it. keepalive
+     * lets the DELETE outlive the page — a beacon could not carry the
+     * header secret. Best effort: an offline close loses the request to
+     * the server's own TTL. */
+    function onPageHide() {
+      var current = ask;
+      if (!current || current.status !== "open") return;
+      stopTimer();
+      ask = null;
+      render();
+      request("/pair/request/" + encodeURIComponent(current.publicId), {
+        method: "DELETE",
+        headers: pollHeaders(current.pollSecret),
+        keepalive: true,
+        cache: "no-store"
+      }).then(function () {}, function () {});
+    }
+
+    function copyApprovalLink() {
+      var current = ask;
+      if (!current || current.status !== "open") return Promise.resolve(false);
+      var url = approvalUrl(current.publicId);
+      var clip = clipboard || (global.navigator && global.navigator.clipboard) || null;
+      var failText = function () {
+        return tr("pair.ask_copy_fail",
+          "No se pudo copiar: selecciona el enlace y cópialo a mano.");
+      };
+      if (!clip || typeof clip.writeText !== "function") {
+        current.message = failText();
+        render();
+        return Promise.resolve(false);
+      }
+      return clip.writeText(url).then(function () {
+        if (ask !== current) return true;
+        current.copied = true;
+        current.message = "";
+        render();
+        return true;
+      }, function () {
+        if (ask !== current) return false;
+        current.copied = false;
+        current.message = failText();
+        render();
+        return false;
+      });
+    }
+
+    function closeAsk() {
+      stopTimer();
+      ask = null;
+      render();
+    }
+
+    function askButton(className, key, fallback, fn) {
+      var button = el("button", className, tr(key, fallback));
+      button.setAttribute("type", "button");
+      button.addEventListener("click", fn);
+      return button;
+    }
+
+    function renderAsk() {
+      var card_ = el("div", "pair-ask");
+      card_.setAttribute("data-state", ask.status);
+      if (ask.status === "busy") {
+        card_.appendChild(el("div", "pair-status", tr("pair.ask_busy", "Solicitando…")));
+        return card_;
+      }
+      if (ask.status === "error") {
+        card_.appendChild(el("div", "pair-error", ask.message));
+        card_.appendChild(askButton("pair-ask-close", "pair.ask_close", "Cerrar", closeAsk));
+        return card_;
+      }
+      if (ask.status !== "open") {
+        var texts = {
+          refused: tr("pair.ask_refused", "El otro dispositivo no dejó entrar a este."),
+          expired: tr("pair.ask_expired",
+            "El código caducó. Pide otro si sigues necesitando emparejar."),
+          gone: tr("pair.ask_gone", "Esta solicitud ya no existe.")
+        };
+        card_.appendChild(el("div", "pair-error", texts[ask.status] || texts.gone));
+        card_.appendChild(askButton("pair-ask-close", "pair.ask_close", "Cerrar", closeAsk));
+        return card_;
+      }
+      card_.appendChild(el("div", "pair-hint", tr("pair.ask_hint",
+        "Abre esta dirección en un dispositivo que ya esté emparejado. En él " +
+        "verás tres códigos: toca el que coincide con el de aquí.")));
+      var url = el("input", "pair-ask-url");
+      url.setAttribute("type", "text");
+      url.setAttribute("readonly", "");
+      url.setAttribute("aria-label", tr("pair.ask_link_label", "Enlace de aprobación"));
+      url.value = approvalUrl(ask.publicId);
+      card_.appendChild(url);
+      var actions = el("div", "pair-ask-actions");
+      actions.appendChild(askButton("pair-ask-copy", "pair.ask_copy", "Copiar enlace", copyApprovalLink));
+      if (ask.message) {
+        actions.appendChild(el("span", "pair-ask-note", ask.message));
+      } else if (ask.copied) {
+        actions.appendChild(el("span", "pair-ask-note", tr("pair.ask_copied", "Enlace copiado")));
+      }
+      card_.appendChild(actions);
+      card_.appendChild(el("div", "pair-ask-code-label", tr("pair.ask_code_label",
+        "Código que verás en el otro dispositivo")));
+      card_.appendChild(el("div", "pair-ask-code", ask.code));
+      card_.appendChild(makeTimerNode((ask.deadlineAt - now()) / 1000));
+      card_.appendChild(askButton("pair-ask-cancel", "pair.ask_cancel", "Cancelar", cancelRequest));
+      return card_;
+    }
+
+    /* ---- P132-58 S1-S7: the approver (this paired device judges ?r=<id>) ---- */
+
+    function readApproveLink() {
+      if (!loc || typeof loc.search !== "string") return null;
+      var match = loc.search.match(/[?&]r=([^&]+)/);
+      if (!match) return null;
+      var id;
+      try { id = decodeURIComponent(match[1]); } catch (err) { return null; }
+      return PUBLIC_ID_SHAPE.test(id) ? id : null;
+    }
+
+    /* Runs after every settled /devices answer. Without a link it is a
+     * no-op — the whole approver flow costs a normal load nothing. */
+    function consumeApproveLink() {
+      if (!approveLinkId) return;
+      /* Paired meanwhile (the claim form on this very card): the link
+       * the device could not answer before is live again. */
+      if (approve && approve.status === "not-paired" && state.current) {
+        approve = null;
+        approveLinkHandled = false;
+      }
+      if (approveLinkHandled) return;
+      approveLinkHandled = true;
+      if (!state.current) {
+        approve = { id: approveLinkId, status: "not-paired", label: "" };
+        openSettings();
+        render();
+        revealCard();
+        return;
+      }
+      loadApproveView();
+    }
+
+    function approveLinkUnavailable() {
+      if (!approveLinkId || approveLinkHandled) return;
+      approveLinkHandled = true;
+      approve = { id: approveLinkId, status: "error", label: "" };
+      openSettings();
+      render();
+    }
+
+    function loadApproveView() {
+      approve = { id: approveLinkId, status: "loading", label: (approve && approve.label) || "" };
+      openSettings();
+      render();
+      return request("/pair/approve/" + encodeURIComponent(approveLinkId), {
+        headers: authHeaders(),
+        cache: "no-store"
+      }).then(readJson).then(function (outcome) {
+        applyApproveView(outcome.resp, outcome.body);
+      }, function () {
+        finishApprove("error");
+      });
+    }
+
+    function applyApproveView(resp, body) {
+      if (resp.status === 404) return finishApprove("gone");
+      if (resp.status === 403) return finishApprove("forbidden");
+      if (!resp.ok) return finishApprove("error");
+      var isOpen = body.status === "pending" && Array.isArray(body.choices) &&
+        body.choices.length === 3;
+      if (!isOpen) {
+        return finishApprove(
+          body.status === "approved" || body.status === "collected" || body.status === "answering"
+            ? "answered" : "gone");
+      }
+      var askerText = typeof body.asker === "string" ? body.asker : "";
+      approve = {
+        id: approveLinkId,
+        status: "open",
+        asker: askerText,
+        networkClass: typeof body.network_class === "string" ? body.network_class : "unknown",
+        caution: body.caution === true,
+        claim: typeof body.claim === "string" ? body.claim : "unknown",
+        choices: body.choices.map(String),
+        deadlineAt: now() + (Number(body.expires_in_s) || 0) * 1000,
+        label: approve && approve.label ? approve.label : defaultLabel(askerText),
+        nameError: "",
+        busy: false,
+        controls: []
+      };
+      if (approve.deadlineAt <= now()) return finishApprove("gone");
+      render();
+      revealCard();
+      startTimer(approveTick);
+    }
+
+    /* A sensible default name: the asker's family — but only in the
+     * server's own fixed "Browser on OS" shape, never arbitrary text. */
+    function defaultLabel(askerText) {
+      return ASKER_FAMILY.test(askerText) ? askerText
+        : tr("pair.approve_name_default", "Dispositivo nuevo");
+    }
+
+    function routeWord(networkClass) {
+      var known = /^(loopback|tailnet|lan|internet|unknown)$/.test(networkClass)
+        ? networkClass : "unknown";
+      return tr("pair.approve_route." + known, ROUTE_WORDS[known]);
+    }
+
+    function claimWord(claim) {
+      return tr("pair.approve_claim." + claim, CLAIM_WORDS[claim] || claim);
+    }
+
+    function approveTick() {
+      if (!approve || approve.status !== "open") { stopTimer(); return; }
+      var remaining = (approve.deadlineAt - now()) / 1000;
+      if (remaining <= 0) { finishApprove("gone"); return; }
+      paintTimer(remaining);
+    }
+
+    function answerApprove(code) {
+      if (!approve || approve.status !== "open" || approve.busy) return Promise.resolve(false);
+      var label = String(approve.label || "").trim();
+      if (!label || label.length > LABEL_MAX) {
+        approve.nameError = tr("pair.approve_name_bad", "Usa de 1 a 48 caracteres.");
+        render();
+        return Promise.resolve(false);
+      }
+      return submitAnswer({ decision: "approve", code: String(code), label: label });
+    }
+
+    function denyApprove() {
+      if (!approve || approve.status !== "open" || approve.busy) return Promise.resolve(false);
+      return submitAnswer({ decision: "deny" });
+    }
+
+    function setApproveControlsDisabled(flag) {
+      (approve && approve.controls || []).forEach(function (button) {
+        button.disabled = flag;
+      });
+    }
+
+    /* The single answer slot: one POST, then the server's verdict is
+     * final (wrong-code and deny kill the request for good). */
+    function submitAnswer(payload) {
+      var current = approve;
+      current.busy = true;
+      current.nameError = "";
+      setApproveControlsDisabled(true);
+      return request("/pair/approve/" + encodeURIComponent(current.id), {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify(payload),
+        cache: "no-store"
+      }).then(readJson).then(function (outcome) {
+        if (approve !== current) return false;
+        var resp = outcome.resp;
+        var body = outcome.body;
+        current.busy = false;
+        if (resp.ok && body.status === "approved") {
+          current.label = typeof body.label === "string" ? body.label : current.label;
+          finishApprove("approved");
+          return true;
+        }
+        if (resp.ok && body.status === "refused") { finishApprove("declined"); return true; }
+        if (resp.status === 404) { finishApprove("gone"); return false; }
+        if (resp.status === 409) {
+          if (body.error === "wrong-code") { finishApprove("wrong-code"); return false; }
+          if (body.error === "expired") { finishApprove("gone"); return false; }
+          if (body.error === "answered") { finishApprove("answered"); return false; }
+          if (body.error === "approver-expired") { finishApprove("forbidden"); return false; }
+          if (body.error === "duplicate-label") {
+            /* The server put the request back to pending: the challenge
+             * stays open, only the name has to change. */
+            current.nameError = tr("pair.approve_duplicate_label",
+              "Ese nombre ya está en uso — elige otro.");
+            render();
+            return false;
+          }
+        }
+        if (resp.status === 403) { finishApprove("forbidden"); return false; }
+        /* Network, 5xx or an unknown shape: nothing was claimed here,
+         * but the truth lives on the server — say the send failed and
+         * let Retry re-read the view instead of guessing. */
+        finishApprove("error");
+        return false;
+      }, function () {
+        if (approve !== current) return false;
+        current.busy = false;
+        finishApprove("error");
+        return false;
+      });
+    }
+
+    function finishApprove(status) {
+      stopTimer();
+      if (!approve) return;
+      approve.status = status;
+      approve.busy = false;
+      approve.controls = [];
+      if (APPROVE_TERMINAL[status]) stripApproveLink();
+      render();
+    }
+
+    /* Drops ?r= and keeps every other parameter: a reload must not
+     * re-open a request that is already answered. */
+    function stripApproveLink() {
+      if (!history_ || typeof history_.replaceState !== "function" || !loc) return;
+      var kept = [];
+      if (typeof loc.search === "string" && loc.search.length > 1) {
+        kept = loc.search.substring(1).split("&").filter(function (pair) {
+          return pair !== "" && pair.split("=")[0] !== "r";
+        });
+      }
+      var search = kept.length ? "?" + kept.join("&") : "";
+      var url = (loc.pathname || "/") + search + (loc.hash || "");
+      try { history_.replaceState(history_.state, "", url); } catch (err) { /* offline origin */ }
+    }
+
+    function retryApprove() {
+      if (!approveLinkId) return Promise.resolve();
+      approveLinkHandled = false;
+      approve = null;
+      return refresh();
+    }
+
+    function dismissApprove() {
+      stopTimer();
+      approve = null;
+      render();
+    }
+
+    function renderApprove() {
+      var card_ = el("div", "pair-approve");
+      card_.setAttribute("data-state", approve.status);
+      var controls = [];
+      approve.controls = controls;
+      function action(className, text, fn) {
+        var button = el("button", className, text);
+        button.setAttribute("type", "button");
+        button.addEventListener("click", fn);
+        controls.push(button);
+        return button;
+      }
+      function done() {
+        return action("pair-approve-done", tr("pair.approve_done", "Listo"), dismissApprove);
+      }
+      function resultLine(key, fallback, tone) {
+        var line = el("div", "pair-approve-result" + (tone ? " " + tone : ""),
+          tr(key, fallback).replace("{label}", approve.label || ""));
+        line.setAttribute("role", "status");
+        return line;
+      }
+      switch (approve.status) {
+        case "loading":
+          card_.appendChild(el("div", "pair-status",
+            tr("pair.approve_loading", "Cargando la solicitud…")));
+          break;
+        case "open":
+          card_.appendChild(renderChallenge(action));
+          break;
+        case "approved":
+          card_.appendChild(resultLine("pair.approve_approved",
+            "«{label}» ya puede usar Brain.", "pair-approve-result-ok"));
+          card_.appendChild(done());
+          break;
+        case "wrong-code":
+          card_.appendChild(resultLine("pair.approve_wrong_code",
+            "Código incorrecto: ese código no coincide. La solicitud quedó " +
+            "anulada; empieza de nuevo en el otro dispositivo.", "pair-approve-result-bad"));
+          card_.appendChild(done());
+          break;
+        case "declined":
+          card_.appendChild(resultLine("pair.approve_declined",
+            "Listo. Ese dispositivo no entró.", "pair-approve-result-ok"));
+          card_.appendChild(done());
+          break;
+        case "gone":
+          card_.appendChild(resultLine("pair.approve_gone",
+            "Esta solicitud terminó (caducó o ya no existe). Empieza de " +
+            "nuevo en el otro dispositivo.", ""));
+          card_.appendChild(done());
+          break;
+        case "answered":
+          card_.appendChild(resultLine("pair.approve_answered",
+            "Esta solicitud ya fue respondida.", ""));
+          card_.appendChild(done());
+          break;
+        case "forbidden":
+          card_.appendChild(resultLine("pair.approve_forbidden",
+            "Este dispositivo no puede dejar entrar a otros (no está " +
+            "emparejado o su acceso caducó).", "pair-approve-result-bad"));
+          break;
+        case "error":
+          card_.appendChild(resultLine("pair.approve_error",
+            "No se pudo conectar con Brain. Inténtalo de nuevo.", ""));
+          card_.appendChild(action("pair-approve-retry",
+            tr("pair.approve_retry", "Inténtalo de nuevo"), retryApprove));
+          break;
+        default:  /* not-paired renders as a hint above; nothing else */
+          break;
+      }
+      return card_;
+    }
+
+    function renderChallenge(action) {
+      var open = el("div", "pair-approve-open");
+      open.appendChild(el("div", "pair-approve-title",
+        tr("pair.approve_title", "¿Dar acceso a este dispositivo?")));
+      open.appendChild(el("div", "pair-approve-asker",
+        approve.asker || tr("pair.approve_asker_unknown", "Un navegador que Brain no reconoce")));
+      open.appendChild(el("div", "pair-approve-route",
+        tr("pair.approve_route", "Pide desde {where}.")
+          .replace("{where}", routeWord(approve.networkClass))));
+      if (approve.claim && approve.claim !== "unknown") {
+        open.appendChild(el("div", "pair-approve-claim",
+          tr("pair.approve_claim",
+            "La puerta de entrada dice que vino de {where}. Brain no puede comprobarlo.")
+            .replace("{where}", claimWord(approve.claim))));
+      }
+      if (approve.caution) {
+        var banner = el("div", "pair-approve-caution",
+          tr("pair.approve_caution", "⚠ Esta solicitud puede venir de fuera de tu propia red."));
+        banner.setAttribute("role", "alert");
+        open.appendChild(banner);
+      }
+      open.appendChild(makeTimerNode((approve.deadlineAt - now()) / 1000));
+      var nameLabel = el("label", "pair-approve-name-label",
+        tr("pair.approve_name_label", "Nombre del dispositivo nuevo"));
+      var input = el("input", "pair-approve-label");
+      input.setAttribute("type", "text");
+      input.setAttribute("maxlength", String(LABEL_MAX));
+      input.setAttribute("autocomplete", "off");
+      input.value = approve.label;
+      var errorNode = null;
+      input.addEventListener("input", function () {
+        if (!approve) return;
+        approve.label = input.value;
+        if (approve.nameError) {
+          approve.nameError = "";
+          if (errorNode) errorNode.textContent = "";
+        }
+      });
+      nameLabel.appendChild(input);
+      open.appendChild(nameLabel);
+      if (approve.nameError) {
+        errorNode = el("div", "pair-approve-name-error pair-error", approve.nameError);
+        open.appendChild(errorNode);
+      }
+      open.appendChild(el("div", "pair-approve-pick",
+        tr("pair.approve_pick", "Toca el código que aparece en la otra pantalla.")));
+      open.appendChild(el("div", "pair-approve-note",
+        tr("pair.approve_only_yours", "Solo si empezaste esto en una pantalla que tienes delante.")));
+      var group = el("div", "pair-approve-choices");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", tr("pair.approve_codes_aria", "Códigos"));
+      approve.choices.forEach(function (code) {
+        group.appendChild(action("pair-approve-choice", code, function () {
+          answerApprove(code);
+        }));
+      });
+      open.appendChild(group);
+      open.appendChild(action("pair-approve-deny",
+        tr("pair.approve_deny", "No es mi dispositivo"), denyApprove));
+      if (approve.busy) {
+        approve.controls.forEach(function (button) { button.disabled = true; });
+      }
+      return open;
+    }
+
+    /* Leaving the page cancels an open request (S9 "cancel/close"). */
+    if (win && typeof win.addEventListener === "function") {
+      try { win.addEventListener("pagehide", onPageHide); } catch (err) { /* no lifecycle events */ }
+    }
+
     return {
       token: token,
       isPaired: isPaired,
@@ -523,7 +1332,14 @@
       pair: pair,
       revoke: revokeDevice,
       offer: offer,
-      render: render
+      render: render,
+      /* P132-58: the 1-of-3 pair-request / pair-approve flow. */
+      startRequest: startRequest,
+      cancelRequest: cancelRequest,
+      copyApprovalLink: copyApprovalLink,
+      answerApprove: answerApprove,
+      denyApprove: denyApprove,
+      retryApprove: retryApprove
     };
   }
 
@@ -534,7 +1350,8 @@
     EXPIRED_DETAIL: EXPIRED_DETAIL,
     REVOKED_DETAIL: REVOKED_DETAIL,
     PURGE_KEY: PURGE_KEY,
-    CACHE_PREFIX: CACHE_PREFIX
+    CACHE_PREFIX: CACHE_PREFIX,
+    PAIR_POLL_HEADER: PAIR_POLL_HEADER
   };
 
   if (typeof module !== "undefined" && module.exports) {

@@ -211,7 +211,10 @@ EXPECTED_DIGESTS = {
     # verified path autolinks in .ht-text/.gt-text/#screen-backlog-text/#mirror-screen.
     # P132-61: «No molestar» (snooze/DND) card CSS in index.html.
     # P132-26b: image/SVG preview CSS and #files-viewer-img-toggle button.
-    "/": "21c042dd0aecd19bb1cc2e703acea0018305470707a2406646101705853f80ac",
+    # P132-58: pair-request / pair-approve CSS in index.html (the asker
+    # card, the approver's 56px code choices, the caution banner); no new
+    # var(--panel-2) occurrence (static-css-pins keeps its count at 9).
+    "/": "0bfb5a53e4d171158e224ce80252e01b29ba33573bfd59458bc5e8656a65cfed",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -387,8 +390,10 @@ EXPECTED_DIGESTS = {
     # abort message; a refusal or drift keeps wizard_changed).
     # P132-61: push.snooze_* keys in both i18n catalogs.
     # P132-26b: files.img_* copy in both i18n catalogs.
-    "/i18n/en.js": "280269fcb90182a9c4855eabe8b489849266a0005f63d03162f0bcba61cd6364",
-    "/i18n/es.js": "81fafdccfd431b999f7b48ae5a94040645a885750553ef8ef98e16554fa07819",
+    # P132-58: pair.ask_* / pair.approve_* copy (the asker card and the
+    # approver's 1-of-3 challenge) in both i18n catalogs.
+    "/i18n/en.js": "45280e2555e7d089b8f045013a788f7b9e971bba1b77de30ac34ce1b729bdb02",
+    "/i18n/es.js": "4c371fdc03e1ef5385a2085d20a5c30d061877dabed0630b4b72f50d203d6ee4",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
@@ -416,7 +421,11 @@ EXPECTED_DIGESTS = {
     # PN-01 correction 2 (D2): pairing.js re-reveals the form on every
     # render while an offer is pending (a late boot /devices answer used
     # to rebuild the card and drop the focus off the code input).
-    "/pairing.js": "e3ae1c584ba282050c908eb953ccda7e39fa5d153094b9a54866e05dd6f9ec03",
+    # P132-58 re-pin: the 1-of-3 pair-request / pair-approve flow (the
+    # asker card with the poll secret in the x-brain-pair-poll header,
+    # the ?r= approver card with the 56px code choices). Zero new boot
+    # fetches: the approver view loads only when ?r= is present.
+    "/pairing.js": "4c997aea1ea721ccfd4053b993d69b75d09c006f6d741c1e25f45fbac6360dcc",
     "/stream-uplink.js": "b6219ada4a8f5753cdd3608b6e5733eba477f0027c79811b00914c85230f2324",
     "/stream-worklet.js": "af0ce65c1775eac8babad1c6727c345b30c59906581edd4f07d70ac8d2b61eec",
     "/tts-engine.js": "9af61a2bf9d708c552206d57bcba0bf0b730c4722c014f3c9ab807d890bd0aba",
