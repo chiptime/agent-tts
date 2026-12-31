@@ -71,7 +71,13 @@ function makeRequest() {
   const responder = { queue: [] };
   const request = (url, options) => {
     calls.push({ url, options: options || {} });
-    const next = responder.queue.shift() || { status: 200, json: {} };
+    /* P132-62b: refresh() and the subscribe/unsubscribe flows also read
+     * GET /push/subscriptions. These tests never speak about that list
+     * (push-subscriptions-ui.test.js does), so the read gets a fixed
+     * answer OFF the queue and the queued replies stay aligned. */
+    const next = url === "/push/subscriptions"
+      ? { status: 200, json: { subscriptions: [] } }
+      : (responder.queue.shift() || { status: 200, json: {} });
     return Promise.resolve({
       status: next.status,
       ok: next.status >= 200 && next.status < 300,
@@ -143,7 +149,7 @@ test("refresh restores an existing matching browser subscription after reopening
   await made.ui.refresh();
   assert.equal(made.ui.state().endpoint, SUBSCRIPTION.endpoint);
   assert.ok(findButton(made.doc.getElementById("push-box"), "push-test"));
-  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key", "/push/snooze", "/push/cache-watch"]);
+  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key", "/push/snooze", "/push/cache-watch", "/push/subscriptions"]);
 });
 
 test("refresh does not trust a subscription for another server key", async () => {
@@ -424,7 +430,7 @@ test("denied permission never mutates an existing subscription or the server", a
   assert.equal(made.registration.calls.getSubscription, 0);
   assert.equal(made.registration.calls.unsubscribe, 0);
   assert.equal(made.registration.calls.subscribe.length, 0);
-  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key", "/push/snooze", "/push/cache-watch"]);
+  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key", "/push/snooze", "/push/cache-watch", "/push/subscriptions"]);
 });
 
 /* ---- PN-08 S3: per-kind switches ----
@@ -672,7 +678,7 @@ test("snooze card renders 3 presets when unmuted and fetches /push/snooze", asyn
     ["30m", "1h", "4h"]
   );
   assert.equal(findByClass(root, "push-snooze-resume").length, 0);
-  assert.deepEqual(made.http.calls.map((c) => c.url), ["/push/key", "/push/snooze", "/push/cache-watch"]);
+  assert.deepEqual(made.http.calls.map((c) => c.url), ["/push/key", "/push/snooze", "/push/cache-watch", "/push/subscriptions"]);
 });
 
 test("snooze preset posts until = now + durationMs and shows role=status + Reanudar", async () => {

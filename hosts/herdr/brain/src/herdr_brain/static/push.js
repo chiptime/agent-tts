@@ -13,7 +13,9 @@
  * showToast, storage) injected so the node --test suite drives it with
  * a fake DOM. UI copy matches the PWA's Spanish; text nodes only. PN-08
  * adds the per-kind mute switches (localStorage + a push-prefs message
- * to the credential-free worker). */(function (global) {
+ * to the credential-free worker). P132-62b adds the read-only list of
+ * the server's active subscriptions (GET /push/subscriptions, read on
+ * the refresh seam only and after a subscribe/unsubscribe). */(function (global) {
   "use strict";
 
   function createPushUI(options) {
@@ -138,10 +140,16 @@
       busy: false,
       snooze: { muted: false, mutedUntilMs: null, busy: false, error: null, loaded: false },
       cacheWatch: { panes: [], globalEnabled: false, busy: false, error: null, loaded: false },
+      /* P132-62b: the server's active subscriptions (GET /push/subscriptions),
+       * a read-only projection — never the endpoint path/token or keys.
+       * `loaded` gates the empty state: nothing claims "nothing subscribed"
+       * until a read actually came back. */
+      subscriptions: { rows: [], loaded: false, error: null },
     };
     var subscriptionRevision = 0;
     var snoozeRevision = 0;
     var watchRevision = 0;
+    var subsRevision = 0;
     var onCacheWatchChange = typeof options.onCacheWatchChange === "function"
       ? options.onCacheWatchChange
       : null;
@@ -243,8 +251,79 @@
       root.appendChild(row);
 
       renderPrefs(root);
+      renderSubscriptions(root);
       renderSnooze(root);
       renderCacheWatch(root);
+    }
+
+    /* ---- P132-62b: the active push subscriptions (read-only) ----
+     *
+     * GET /push/subscriptions is device-gated and returns the server's
+     * ALLOWLIST projection per row (project_subscription in server.py):
+     * id, endpoint_host, device, created_at, last_status, last_at,
+     * failures. The client re-allowlists the four it paints — a row
+     * carrying anything else (an endpoint path, a key, a bearer) is
+     * never rendered, whatever the server sent. */
+
+    var SUBSCRIPTION_STATUSES = ["ok", "failing", "unconfirmed"];
+
+    function parseSubscriptionsBody(body) {
+      if (!body || typeof body !== "object" || !Array.isArray(body.subscriptions)) return null;
+      var rows = [];
+      for (var i = 0; i < body.subscriptions.length; i++) {
+        var row = body.subscriptions[i];
+        if (!row || typeof row !== "object") continue;
+        var status = typeof row.last_status === "string" && row.last_status
+          ? row.last_status
+          : "unknown";
+        if (SUBSCRIPTION_STATUSES.indexOf(status) < 0) status = "unknown";
+        rows.push({
+          device: typeof row.device === "string" ? row.device : "",
+          endpoint_host: typeof row.endpoint_host === "string" ? row.endpoint_host : "",
+          last_status: status
+        });
+      }
+      return { rows: rows };
+    }
+
+    function renderSubscriptions(root) {
+      var section = el("div", "push-subs");
+      section.appendChild(el("div", "push-subs-title", tr("push.subs_title", "Suscripciones push activas")));
+
+      if (state.subscriptions.error) {
+        var errNode = el("div", "push-subs-error", state.subscriptions.error);
+        errNode.setAttribute("role", "alert");
+        section.appendChild(errNode);
+      } else if (!state.subscriptions.loaded) {
+        /* Not read yet: say nothing — never the empty state before a load. */
+      } else if (state.subscriptions.rows.length === 0) {
+        section.appendChild(el("div", "push-subs-empty", tr("push.subs_empty", "Ningún dispositivo suscrito")));
+      } else {
+        var list = el("ul", "push-subs-list");
+        state.subscriptions.rows.forEach(function (row) {
+          var item = el("li", "push-subs-row");
+          var device = row.device
+            ? row.device
+            : tr("push.subs_unknown_device", "Dispositivo sin nombre");
+          item.appendChild(el("span", "push-subs-device", device));
+          item.appendChild(el(
+            "span",
+            "push-subs-host",
+            row.endpoint_host || tr("push.subs_unknown_host", "host desconocido")
+          ));
+          var status = el(
+            "span",
+            "push-subs-status push-subs-status-" + row.last_status,
+            tr("push.subs_status_" + row.last_status, row.last_status)
+          );
+          status.setAttribute("data-status", row.last_status);
+          item.appendChild(status);
+          list.appendChild(item);
+        });
+        section.appendChild(list);
+      }
+
+      root.appendChild(section);
     }
 
     function parseCacheWatchBody(body) {
@@ -601,6 +680,51 @@
         });
     }
 
+    /* P132-62b: read the server's active subscriptions. Called from
+     * refresh() (the Ajustes-open seam — never at boot) and after every
+     * subscribe/unsubscribe attempt, so the list always shows the
+     * server's truth after a mutation. A failed read is an inline
+     * error, never an empty list that would read as "nothing
+     * subscribed"; a payload without a `subscriptions` array is
+     * treated the same way. */
+    function refreshSubscriptions() {
+      var revision = ++subsRevision;
+      return request("/push/subscriptions", { cache: "no-store" })
+        .then(function (resp) {
+          if (!resp.ok) {
+            return resp.json().then(
+              function (body) {
+                var detail = body && typeof body.detail === "string"
+                  ? body.detail
+                  : ("error " + resp.status);
+                throw new Error(detail);
+              },
+              function () { throw new Error("error " + resp.status); }
+            );
+          }
+          return resp.json().then(parseSubscriptionsBody, function () { return null; });
+        })
+        .then(function (parsed) {
+          if (revision !== subsRevision) return state.subscriptions;
+          if (!parsed) throw new Error(tr("push.subs_invalid", "respuesta no válida"));
+          state.subscriptions.rows = parsed.rows;
+          state.subscriptions.loaded = true;
+          state.subscriptions.error = null;
+          render();
+          return state.subscriptions;
+        })
+        .catch(function (err) {
+          if (revision !== subsRevision) return state.subscriptions;
+          var detail = err && err.message
+            ? err.message
+            : tr("push.subs_network_error", "sin conexión");
+          state.subscriptions.error = tr("push.subs_load_failed", "No se pudo cargar las suscripciones push: {error}")
+            .replace("{error}", detail);
+          render();
+          return state.subscriptions;
+        });
+    }
+
     function refresh() {
       var revision = ++subscriptionRevision;
       return request("/push/key", { cache: "no-store" })
@@ -618,6 +742,7 @@
           if (!info.enabled) return state;
           var snoozePromise = refreshSnooze();
           var watchPromise = refreshCacheWatch();
+          var subsPromise = refreshSubscriptions();
           var subPromise;
           if (!info.publicKey || !getRegistration || state.busy ||
               notificationPermission() !== "granted") {
@@ -635,7 +760,7 @@
               return state;
             });
           }
-          return Promise.all([snoozePromise, watchPromise, subPromise]).then(function () { return state; });
+          return Promise.all([snoozePromise, watchPromise, subsPromise, subPromise]).then(function () { return state; });
         })
         .catch(function () { return null; });
     }
@@ -669,6 +794,10 @@
       state.busy = true;
       button.disabled = true;
       var replaces = state.endpoint || null;
+      /* P132-62b: the subscriptions list re-reads only after a mutation
+       * was actually attempted — a denied permission never reaches the
+       * server, so it costs no extra read. */
+      var mutationAttempted = false;
       return Promise.resolve(requestPermission())
         .then(function (permission) {
           if (permission !== "granted") {
@@ -698,6 +827,7 @@
           });
         })
         .then(function (subscription) {
+          mutationAttempted = true;
           return subscribeOnServer(subscription, replaces).then(function (outcome) {
             if (outcome !== "ok") throw new Error(String(outcome));
             state.endpoint = subscription.endpoint;
@@ -714,7 +844,9 @@
         .then(function (outcome) {
           state.busy = false;
           render();
-          return outcome;
+          /* P132-62b: the subscribe mutation changed the server's list. */
+          if (!mutationAttempted) return outcome;
+          return refreshSubscriptions().then(function () { return outcome; });
         });
     }
 
@@ -724,6 +856,7 @@
       state.busy = true;
       button.disabled = true;
       var endpoint = state.endpoint;
+      var mutationAttempted = false;
       return getRegistration()
         .then(function (registration) {
           return registration && registration.pushManager
@@ -733,6 +866,7 @@
         .then(function (subscription) {
           /* Server first: if the browser half fails, the server stops
            * sending and the next Activar re-subscribes cleanly. */
+          mutationAttempted = true;
           return request("/push/unsubscribe", {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -754,7 +888,10 @@
         .then(function (outcome) {
           state.busy = false;
           render();
-          return outcome;
+          /* P132-62b: the unsubscribe may have landed server-side even
+           * when the browser half failed — re-read the server's list. */
+          if (!mutationAttempted) return outcome;
+          return refreshSubscriptions().then(function () { return outcome; });
         });
     }
 
@@ -800,6 +937,7 @@
       refreshCacheWatch: refreshCacheWatch,
       setCacheWatch: setCacheWatch,
       isPaneWatched: isPaneWatched,
+      refreshSubscriptions: refreshSubscriptions,
       enable: enablePush,
       disable: disablePush,
       sendTest: sendTest,

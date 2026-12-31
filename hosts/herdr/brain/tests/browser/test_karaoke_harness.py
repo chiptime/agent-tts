@@ -217,7 +217,9 @@ EXPECTED_DIGESTS = {
     # P132-27/28: #files-diff-split-toggle in the diff head (hidden below
     # 1280px), the .diff-pair / .diff-half side-by-side grid CSS; still no
     # new var(--panel-2) occurrence.
-    "/": "7cedd7df00f91b7970897bc908fd6406b0cb895ce57502712a47627993ecd2cf",
+    # P132-62b: .push-subs (the active subscriptions list in #push-box);
+    # "/", "/push.js" and both i18n re-pinned; still no new var(--panel-2).
+    "/": "059dde5b881fbc7b706f7688b176c6afe57ec88f2811064acb5b9bc60ada8012",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -330,7 +332,7 @@ EXPECTED_DIGESTS = {
     "/call-engine.js": "3a4f1b92ed67f3cc3f5fef3083df4e21cd2abbb4abbcaa53aefbca8a09fae3a3",
     "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
     # P132-61: server-backed «No molestar» (snooze/DND) card in push.js.
-    "/push.js": "8c26a32241cd01242b3234f2494fd7ccc239ba84694e1ad1c8245770b95ac702",
+    "/push.js": "ee19570a67a6afa75b065779b8461c4ca9ccb87731d759dbc286cbc02b1c0b62",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
     # dialogs.js re-pinned for the parity-f7d follow-up: MODEL_SWITCH_COMMANDS
     # gains pi (/switch, omp's own box on the same TUI) and opencode +
@@ -402,8 +404,8 @@ EXPECTED_DIGESTS = {
     # approver's 1-of-3 challenge) in both i18n catalogs.
     # P132-27: files.diff_split / files.diff_split_title (the side-by-side
     # diff toggle) in both i18n catalogs.
-    "/i18n/en.js": "e4a6edffb25986fc63b003b9d3cc05d6bde04a3e4bcf9d68b6fec33aed407aec",
-    "/i18n/es.js": "82d5328798fdf251f46b4e00e7a190be7b2acf30c2eb9e630edb8e031027ee96",
+    "/i18n/en.js": "78e9b56cf1bc5291bb2e0e984333adbc65bf8cd7197dbb6174c300e8fdb5f3e6",
+    "/i18n/es.js": "b1b80c16f865fc84c668bdffd96573ffc97c7ed4bf025edc3c7173daac4b3ae6",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
