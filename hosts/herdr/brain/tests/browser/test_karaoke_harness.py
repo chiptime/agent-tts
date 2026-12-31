@@ -217,9 +217,11 @@ EXPECTED_DIGESTS = {
     # P132-27/28: #files-diff-split-toggle in the diff head (hidden below
     # 1280px), the .diff-pair / .diff-half side-by-side grid CSS; still no
     # new var(--panel-2) occurrence.
-    # P132-62b: .push-subs (the active subscriptions list in #push-box);
-    # "/", "/push.js" and both i18n re-pinned; still no new var(--panel-2).
-    "/": "059dde5b881fbc7b706f7688b176c6afe57ec88f2811064acb5b9bc60ada8012",
+    # P132-62b/66b: .push-subs (the active subscriptions list in #push-box)
+    # and the hook-permission card's <pre>, per-option buttons and note;
+    # "/", "/app.js", "/push.js" and both i18n re-pinned; still no new
+    # var(--panel-2) occurrence.
+    "/": "dca742664bee9279f6311b9345424bd44332e76f365689875440635d9eeef63c",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -310,7 +312,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "f543fffdbd6dd68297f9de24a9c637731d86cb857f6311dd14afc3c9ea45ccd0",
+    "/app.js": "b1b52acf3ce1f459e7266d6523c72264da21cc11899701aeaefca7ec43e99eac",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -404,8 +406,8 @@ EXPECTED_DIGESTS = {
     # approver's 1-of-3 challenge) in both i18n catalogs.
     # P132-27: files.diff_split / files.diff_split_title (the side-by-side
     # diff toggle) in both i18n catalogs.
-    "/i18n/en.js": "78e9b56cf1bc5291bb2e0e984333adbc65bf8cd7197dbb6174c300e8fdb5f3e6",
-    "/i18n/es.js": "b1b80c16f865fc84c668bdffd96573ffc97c7ed4bf025edc3c7173daac4b3ae6",
+    "/i18n/en.js": "9a944beb9374dea9c84e0058b34a195e9a7dcef8b60a420250670e34af0c69ea",
+    "/i18n/es.js": "657c06107ec527fd5b0165de58c7c529f5b5893816bb7e3b0c6dd8668fee0056",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)

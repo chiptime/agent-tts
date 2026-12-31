@@ -1589,6 +1589,33 @@
     }
     #hp-deny { color: var(--danger); }
     #hook-permission button:disabled { opacity: 0.55; }
+    /* P132-66b: the real (server-masked) input, the per-option buttons
+     * and the status note. Defined tokens only — never --panel-2. */
+    #hook-permission-input {
+      margin: 0 0 8px; padding: 6px 8px;
+      max-height: 10em; overflow: auto;
+      white-space: pre-wrap; word-break: break-all;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: var(--fs-xs); line-height: 1.35;
+      color: var(--text); background: var(--panel);
+      border: 1px solid var(--line); border-radius: 6px;
+    }
+    #hook-permission-more { margin: -4px 0 8px; color: var(--muted); font-size: var(--fs-xs); }
+    #hook-permission-options { display: flex; flex-direction: column; gap: 6px; }
+    .hp-option {
+      display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+      width: 100%; min-height: 44px; padding: 8px 12px; text-align: left;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--chip-bg); color: var(--text);
+      font-size: var(--fs-sm); cursor: pointer;
+    }
+    .hp-option[data-decision="deny"] { color: var(--danger); }
+    .hp-option-desc { font-size: var(--fs-xs); color: var(--muted); }
+    .hp-option:disabled { cursor: not-allowed; }
+    #hook-permission-option-hint { margin-top: 6px; color: var(--muted); font-size: var(--fs-xs); }
+    #hook-permission-note { margin-top: 8px; font-size: var(--fs-xs); color: var(--text); }
+    #hook-permission-note.hp-note-warn { color: var(--warn); font-weight: 600; }
+    #hook-permission-note.hp-note-error { color: var(--danger); }
     .dlg-q { font-weight: 700; margin: 2px 0 6px; font-size: 15.5px; white-space: normal; }
     .dlg-detail { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: var(--accent); background: var(--hover); padding: 4px 8px; border-radius: 4px; margin: 4px 0 8px; word-break: break-all; }
     .dlg-opt { margin: 6px 0; padding: 4px 6px; border-radius: 6px; transition: background 0.12s ease; white-space: normal; }
@@ -4803,6 +4830,41 @@
     }
     .push-watch-remove:disabled { opacity: 0.55; }
     .push-watch-error { font-size: 12px; color: var(--danger); }
+    /* P132-62b: the server's active push subscriptions (read-only) inside
+     * #push-box. One row per device: label, endpoint host, delivery
+     * state. Defined tokens only — never --panel-2. */
+    .push-subs {
+      margin-top: 6px; padding-top: 8px;
+      border-top: 1px solid var(--line);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .push-subs-title { font-size: 12px; font-weight: 700; color: var(--text); }
+    .push-subs-empty { font-size: 12px; color: var(--muted); }
+    .push-subs-error { font-size: 12px; color: var(--danger); }
+    .push-subs-list {
+      list-style: none; margin: 0; padding: 0;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .push-subs-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: "device status" "host status";
+      align-items: center; column-gap: 8px; row-gap: 2px;
+    }
+    .push-subs-device {
+      grid-area: device; font-size: 13px; color: var(--text);
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .push-subs-host {
+      grid-area: host; font-size: 12px; color: var(--muted);
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .push-subs-status {
+      grid-area: status; font-size: 12px; font-weight: 600; color: var(--muted);
+      white-space: nowrap;
+    }
+    .push-subs-status-ok { color: var(--accent); }
+    .push-subs-status-failing { color: var(--danger); }
 
     /* Status cards (POST-08): Cuotas de IA + Carga del host ride the
      * pairing/push card language inside the Ajustes sheet. Bars are
@@ -6334,14 +6396,22 @@
     </div>
     <!-- Held Claude hook permissions (f7e S3): a Claude pane blocked on
          its PreToolUse hook. Global — not tied to the viewed pane — so
-         it sits above the pane permission box and polls on the 5s beat. -->
+         it sits above the pane permission box and polls on the 5s beat.
+         P132-66b: the real (server-masked) input in a <pre>, one button
+         per declared option, a status note for the tap-guard / a failed
+         answer. app.js writes every dynamic string with textContent. -->
     <div id="hook-permission" class="hidden">
       <div id="hook-permission-title" data-i18n="holdpermission.title">Permiso de Claude pendiente</div>
       <div id="hook-permission-what"></div>
-      <div class="pp-actions">
+      <pre id="hook-permission-input" class="hidden"></pre>
+      <div id="hook-permission-more" class="hidden"></div>
+      <div id="hook-permission-options"></div>
+      <div id="hook-permission-option-hint" class="hidden"></div>
+      <div class="pp-actions" id="hook-permission-binary">
         <button id="hp-allow" type="button" data-i18n="holdpermission.allow">Permitir</button>
         <button id="hp-deny" type="button" data-i18n="holdpermission.deny">Denegar</button>
       </div>
+      <div id="hook-permission-note" class="hidden" role="status"></div>
     </div>
     <button id="cockpit-fullscreen-exit" type="button" class="cockpit-fullscreen-exit hidden" title="Salir de pantalla completa" data-i18n="tabs.exit_fullscreen" data-i18n-title="tabs.exit_fullscreen_title">✕ Salir</button>
     <div id="agent-tabs" class="agent-tabs" role="tablist" aria-label="Vistas del agente" data-i18n-aria-label="tabs.aria">
