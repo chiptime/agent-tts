@@ -32,7 +32,7 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, List, Literal, Optional
-from urllib.parse import parse_qs, unquote_plus
+from urllib.parse import parse_qs, unquote_plus, urlsplit
 
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, HTTPException, Path as PathParam, Query, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -1153,6 +1153,74 @@ class PushUnsubscribeRequest(BaseModel):
     """POST /push/unsubscribe body: the endpoint being dropped."""
 
     endpoint: str = Field(min_length=1, max_length=2048)
+
+
+# -- P132-62a: the secret-free projection of the push subscriptions ---------
+#
+# ``GET /push/subscriptions`` lists what ``SubscriptionStore.list()``
+# holds through an ALLOWLIST, never ``asdict(record)``: the endpoint's
+# path and token, both delivery keys and the device bearer stay home.
+# The id is a one-way fingerprint (a stable per-row key with zero
+# endpoint bytes); ``endpoint_host`` is the parsed hostname only — no
+# userinfo, port, path or query.
+
+#: Hex digits of the endpoint's SHA-256 fingerprint kept as the row id.
+_SUBSCRIPTION_ID_HEX = 16
+
+
+def _subscription_status(failures: int, last_success: float) -> str:
+    """The delivery state the store's own counters prove.
+
+    The store keeps no last HTTP status: it counts consecutive non-gone
+    failures and stamps the last success (``record_result``). ``ok`` =
+    delivered, no failure since; ``failing`` = the last send(s) failed
+    (the endpoint is still registered — a 404/410 prunes it instead);
+    ``unconfirmed`` = subscribed, never delivered to.
+    """
+    if failures > 0:
+        return "failing"
+    if last_success > 0:
+        return "ok"
+    return "unconfirmed"
+
+
+def _endpoint_host(endpoint: str) -> str:
+    """The endpoint's hostname only; ``""`` when it will not parse."""
+    try:
+        return urlsplit(endpoint).hostname or ""
+    except ValueError:  # a malformed IPv6 literal, an unmatched "["
+        return ""
+
+
+def project_subscription(record) -> dict:
+    """One ``Subscription`` as the safe row — the allowlist IS the contract."""
+    endpoint = str(record.endpoint or "")
+    failures = int(record.failures or 0)
+    last_success = float(record.last_success or 0.0)
+    return {
+        "id": hashlib.sha256(
+            endpoint.encode("utf-8", "surrogatepass")
+        ).hexdigest()[:_SUBSCRIPTION_ID_HEX],
+        "endpoint_host": _endpoint_host(endpoint),
+        "device": str(record.device or ""),
+        "created_at": float(record.created_at or 0.0),
+        "last_status": _subscription_status(failures, last_success),
+        "last_at": last_success,
+        "failures": failures,
+    }
+
+
+def _push_subscription_rows(push: WebPushService) -> List:
+    """The store rows behind the push facade, oldest first.
+
+    ``SubscriptionStore.list()`` is the one reader of the subscriptions
+    file; the facade only publishes endpoints (``subscriptions()``), so
+    the read reaches the store it owns. In-memory: the file is parsed
+    once at construction, so this performs no disk I/O (the route still
+    offloads it — C8 — should that ever change). Raises ``StoreError``
+    on a corrupt store, like every other listing.
+    """
+    return push._store.list()
 
 
 class MsgSendRequest(BaseModel):
@@ -6755,6 +6823,31 @@ def create_app(
                 status_code=500,
                 detail="No se pudo guardar la lista de vigilancia de caché.",
             ) from None
+
+    @app.get("/push/subscriptions")
+    async def push_subscriptions_list() -> dict:
+        """The active push subscriptions as a safe projection (P132-62a).
+
+        Device-gated read (never exempt in ``access.py``): 403 unpaired
+        once pairing is enforced. Each row is the ALLOWLIST of
+        ``project_subscription`` — endpoint hostname, device label, age
+        and delivery state — never the endpoint path/token, the delivery
+        keys or any bearer. The store read runs off the event loop
+        (``asyncio.to_thread``, C8); a corrupt store is a loud 500, never
+        an empty list that would read as "nothing subscribed".
+        """
+        push = _push_or_503()
+        try:
+            records = await asyncio.to_thread(_push_subscription_rows, push)
+        except PushStoreError:
+            logger.error("push subscriptions list refused: store error")
+            raise HTTPException(
+                status_code=500,
+                detail="El almacén de suscripciones push está dañado.",
+            ) from None
+        return {
+            "subscriptions": [project_subscription(record) for record in records]
+        }
 
     # -- Brain messages, operator half (S13) --------------------------------
 

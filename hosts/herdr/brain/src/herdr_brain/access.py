@@ -265,7 +265,9 @@ _WRITE_RULES = (
     # S5 web push: subscribing/unsubscribing changes which phones the
     # brain may wake, a transport test IS a delivery, and snooze /
     # cache-watch mutate persisted push state — all behind Origin +
-    # device pairing and the audit log.
+    # device pairing and the audit log. GET /push/subscriptions (P132-62a)
+    # is NOT here: it only reads, so it stays a device-gated read like
+    # the snooze/cache-watch GETs (never exempt; unpaired → 403).
     ("POST", re.compile(r"^/push/(subscribe|unsubscribe|test|snooze|cache-watch)$")),
     # S13 operator messages: the send types into a real pane (through
     # the walky delivery gate). The inbox read stays a read.
