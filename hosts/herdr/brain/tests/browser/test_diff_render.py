@@ -124,14 +124,18 @@ def per_file_answers(**overrides):
 
     return handler
 
-
-def open_changes(h, handler, *, wait=True):
+def open_changes(h, handler, *, wait=True, viewport=VIEWPORT_PHONE, init_script=None):
     """Boot the app, open the Ficheros tab and tap «⎇ Cambios».
 
     ``handler(query)`` answers every /workspace/changes request with a
     payload dict (HTTP 200) or an ``Http``. Returns (page, diff_urls):
     diff_urls holds every request URL in order, fulfilled or not.
+    ``viewport`` is applied after boot (the harness boots at Playwright's
+    default size); ``init_script`` runs before every navigation of the
+    page, so a suite can seed localStorage before the app reads it
+    (P132-27 seeds the split preference this way).
     """
+
     h.respond("/herd", HERD)
     h.respond("/view", VIEW, query=("pane_id",))
     h.respond("/pane/permission", {"pending": None}, query=("pane_id",))
@@ -159,8 +163,10 @@ def open_changes(h, handler, *, wait=True):
             route.fulfill(status=200, json=answer)
 
     h.page.route(re.compile(r"/workspace/changes"), _route_changes)
+    if init_script:
+        h.page.add_init_script(init_script)
     page = h.load().page
-    page.set_viewport_size(VIEWPORT_PHONE)
+    page.set_viewport_size(viewport)
     # Zero boot-time diff fetches: nothing asked for a diff yet.
     assert diff_urls == []
     page.locator("#tab-files").click()

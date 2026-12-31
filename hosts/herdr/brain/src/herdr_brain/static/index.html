@@ -3183,6 +3183,35 @@
       overflow-wrap: anywhere;
       font-variant-ligatures: none;
     }
+    /* P132-27: the split/unified toggle rides the diff head's existing
+     * 44px button floor and only exists on wide viewports — below
+     * 1280px the diff is always one unified block. */
+    @media (max-width: 1279px) {
+      #files-diff-split-toggle { display: none; }
+    }
+    /* P132-27: side-by-side pairs — one two-track grid per row, so the
+     * old and new halves share top and height (a del/add pair lines up
+     * even when one side wraps) and the right half's 1px border is the
+     * center divider, at the same x on every pair. The halves reuse the
+     * unified row's gutter, sign and code cells; the painter only emits
+     * pairs at >= 1280px with the split preference on. */
+    .diff-pair {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      padding: 1px 6px;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    .diff-half {
+      display: flex;
+      align-items: flex-start;
+      min-width: 0;
+    }
+    .diff-half-old { padding-right: 8px; }
+    .diff-half-new {
+      padding-left: 8px;
+      border-left: 1px solid var(--line);
+    }
     .diff-badge {
       display: inline-block;
       font-size: 10px;
@@ -6389,6 +6418,7 @@
         <div class="files-viewer-head">
           <span id="files-diff-title" data-i18n="files.diff_title">Cambios sin confirmar</span>
           <span id="files-diff-summary" class="files-meta"></span>
+          <button id="files-diff-split-toggle" type="button" class="files-tool-btn" aria-pressed="false" title="Alternar diff en dos columnas" aria-label="Diff en dos columnas" data-i18n-title="files.diff_split_title" data-i18n-aria-label="files.diff_split">◫</button>
           <button id="files-diff-fullscreen" type="button" class="files-tool-btn" title="Pantalla completa" aria-label="Pantalla completa" data-i18n-title="tabs.fullscreen" data-i18n-aria-label="tabs.fullscreen">⛶</button>
           <button id="files-diff-close" type="button" aria-label="Cerrar cambios" data-i18n-aria-label="files.close">✕</button>
         </div>
