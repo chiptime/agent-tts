@@ -102,14 +102,15 @@ def test_pair_prints_the_deep_link_and_a_qr_of_it_when_a_remote_url_is_configure
     minted = lines[0]
     assert len(minted) == 8 and minted != CODE  # the code is still line 0
     link = URL + "?pair=" + minted
-    assert f"Pairing link: {link}" in lines
+    assert f"  Pairing link: {link}" in lines
     # Every pre-existing line is still there, byte for byte.
     assert any(line.startswith("  single-use · expires ") for line in lines)
     assert "  Open herdr-brain on the phone, go to Ajustes, and enter this code there." in lines
     assert "  Shown once — only its hash is stored, and the server picks it up without a restart." in lines
     # The QR carries exactly the deep link and nothing else.
-    qr = out.split("\n\n", 1)[1].rstrip("\n")
-    assert set(qr) <= {"\u2580", "\u2584", "\u2588", " ", "\n"}
+    after_link = out.split("  Pairing link: ", 1)[1].split("\n", 1)[1]
+    qr = after_link.split("  Scan it on the phone", 1)[0].rstrip("\n")
+    assert qr and set(qr) <= {"\u2580", "\u2584", "\u2588", " ", "\n"}
     matrix = parse_rendered(qr, 2 * len(qr.split("\n")) - 9)
     assert decode_qr(matrix) == link
 
@@ -144,7 +145,7 @@ def test_the_persisted_config_env_remote_url_is_honoured(capsys, monkeypatch, tm
         "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
     })
     minted = out.splitlines()[0]
-    assert f"Pairing link: {URL}?pair={minted}" in out.splitlines()
+    assert f"  Pairing link: {URL}?pair={minted}" in out.splitlines()
 
 
 def test_an_url_too_long_for_a_qr_still_prints_a_copyable_link(capsys, monkeypatch, tmp_path):
@@ -155,7 +156,7 @@ def test_an_url_too_long_for_a_qr_still_prints_a_copyable_link(capsys, monkeypat
         "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
     })
     minted = out.splitlines()[0]
-    assert f"Pairing link: {long_url}?pair={minted}" in out.splitlines()
+    assert f"  Pairing link: {long_url}?pair={minted}" in out.splitlines()
     assert "\u2588" not in out
     assert "copy the link" in out
 
@@ -188,7 +189,7 @@ def test_cmd_pair_accepts_an_explicit_environ(capsys, monkeypatch, tmp_path):
     )
     assert rc == 0
     out = capsys.readouterr().out
-    assert f"Pairing link: {URL}?pair=" in out
+    assert f"  Pairing link: {URL}?pair=" in out
 
 
 class _Args:

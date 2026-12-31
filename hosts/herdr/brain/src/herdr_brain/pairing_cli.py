@@ -34,10 +34,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
 from typing import Optional, Sequence
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .config import load_settings
 from .pairing import (
@@ -88,7 +90,56 @@ def _read_registry(state_dir: Path) -> dict:
 # ── pair ─────────────────────────────────────────────────────────────────────
 
 
-def cmd_pair(args, state_dir: Optional[Path] = None) -> int:
+def pair_deep_link(url: Optional[str], code: Optional[str]) -> str:
+    """The QR pairing deep link (P132-59): ``<url>?pair=<code>``.
+
+    The PWA, opened unpaired on this link, reveals the pairing form with
+    the code pre-filled and focused, and forgets the parameter from the
+    address bar at once. The URL is kept as given — its existing query
+    parameters survive in order (``…?v=7`` → ``…?v=7&pair=<code>``), a
+    ``pair`` value already present is REPLACED (never doubled), and the
+    hash fragment stays last. An empty URL or code yields ``""``: there
+    is nothing to open. The code rides as one encoded query value.
+    """
+    url = (url or "").strip() if isinstance(url, str) else ""
+    code = (code or "").strip() if isinstance(code, str) else ""
+    if not url or not code:
+        return ""
+    parts = urlsplit(url)
+    kept = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
+            if key != "pair"]
+    kept.append(("pair", code))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept), parts.fragment))
+
+
+def _print_deep_link(link: str) -> None:
+    """The deep link as a copyable line plus a QR of exactly that link
+    (the same terminal encoder ``herdr-brain qr`` uses). A link no
+    symbol holds still prints the line — the operator copies it."""
+    from .ops_qr import encode_matrix, render_terminal
+
+    print("")
+    print(f"  Pairing link: {link}")
+    try:
+        qr = render_terminal(encode_matrix(link), colors=sys.stdout.isatty())
+    except ValueError as exc:  # the encoder's one refusal: no symbol holds it
+        print(f"  (no QR: {exc} — copy the link instead)")
+        return
+    print(qr)
+    print("  Scan it on the phone: the code is pre-filled and the address bar forgets it.")
+
+
+def _remote_url(environ: dict) -> str:
+    """The PWA's public URL for the deep link, resolved exactly as
+    ``herdr-brain qr`` resolves it from the environment and the
+    persisted ``config.env`` — and NO further: the pair verb never runs
+    the tailscale binary (the front-door record's rule, PN-16 S2)."""
+    from .ops_cli import _remote_url as resolve_remote_url
+
+    return resolve_remote_url(environ, probe_tailscale=False)
+
+
+def cmd_pair(args, state_dir: Optional[Path] = None, environ: Optional[dict] = None) -> int:
     # An EXPLICIT label that cannot be pinned is an error, not a silent
     # fall-back to the phone's label (T4 B4): the operator asked for a
     # revoke handle and must hear that it cannot be minted — validated
@@ -148,6 +199,14 @@ def cmd_pair(args, state_dir: Optional[Path] = None) -> int:
     print("  Shown once — only its hash is stored, and the server picks it up without a restart.")
     if replaced:
         print("  A code from an earlier `herdr-brain pair` was still pending; it is now dead.")
+    # P132-59: the deep link, only when a remote URL is configured —
+    # without one the output above is exactly what it always was. The
+    # link carries the code the operator is already reading off this
+    # terminal (never a token), and nothing about it is persisted.
+    environ = os.environ if environ is None else environ
+    link = pair_deep_link(_remote_url(environ), code)
+    if link:
+        _print_deep_link(link)
     return EXIT_OK
 
 
@@ -401,7 +460,11 @@ def _resolve_state_dir(state_dir: Optional[Path]) -> Path:
     return Path(state_dir)
 
 
-def main(argv: Optional[Sequence[str]] = None, state_dir: Optional[Path] = None) -> int:
+def main(
+    argv: Optional[Sequence[str]] = None,
+    state_dir: Optional[Path] = None,
+    environ: Optional[dict] = None,
+) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m herdr_brain.pairing_cli",
         description="Device pairing for herdr-brain (mint codes, list and revoke devices).",
@@ -452,7 +515,7 @@ def main(argv: Optional[Sequence[str]] = None, state_dir: Optional[Path] = None)
     args = parser.parse_args(argv)
 
     if args.verb == "pair":
-        return cmd_pair(args, state_dir)
+        return cmd_pair(args, state_dir, environ)
     if args.verb == "devices":
         if args.subverb == "list":
             return cmd_devices_list(args, state_dir)
