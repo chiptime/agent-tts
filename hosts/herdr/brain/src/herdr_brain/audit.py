@@ -111,6 +111,12 @@ METADATA_KEYS = frozenset({
     # P132-57 pair-request events: closed enum
     # (loopback/lan/tailnet/internet/unknown), never raw IP or UA.
     "network_class",
+    # P132-38 added-launcher events: ``entry_id`` is the store's minted
+    # opaque id (only after it matched the minted shape), and
+    # ``label_len`` the label's LENGTH — the label text, the option values
+    # and the argv never enter a line.
+    "entry_id",
+    "label_len",
 })
 
 # A constant, never "⟨n chars⟩". An exact length is itself content — a
