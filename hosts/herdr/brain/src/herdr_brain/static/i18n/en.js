@@ -358,6 +358,8 @@
     "tabs.fullscreen": "Full screen",
     "tabs.exit_fullscreen": "✕ Exit",
     "tabs.exit_fullscreen_title": "Exit full screen (Esc)",
+    "tabs.split": "Split view",
+    "tabs.split_title": "Toggle split view",
 
     /* ---- workspace files (W3-P2) ---- */
     "files.refresh": "↻ Refresh",

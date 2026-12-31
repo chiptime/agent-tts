@@ -211,7 +211,7 @@ EXPECTED_DIGESTS = {
     # verified path autolinks in .ht-text/.gt-text/#screen-backlog-text/#mirror-screen.
     # P132-61: «No molestar» (snooze/DND) card CSS in index.html.
     # P132-26b: image/SVG preview CSS and #files-viewer-img-toggle button.
-    "/": "3a84f65edcfa91e07a34ffe8e80eb310a487252fc90918d666017a7c25349bb3",
+    "/": "21c042dd0aecd19bb1cc2e703acea0018305470707a2406646101705853f80ac",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -304,7 +304,7 @@ EXPECTED_DIGESTS = {
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
-    "/cockpit.js": "2344a45c3be9729d89bc89c9c64863e3e8114730e63526832f76ed49b1b26132",
+    "/cockpit.js": "35decdb9eed72f9a6da3e0d4716229f134b162a50433c03473d6802ec6490c0a",
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.
@@ -387,8 +387,8 @@ EXPECTED_DIGESTS = {
     # abort message; a refusal or drift keeps wizard_changed).
     # P132-61: push.snooze_* keys in both i18n catalogs.
     # P132-26b: files.img_* copy in both i18n catalogs.
-    "/i18n/en.js": "314a8670ba31afc76c1518a9e506e96d4a8afb9703ecae10db6d2b8bd5d1545f",
-    "/i18n/es.js": "ffe9b99b3aa4dc72d6d9676720ccccb014a6131326d0ed624466fc856c9f0991",
+    "/i18n/en.js": "280269fcb90182a9c4855eabe8b489849266a0005f63d03162f0bcba61cd6364",
+    "/i18n/es.js": "81fafdccfd431b999f7b48ae5a94040645a885750553ef8ef98e16554fa07819",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)

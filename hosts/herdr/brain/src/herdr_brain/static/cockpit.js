@@ -102,6 +102,60 @@
     return "";
   }
 
+  /* ---------------- P132-51: cockpit split (pure helpers) -------------
+   * Wide-viewport (>= 1280px) internal split: #agent-panel stays on the
+   * left and one secondary panel (#terminal-panel or #files-panel) on
+   * the right. Tested in tests/js/cockpit-split.test.js. */
+
+  var SPLIT_MIN_WIDTH = 1280;
+  var SPLIT_STORAGE_KEY = "herdr_brain_cockpit_split";
+
+  function isSplitViewport(width) {
+    return typeof width === "number" && width >= SPLIT_MIN_WIDTH;
+  }
+
+  function isSecondaryTab(tabId) {
+    return tabId === "terminal" || tabId === "files";
+  }
+
+  function readSplitPref(storage) {
+    try {
+      return !!(storage && storage.getItem(SPLIT_STORAGE_KEY) === "1");
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function writeSplitPref(storage, active) {
+    try {
+      if (storage) storage.setItem(SPLIT_STORAGE_KEY, active ? "1" : "0");
+    } catch (_) {}
+  }
+
+  function resolveSplitPanels(currentTabId, lastSecondaryTabId, splitActive, viewportWidth) {
+    var effectiveSplit = !!splitActive && isSplitViewport(viewportWidth);
+    if (!effectiveSplit) {
+      var activeTab = currentTabId || "agent";
+      return {
+        splitActive: false,
+        secondaryTab: isSecondaryTab(lastSecondaryTabId) ? lastSecondaryTabId : "files",
+        showAgent: activeTab === "agent",
+        showTerminal: activeTab === "terminal",
+        showFiles: activeTab === "files",
+      };
+    }
+    var secondary = isSecondaryTab(currentTabId)
+      ? currentTabId
+      : (isSecondaryTab(lastSecondaryTabId) ? lastSecondaryTabId : "files");
+    return {
+      splitActive: true,
+      secondaryTab: secondary,
+      showAgent: true,
+      showTerminal: secondary === "terminal",
+      showFiles: secondary === "files",
+    };
+  }
+
   function createCockpit(deps) {
     var t = deps.t;
     var readFetch = deps.readFetch;
@@ -147,6 +201,7 @@
     var historyFindBar = document.querySelector(".history-find-bar");
     var cockpitFsToggle = $("cockpit-fullscreen-toggle");
     var cockpitFsExit = $("cockpit-fullscreen-exit");
+    var cockpitSplitToggle = $("cockpit-split-toggle");
     var mirrorScreen = $("mirror-screen");
     var viewScreen = mirrorScreen;
 
@@ -197,6 +252,35 @@
     { id: "files", tab: tabFiles, panel: filesPanel },
   ];
   var currentAgentTabId = "agent";
+  var splitPref = readSplitPref(typeof localStorage !== "undefined" ? localStorage : null);
+  var lastSecondaryTabId = "files";
+
+  function splitViewportWidth() {
+    return typeof window !== "undefined" && typeof window.innerWidth === "number"
+      ? window.innerWidth
+      : 0;
+  }
+
+  function syncSplitState() {
+    var plan = resolveSplitPanels(
+      currentAgentTabId,
+      lastSecondaryTabId,
+      splitPref,
+      splitViewportWidth()
+    );
+    lastSecondaryTabId = plan.secondaryTab;
+    if (document.body && document.body.classList) {
+      document.body.classList.toggle("cockpit-split", plan.splitActive);
+    }
+    if (cockpitSplitToggle) {
+      cockpitSplitToggle.classList.toggle("active", plan.splitActive);
+      cockpitSplitToggle.setAttribute("aria-pressed", plan.splitActive ? "true" : "false");
+    }
+    if (agentPanel) agentPanel.classList.toggle("hidden", !plan.showAgent);
+    if (terminalPanel) terminalPanel.classList.toggle("hidden", !plan.showTerminal);
+    if (filesPanel) filesPanel.classList.toggle("hidden", !plan.showFiles);
+    return plan;
+  }
 
   function agentTabById(name) {
     if (name === "screen") name = "terminal";
@@ -210,11 +294,31 @@
   function applyAgentTab(name) {
     var entry = agentTabById(name) || AGENT_TABS[0];
     currentAgentTabId = entry.id;
+    if (isSecondaryTab(currentAgentTabId)) {
+      lastSecondaryTabId = currentAgentTabId;
+    }
     for (var i = 0; i < AGENT_TABS.length; i++) {
       var selected = AGENT_TABS[i] === entry;
       AGENT_TABS[i].tab.setAttribute("aria-selected", selected ? "true" : "false");
       AGENT_TABS[i].tab.tabIndex = selected ? 0 : -1;
-      AGENT_TABS[i].panel.classList.toggle("hidden", !selected);
+    }
+    syncSplitState();
+  }
+
+  function toggleCockpitSplit() {
+    var wasSplit = document.body && document.body.classList
+      ? document.body.classList.contains("cockpit-split")
+      : false;
+    splitPref = !splitPref;
+    writeSplitPref(typeof localStorage !== "undefined" ? localStorage : null, splitPref);
+    var plan = syncSplitState();
+    if (plan.splitActive && !wasSplit) {
+      if (plan.secondaryTab === "terminal") {
+        firstMirrorPaint = true;
+        refreshMirror();
+      } else if (plan.secondaryTab === "files") {
+        refreshWorkspaceFiles();
+      }
     }
   }
 
@@ -250,6 +354,12 @@
   tabAgent.addEventListener("keydown", function (event) { agentTabKeydown(event, 0); });
   if (tabTerminal) tabTerminal.addEventListener("keydown", function (event) { agentTabKeydown(event, 1); });
   if (tabFiles) tabFiles.addEventListener("keydown", function (event) { agentTabKeydown(event, 2); });
+  if (cockpitSplitToggle) {
+    cockpitSplitToggle.addEventListener("click", toggleCockpitSplit);
+  }
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("resize", syncSplitState);
+  }
   applyAgentTab(agentTabById(localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : "agent");
 
   /* ---------------- workspace files (W3-P2, doc 13 §1) --------------- *
@@ -2596,7 +2706,7 @@
     };
   }
 
-  var api = { createCockpit: createCockpit, TermFind: { ranges: termFindRanges, plan: termFindPlan }, DiffRender: { plan: diffRenderPlan, scopeQuery: diffScopeQuery, errorDetail: diffErrorDetail } };
+  var api = { createCockpit: createCockpit, TermFind: { ranges: termFindRanges, plan: termFindPlan }, DiffRender: { plan: diffRenderPlan, scopeQuery: diffScopeQuery, errorDetail: diffErrorDetail }, Split: { MIN_WIDTH: SPLIT_MIN_WIDTH, STORAGE_KEY: SPLIT_STORAGE_KEY, isSplitViewport: isSplitViewport, isSecondaryTab: isSecondaryTab, readPref: readSplitPref, writePref: writeSplitPref, resolvePanels: resolveSplitPanels } };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
