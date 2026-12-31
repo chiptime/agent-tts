@@ -358,6 +358,8 @@
     "tabs.fullscreen": "Pantalla completa",
     "tabs.exit_fullscreen": "✕ Salir",
     "tabs.exit_fullscreen_title": "Salir de pantalla completa (Esc)",
+    "tabs.split": "Vista dividida",
+    "tabs.split_title": "Alternar vista dividida",
 
     /* ---- workspace files (W3-P2) ---- */
     "files.refresh": "↻ Actualizar",

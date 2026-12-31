@@ -1655,6 +1655,43 @@
      * centers with line-height instead of flex. */
     #glance-label { display: block; font: inherit; color: inherit; overflow: hidden; text-overflow: ellipsis; }
     /* The shown panel is the cockpit body: it scrolls its own surface. */
+    #cockpit-panels {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    #cockpit-split-toggle { display: none; }
+    @media (min-width: 1280px) {
+      #cockpit-split-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      body.cockpit-split:not(.cockpit-fullscreen) #cockpit-panels {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(360px, 40%);
+        grid-template-rows: minmax(0, 1fr);
+        min-height: 0;
+        flex: 1;
+        overflow: hidden;
+      }
+      body.cockpit-split:not(.cockpit-fullscreen) #cockpit-panels > #agent-panel {
+        grid-column: 1;
+        grid-row: 1;
+        border-right: 1px solid var(--line);
+        min-width: 0;
+        min-height: 0;
+      }
+      body.cockpit-split:not(.cockpit-fullscreen) #cockpit-panels > #terminal-panel,
+      body.cockpit-split:not(.cockpit-fullscreen) #cockpit-panels > #files-panel {
+        grid-column: 2;
+        grid-row: 1;
+        min-width: 0;
+        min-height: 0;
+        overflow-y: auto;
+      }
+    }
     .agent-panel {
       flex: 1;
       min-height: 0;
@@ -6167,10 +6204,12 @@
       <div class="tab-actions">
         <span id="tab-model-tag" class="tab-model-tag hidden" title="Modelo del agente activo" data-i18n-title="tabs.model_tag_title"></span>
         <button id="history-find-toggle" type="button" class="tab-tool-btn tab-search-btn" title="Buscar en la conversación" aria-label="Buscar en la conversación" data-i18n-title="history.find" data-i18n-aria-label="history.find">🔍</button>
+        <button id="cockpit-split-toggle" type="button" class="tab-tool-btn" aria-pressed="false" title="Alternar vista dividida" aria-label="Vista dividida" data-i18n-title="tabs.split_title" data-i18n-aria-label="tabs.split">◫</button>
         <button id="pins-open" type="button" class="tab-tool-btn" aria-haspopup="dialog" aria-expanded="false" title="Mensajes fijados" aria-label="Mensajes fijados" data-i18n-title="pins.open_title" data-i18n-aria-label="pins.open_title">🔖</button>
         <button id="cockpit-fullscreen-toggle" type="button" class="tab-tool-btn tab-fullscreen-btn" title="Pantalla completa" aria-label="Pantalla completa" data-i18n-title="tabs.fullscreen" data-i18n-aria-label="tabs.fullscreen">⛶</button>
       </div>
     </div>
+    <div id="cockpit-panels">
     <div id="agent-panel" class="agent-panel" role="tabpanel" aria-labelledby="tab-agent" tabindex="0">
       <div class="history-find-bar hidden" role="search" aria-label="Buscar en la conversación" data-i18n-aria-label="history.find">
         <input id="history-find" type="search" aria-label="Buscar en la conversación" data-i18n-aria-label="history.find" placeholder="Buscar en la conversación" data-i18n-placeholder="history.find" autocomplete="off">
@@ -6275,6 +6314,7 @@
         <div id="files-diff-notice" class="hidden" role="status"></div>
         <pre id="files-diff-content" class="view-screen files-pre"></pre>
       </div>
+    </div>
     </div>
   </section>
 
