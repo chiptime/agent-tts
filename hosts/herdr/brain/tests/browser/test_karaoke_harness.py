@@ -221,7 +221,7 @@ EXPECTED_DIGESTS = {
     # and the hook-permission card's <pre>, per-option buttons and note;
     # "/", "/app.js", "/push.js" and both i18n re-pinned; still no new
     # var(--panel-2) occurrence.
-    "/": "dca742664bee9279f6311b9345424bd44332e76f365689875440635d9eeef63c",
+    "/": "991fc143e43b35ae730fe1740d5c6657049670b8377b8e5079d3bc3f30483ad0",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -406,8 +406,8 @@ EXPECTED_DIGESTS = {
     # approver's 1-of-3 challenge) in both i18n catalogs.
     # P132-27: files.diff_split / files.diff_split_title (the side-by-side
     # diff toggle) in both i18n catalogs.
-    "/i18n/en.js": "9a944beb9374dea9c84e0058b34a195e9a7dcef8b60a420250670e34af0c69ea",
-    "/i18n/es.js": "657c06107ec527fd5b0165de58c7c529f5b5893816bb7e3b0c6dd8668fee0056",
+    "/i18n/en.js": "027cb2c460d093f6fe68b1e99fe3521c0ecc591d160518765cb0b14747417f08",
+    "/i18n/es.js": "c77fe547a2fccde4ccc4d79e20794149b5168a5a7811f95b90907882aedc0285",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
