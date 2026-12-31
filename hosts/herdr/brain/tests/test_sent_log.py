@@ -17,6 +17,7 @@ import re
 import shlex
 import stat
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import herdr_brain.sent_log as sent_log_module
@@ -379,7 +380,7 @@ def stored_row(ts: str, pane: object, line: str, **extra: object) -> str:
     return json.dumps(row, ensure_ascii=False, separators=(",", ":"))
 
 
-TS = "2026-12-19T10:00:00+00:00"
+TS = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
 class TestEntryIdEncoding:
