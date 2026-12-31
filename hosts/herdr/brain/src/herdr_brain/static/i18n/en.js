@@ -536,6 +536,11 @@
     "newsession.err_harness": "That agent is not on the server's list",
     "newsession.err_cwd": "That folder is not inside the allowed roots",
     "newsession.roots_empty": "No roots configured: create ~/.config/herdr-brain/roots.toml to enable launches",
+    /* P132-37: the «Again» row and its honest reasons. */
+    "newsession.again": "Again",
+    "newsession.again_unoffered_harness": "That agent is no longer offered by this brain, so this row launches nothing.",
+    "newsession.again_unoffered_cwd": "That folder is no longer offered (moved, or outside the roots?), so this row launches nothing.",
+    "newsession.again_unverified": "Could not verify the agent and folder are still available — close and reopen to retry.",
     "newsession.resume": "Resume a session",
     "newsession.resume_pick": "— resume with… —",
     "newsession.resume_empty": "No recent sessions to resume",

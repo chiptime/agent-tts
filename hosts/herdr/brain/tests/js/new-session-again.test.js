@@ -136,9 +136,9 @@ test("S6: a folder gone from roots, recents, favourites and spaces is refused wi
 });
 
 test("S6: a saved workspace that vanished is refused even when the folder is still a root", () => {
-  const rec = model.againRecord({ harness: "claude", cwd: "/srv/work", workspace_id: "ws-2" }, { host: HOST });
-  assert.equal(model.againOffered(rec, offer()).offered, true, "ws-2 is still listed");
-  const moved = model.spaceRows([{ workspace_id: "ws-2", label: "Side", cwd: "/elsewhere", inside_roots: true }]);
+  const rec = model.againRecord({ harness: "claude", cwd: "/srv/work", workspace_id: "ws-1" }, { host: HOST });
+  assert.equal(model.againOffered(rec, offer()).offered, true, "ws-1 is still listed at /srv/work");
+  const moved = model.spaceRows([{ workspace_id: "ws-1", label: "Main", cwd: "/elsewhere", inside_roots: true }]);
   assert.deepEqual(
     model.againOffered(rec, { harnesses: HARNESSES, sections: model.folderSections(ROOTS, [], []), spaces: moved }),
     { offered: false, reason: "cwd" },
@@ -168,10 +168,9 @@ test("S7: againRequestId takes no hold and mints a distinct id on every tap", ()
   const uuid = counterUuid();
   const a = model.againRequestId(uuid, 1, 0.5);
   const b = model.againRequestId(uuid, 1, 0.5);
-  assert.notEqual(a.request_id, b.request_id, "each tap is a new explicit launch");
+  assert.notEqual(a, b, "each tap is a new explicit launch");
   assert.equal(model.againRequestId.length, 3, "no retry-hold parameter exists to pass");
-  assert.equal("retry" in a, false, "Again never carries a retry hold");
-  assert.equal("reused" in a, false);
+  assert.equal(typeof a, "string", "Again returns a bare id, never a {request_id, retry, reused} hold");
 });
 
 test("S7: an Again id never equals the launch hold's id for the same saved inputs", () => {
@@ -181,14 +180,14 @@ test("S7: an Again id never equals the launch hold's id for the same saved input
   const retried = model.launchRequestId(held.retry, form, uuid, 2, 0.5);
   const again = model.againRequestId(uuid, 1, 0.5);
   assert.equal(retried.request_id, held.request_id);
-  assert.notEqual(again.request_id, held.request_id);
+  assert.notEqual(again, held.request_id);
 });
 
 test("S7: without crypto.randomUUID the id takes the ns-<time>-<rand> fallback and still differs per tap", () => {
   const a = model.againRequestId(null, 1000, 0.123456789);
   const b = model.againRequestId(null, 1000, 0.987654321);
-  assert.match(a.request_id, /^ns-[0-9a-z]+-[0-9a-z]+$/);
-  assert.notEqual(a.request_id, b.request_id);
+  assert.match(a, /^ns-[0-9a-z]+-[0-9a-z]+$/);
+  assert.notEqual(a, b);
 });
 
 /* ---- S5: the exact wire body ---- */

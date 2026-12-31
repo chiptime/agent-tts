@@ -536,6 +536,11 @@
     "newsession.err_harness": "Ese agente no está en la lista del servidor",
     "newsession.err_cwd": "Esa carpeta no está dentro de las raíces permitidas",
     "newsession.roots_empty": "Sin raíces configuradas: crea ~/.config/herdr-brain/roots.toml para habilitar los lanzamientos",
+    /* P132-37: the «Otra vez» row and its honest reasons. */
+    "newsession.again": "Otra vez",
+    "newsession.again_unoffered_harness": "Ese agente ya no se ofrece en este brain, así que esta fila no lanza nada.",
+    "newsession.again_unoffered_cwd": "Esa carpeta ya no se ofrece (¿se movió o salió de las raíces?), así que esta fila no lanza nada.",
+    "newsession.again_unverified": "No se pudo comprobar que el agente y la carpeta sigan disponibles — cierra y vuelve a abrir para reintentar.",
     "newsession.resume": "Retomar una sesión",
     "newsession.resume_pick": "— retomar con… —",
     "newsession.resume_empty": "Sin sesiones recientes para retomar",
