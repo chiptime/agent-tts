@@ -6,10 +6,18 @@
  * pins the wire shapes: POST /pair {code,label} -> {token,label} plus
  * the additive {recovered,backup} the corrupt-registry recovery rides
  * (parity wave 2 S2), GET /devices -> {enforced,current,devices},
- * POST /devices/revoke. */
+ * POST /devices/revoke.
+ *
+ * P132-58 (S1-S9) adds the 1-of-3 pair-request / pair-approve flow:
+ * POST /pair/request, GET/DELETE /pair/request/{id} (poll secret in the
+ * x-brain-pair-poll header, never in the URL), GET/POST
+ * /pair/approve/{id} (device bearer). The clock, location, history and
+ * window seams are injected so the 2 s poll and the countdown run on
+ * test time, never on wall time. */
 
 const test = require("node:test");
 const assert = require("node:assert");
+const fs = require("node:fs");
 const path = require("node:path");
 const { createPairingUI, TOKEN_KEY, NOT_PAIRED_DETAIL, EXPIRED_DETAIL } =
   require("../../src/herdr_brain/static/pairing.js");
@@ -542,4 +550,828 @@ test("once paired the offer is no longer pending: a render does not re-reveal", 
   ui.render();
   assert.equal(root.scrollCalls.length, scrollsAtOffer, "no reveal without a pending offer");
   assert.equal(root.querySelector(".pair-form"), null, "and no form once paired");
+});
+
+/* ---- P132-58: pair-request / pair-approve (the 1-of-3 challenge) ----
+ *
+ * The wire contract is pinned by its literal header name on purpose:
+ * the server (pair_request.POLL_HEADER) reads exactly this header. */
+
+const PAIR_POLL_HEADER = "x-brain-pair-poll";
+const PUBLIC_ID = "pub-1234567890abcdef";
+const POLL_SECRET = "sec-polL-456";
+const APPROVE_PATH = "/pair/approve/" + PUBLIC_ID;
+const REQUEST_PATH = "/pair/request/" + PUBLIC_ID;
+const ORIGIN = "http://127.0.0.1:8741";
+
+/* The exact POST /pair/request answer the P132-57 store returns. */
+const REQUEST_OK = {
+  public_id: PUBLIC_ID, poll_secret: POLL_SECRET, code: "AB23CD",
+  expires_in_s: 120, network_class: "lan", caution: false,
+  asker: "Chrome on Linux",
+};
+
+/* The exact GET /pair/approve/{id} view (get_approve_view). */
+const APPROVE_VIEW = {
+  asker: "Chrome on Android", network_class: "internet", caution: true,
+  claim: "tailnet", expires_in_s: 119,
+  choices: ["ZZ99QQ", "AB23CD", "KK11MM"], status: "pending",
+};
+
+const PAIRED_DEVICES = {
+  enforced: true, current: "móvil",
+  devices: [{ label: "móvil", createdAt: 1, lastSeenAt: 2, current: true }],
+};
+
+function byClass(node, className) {
+  const found = [];
+  const walk = (n) => {
+    for (const child of n.children || []) {
+      if (child.classList.contains(className)) found.push(child);
+      walk(child);
+    }
+  };
+  walk(node);
+  return found;
+}
+
+/* Test time: every live interval fires once per advance(). */
+function makeClock(start) {
+  let at = start === undefined ? 1700000000000 : start;
+  const timers = new Map();
+  let nextId = 1;
+  return {
+    now: () => at,
+    setInterval(fn, ms) { const id = nextId++; timers.set(id, { fn, ms }); return id; },
+    clearInterval(id) { timers.delete(id); },
+    advance(ms) {
+      at += ms;
+      for (const timer of [...timers.values()]) timer.fn();
+    },
+    live: () => [...timers.values()].map((t) => t.ms),
+  };
+}
+
+/* A URL-keyed HTTP seam: each (method, path) answers from its own
+ * handler, so multi-step flows stay in order without a fragile queue. */
+function makeWire() {
+  const calls = [];
+  const routes = new Map();
+  const request = (url, options) => {
+    const method = (options && options.method) || "GET";
+    const call = { url, method, options: options || {} };
+    calls.push(call);
+    const handler = routes.get(method + " " + url);
+    const next = handler ? handler(call) : { status: 404, json: { detail: "not found" } };
+    const headers = next.headers || {};
+    return Promise.resolve({
+      status: next.status,
+      ok: next.status >= 200 && next.status < 300,
+      json: () => Promise.resolve(next.json),
+      headers: { get: (name) => headers[name] },
+    });
+  };
+  return {
+    request, calls,
+    on(method, url, fn) { routes.set(method + " " + url, fn); },
+    to(method, url) {
+      return calls.filter((c) => c.method === method && c.url === url);
+    },
+  };
+}
+
+function makeLocation(search) {
+  const query = search || "";
+  return {
+    origin: ORIGIN, pathname: "/", search: query, href: ORIGIN + "/" + query,
+  };
+}
+
+function makeHistory() {
+  const calls = [];
+  return {
+    calls,
+    replaceState(state, title, url) { calls.push({ state, title, url }); },
+  };
+}
+
+function makeWin() {
+  const listeners = {};
+  return {
+    listeners,
+    addEventListener(type, fn) {
+      (listeners[type] = listeners[type] || []).push(fn);
+    },
+    dispatch(type, event) {
+      (listeners[type] || []).forEach((fn) => fn(event || { persisted: false }));
+    },
+  };
+}
+
+function makePairUI(overrides) {
+  const wire = makeWire();
+  const storage = makeStorage();
+  const doc = makeDoc();
+  const events = [];
+  const clock = makeClock();
+  const ui = createPairingUI(Object.assign({
+    request: wire.request,
+    storage,
+    doc,
+    openSettings: () => events.push("open-settings"),
+    onPaired: (label) => events.push("paired:" + label),
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+    now: clock.now,
+  }, overrides));
+  return { ui, wire, storage, doc, events, clock };
+}
+
+/* The asker: an unpaired device on the pairing card. */
+function askerUI(overrides) {
+  const ctx = makePairUI(Object.assign({ location: makeLocation() }, overrides));
+  ctx.wire.on("GET", "/devices", () => ({
+    status: 200, json: { enforced: true, current: null, devices: [] },
+  }));
+  ctx.wire.on("POST", "/pair/request", () => ({ status: 200, json: REQUEST_OK }));
+  return ctx;
+}
+
+/* The approver: a paired device that opened ?r=<public_id>. */
+function approverUI(search, options) {
+  const opts = options || {};
+  const paired = opts.paired === undefined ? true : opts.paired;
+  const history = makeHistory();
+  const ctx = makePairUI({ location: makeLocation(search), history });
+  if (paired) ctx.storage.items[TOKEN_KEY] = "tok-1";
+  ctx.wire.on("GET", "/devices", () => ({
+    status: 200,
+    json: paired ? PAIRED_DEVICES : { enforced: true, current: null, devices: [] },
+  }));
+  ctx.wire.on("GET", APPROVE_PATH, () => ({
+    status: opts.viewStatus === undefined ? 200 : opts.viewStatus,
+    json: opts.view === undefined ? APPROVE_VIEW : opts.view,
+  }));
+  ctx.history = history;
+  return ctx;
+}
+
+function box(ctx) { return ctx.doc.getElementById("pairing-box"); }
+
+/* ---- S9: the asker flow ---- */
+
+test("S9: the unpaired card offers «Pedir aprobación desde otro dispositivo»", async () => {
+  const ctx = askerUI();
+  await ctx.ui.refresh(); await settle();
+  const start = box(ctx).querySelector(".pair-ask-start");
+  assert.ok(start, "the option renders on the unpaired card");
+  assert.match(start.textContent, /Pedir aprobación desde otro dispositivo/);
+  assert.equal(start.attributes.type, "button");
+});
+
+test("S9: a paired card never offers the asker option", async () => {
+  const ctx = makePairUI({ location: makeLocation() });
+  ctx.wire.on("GET", "/devices", () => ({ status: 200, json: PAIRED_DEVICES }));
+  await ctx.ui.refresh(); await settle();
+  assert.equal(box(ctx).querySelector(".pair-ask-start"), null);
+});
+
+test("S9: startRequest posts {} and renders the code, timer, approval link and Cancel", async () => {
+  const ctx = askerUI();
+  const { ui, wire } = ctx;
+  await ui.refresh();
+  box(ctx).querySelector(".pair-ask-start").dispatch("click");
+  await settle();
+  const post = wire.to("POST", "/pair/request");
+  assert.equal(post.length, 1);
+  assert.equal(post[0].options.headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(post[0].options.body), {});
+  const root = box(ctx);
+  assert.ok(root.querySelector(".pair-ask"), "the asker card renders");
+  assert.equal(root.querySelector(".pair-ask-code").textContent, "AB23CD");
+  assert.equal(root.querySelector(".pair-timer").attributes.role, "timer");
+  assert.match(root.querySelector(".pair-timer").textContent, /2:00/);
+  const link = root.querySelector(".pair-ask-url").value;
+  assert.equal(link, ORIGIN + "/?r=" + PUBLIC_ID);
+  assert.ok(!link.includes(POLL_SECRET), "the poll secret never reaches the link");
+  assert.ok(root.querySelector(".pair-ask-cancel"), "Cancel is offered");
+  assert.equal(root.querySelector(".pair-form"), null, "the claim form yields to the request");
+  assert.equal(allText(root).includes(POLL_SECRET), false, "the secret is never rendered");
+});
+
+test("S9: the request polls every 2 s with the secret in the header only", async () => {
+  const ctx = askerUI();
+  const { ui, wire, clock } = ctx;
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "pending", expires_in_s: 118 } }));
+  await ui.startRequest();
+  clock.advance(1000); await settle();
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 0, "no poll before 2 s");
+  clock.advance(1000); await settle();
+  const polls = wire.to("GET", REQUEST_PATH);
+  assert.equal(polls.length, 1);
+  assert.equal(polls[0].options.headers[PAIR_POLL_HEADER], POLL_SECRET);
+  assert.equal(polls[0].url, REQUEST_PATH, "the secret is not a query parameter");
+  assert.deepEqual(clock.live(), [1000], "one 1 s tick drives countdown and poll");
+  clock.advance(2000); await settle();
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 2);
+});
+
+test("S9: an approved poll stores the token once, stops polling and pairs the device", async () => {
+  const ctx = askerUI();
+  const { ui, wire, storage, events, clock } = ctx;
+  let approved = false;
+  wire.on("GET", REQUEST_PATH, () => (approved
+    ? { status: 200, json: { status: "approved", token: "tok-new", label: "tablet", expires_at: null } }
+    : { status: 200, json: { status: "pending", expires_in_s: 110 } }));
+  wire.on("GET", "/devices", () => ({
+    status: 200,
+    json: approved
+      ? { enforced: true, current: "tablet", devices: [{ label: "tablet", createdAt: 1, lastSeenAt: 2, current: true }] }
+      : { enforced: true, current: null, devices: [] },
+  }));
+  await ui.startRequest();
+  clock.advance(2000); await settle();   /* pending */
+  approved = true;
+  clock.advance(2000); await settle();   /* approved */
+  assert.equal(storage.items[TOKEN_KEY], "tok-new", "same persistence path as POST /pair");
+  assert.deepEqual(events, ["paired:tablet"]);
+  assert.equal(ui.isPaired(), true);
+  assert.deepEqual(clock.live(), [], "the poll timer is gone");
+  clock.advance(6000); await settle();
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 2, "no polls after approval");
+  assert.equal(box(ctx).querySelector(".pair-ask"), null, "the asker card is gone");
+});
+
+test("S9: a refused poll stops and says the other device did not let this one in", async () => {
+  const ctx = askerUI();
+  const { ui, wire, clock } = ctx;
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "refused" } }));
+  await ui.startRequest();
+  clock.advance(2000); await settle();
+  assert.match(allText(box(ctx).querySelector(".pair-ask")), /no dejó entrar/);
+  assert.equal(box(ctx).querySelector(".pair-ask-cancel"), null, "nothing left to cancel");
+  assert.deepEqual(clock.live(), []);
+  clock.advance(6000); await settle();
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 1, "no loop after a terminal answer");
+});
+
+test("S9: a 404 on the poll stops polling and shows the honest gone state", async () => {
+  const ctx = askerUI();
+  const { ui, wire, clock } = ctx;
+  wire.on("GET", REQUEST_PATH, () => ({ status: 404, json: { detail: "not found" } }));
+  await ui.startRequest();
+  clock.advance(2000); await settle();
+  assert.match(allText(box(ctx).querySelector(".pair-ask")), /ya no existe/);
+  clock.advance(6000); await settle();
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 1, "exactly one poll, no loop");
+  assert.deepEqual(clock.live(), []);
+});
+
+test("S9: a transient poll failure keeps polling inside the TTL instead of dying", async () => {
+  const ctx = askerUI();
+  const { ui, wire, clock } = ctx;
+  let fail = true;
+  wire.on("GET", REQUEST_PATH, () => (fail
+    ? { status: 503, json: { detail: "unavailable" } }
+    : { status: 200, json: { status: "pending", expires_in_s: 110 } }));
+  await ui.startRequest();
+  clock.advance(2000); await settle();   /* 503 */
+  fail = false;
+  clock.advance(2000); await settle();   /* pending */
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 2);
+  assert.ok(box(ctx).querySelector(".pair-ask-code"), "the code is still showing");
+  assert.deepEqual(clock.live(), [1000]);
+});
+
+/* P132-58 correction (verifier finding against the live P132-57 backend):
+ * while the approver's enrolment runs (asyncio.to_thread) the poll
+ * answers 200 {"status": "answering"} before "approved". "answering" is
+ * IN PROGRESS — the asker must keep polling and collect the token on the
+ * next poll. The server, not the local clock, is the authority on
+ * liveness: after the local countdown hits zero the asker keeps asking
+ * for one bounded grace (the server's own 30 s collection window). */
+
+function pairedTablet(ctx) {
+  ctx.wire.on("GET", "/devices", () => (ctx.storage.items[TOKEN_KEY]
+    ? { status: 200, json: { enforced: true, current: "tablet", devices: [] } }
+    : { status: 200, json: { enforced: true, current: null, devices: [] } }));
+}
+
+test("S9 correction: a 200 answering poll keeps the request alive and the next poll collects the token", async () => {
+  const ctx = askerUI();
+  const { ui, wire, storage, events, clock } = ctx;
+  pairedTablet(ctx);
+  const answers = [
+    { status: 200, json: { status: "pending", expires_in_s: 116 } },
+    { status: 200, json: { status: "answering" } },
+    { status: 200, json: { status: "approved", token: "tok-new", label: "tablet", expires_at: null } },
+  ];
+  wire.on("GET", REQUEST_PATH, () => answers.shift());
+  await ui.startRequest();
+  clock.advance(2000); await settle();   /* pending */
+  clock.advance(2000); await settle();   /* answering: the enrolment is in flight */
+  assert.equal(box(ctx).querySelector(".pair-ask").attributes["data-state"], "open",
+    "answering is in progress, not gone");
+  assert.ok(box(ctx).querySelector(".pair-ask-code"), "the code is still showing");
+  assert.deepEqual(clock.live(), [1000], "the poll goes on");
+  assert.equal(storage.items[TOKEN_KEY], undefined, "nothing to store yet");
+  clock.advance(2000); await settle();   /* approved */
+  assert.equal(storage.items[TOKEN_KEY], "tok-new", "the next poll collects the token");
+  assert.deepEqual(events, ["paired:tablet"]);
+  assert.deepEqual(clock.live(), []);
+});
+
+test("S9 correction: an approval landing right at the deadline is still collected", async () => {
+  const ctx = askerUI();
+  const { ui, wire, storage, events, clock } = ctx;
+  pairedTablet(ctx);
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "pending", expires_in_s: 1 } }));
+  await ui.startRequest();
+  clock.advance(2000); await settle();   /* pending: 1 s left (deadline t0+3 s) */
+  /* The approver taps the right code at the buzzer: the server is
+   * mid-enrolment when the local clock reaches 0:00. */
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "answering" } }));
+  clock.advance(1000); await settle();   /* 0:00 locally: the request is NOT buried */
+  assert.ok(box(ctx).querySelector(".pair-ask-code"), "the local clock alone does not end the request");
+  clock.advance(1000); await settle();   /* poll: answering */
+  assert.ok(box(ctx).querySelector(".pair-ask-code"));
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "approved", token: "tok-late", label: "tablet", expires_at: null } }));
+  clock.advance(2000); await settle();   /* poll: approved */
+  assert.equal(storage.items[TOKEN_KEY], "tok-late");
+  assert.deepEqual(events, ["paired:tablet"]);
+});
+
+test("S9: the countdown hitting zero asks the server once more; its expired answer ends the request", async () => {
+  const ctx = askerUI();
+  const { ui, wire, clock } = ctx;
+  const answers = [
+    { status: 200, json: { status: "pending", expires_in_s: 1 } },
+    { status: 200, json: { status: "expired" } },
+  ];
+  wire.on("GET", REQUEST_PATH, () => answers.shift() || { status: 200, json: { status: "expired" } });
+  await ui.startRequest();
+  clock.advance(2000); await settle();   /* pending: 1 s left */
+  clock.advance(1000); await settle();   /* 0:00 locally: keep asking, bounded */
+  assert.ok(box(ctx).querySelector(".pair-ask-code"));
+  clock.advance(1000); await settle();   /* the server's own sweep answers expired */
+  assert.match(allText(box(ctx).querySelector(".pair-ask")), /caducó/);
+  assert.deepEqual(clock.live(), [], "the tick is gone");
+  clock.advance(10000); await settle();
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 2, "one extra poll, then nothing");
+});
+
+test("S9: a server that never answers terminally after the deadline cannot loop forever", async () => {
+  const ctx = askerUI();
+  const { ui, wire, clock } = ctx;
+  ctx.wire.on("POST", "/pair/request", () => ({ status: 200, json: Object.assign({}, REQUEST_OK, { expires_in_s: 2 }) }));
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "answering" } }));
+  await ui.startRequest();               /* deadline t0+2 s; the grace adds 30 s */
+  for (let i = 0; i < 31; i++) { clock.advance(1000); await settle(); }
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 15, "the bounded grace keeps asking every 2 s");
+  assert.ok(box(ctx).querySelector(".pair-ask-code"), "still open inside the grace");
+  clock.advance(1000); await settle();   /* the grace is over */
+  assert.match(allText(box(ctx).querySelector(".pair-ask")), /caducó/);
+  assert.deepEqual(clock.live(), []);
+  for (let i = 0; i < 20; i++) { clock.advance(1000); await settle(); }
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 15, "zero polls after the grace: no infinite loop");
+});
+
+test("S9: 409 no-approver is an honest message with zero polling", async () => {
+  const ctx = askerUI();
+  ctx.wire.on("POST", "/pair/request", () => ({
+    status: 409, json: { error: "no-approver", detail: "no live paired device to approve request" },
+  }));
+  const { ui, clock } = ctx;
+  const status = await ui.startRequest();
+  assert.equal(status, "no-approver");
+  assert.match(allText(box(ctx).querySelector(".pair-ask")), /herdr-brain pair/);
+  assert.equal(box(ctx).querySelector(".pair-ask-cancel"), null);
+  assert.deepEqual(clock.live(), []);
+});
+
+test("S9: 429 carries the Retry-After wait in the message and never polls", async () => {
+  const ctx = askerUI();
+  ctx.wire.on("POST", "/pair/request", () => ({
+    status: 429, json: { error: "rate-source", detail: "too many pairing requests" },
+    headers: { "Retry-After": "599" },
+  }));
+  const { ui, clock } = ctx;
+  const status = await ui.startRequest();
+  assert.equal(status, "rate-limited");
+  assert.match(allText(box(ctx).querySelector(".pair-ask")), /9:59/);
+  assert.deepEqual(clock.live(), []);
+});
+
+test("S9: Cancel sends DELETE with the header secret and returns to the form", async () => {
+  const ctx = askerUI();
+  const { ui, wire, clock } = ctx;
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "pending", expires_in_s: 118 } }));
+  wire.on("DELETE", REQUEST_PATH, () => ({ status: 200, json: { status: "cancelled" } }));
+  await ui.startRequest();
+  box(ctx).querySelector(".pair-ask-cancel").dispatch("click");
+  await settle();
+  const del = wire.to("DELETE", REQUEST_PATH);
+  assert.equal(del.length, 1);
+  assert.equal(del[0].options.headers[PAIR_POLL_HEADER], POLL_SECRET);
+  assert.equal(del[0].url, REQUEST_PATH, "the secret is not a query parameter");
+  assert.deepEqual(clock.live(), [], "polling stopped");
+  const root = box(ctx);
+  assert.equal(root.querySelector(".pair-ask"), null);
+  assert.ok(root.querySelector(".pair-form"), "the claim form is back");
+});
+
+test("S9: pagehide cancels an open request with a keepalive DELETE", async () => {
+  const win = makeWin();
+  const ctx = askerUI({ win });
+  const { ui, wire, clock } = ctx;
+  wire.on("DELETE", REQUEST_PATH, () => ({ status: 200, json: { status: "cancelled" } }));
+  await ui.startRequest();
+  win.dispatch("pagehide");
+  await settle();
+  const del = wire.to("DELETE", REQUEST_PATH);
+  assert.equal(del.length, 1);
+  assert.equal(del[0].options.keepalive, true, "the cancel outlives the page");
+  assert.equal(del[0].options.headers[PAIR_POLL_HEADER], POLL_SECRET);
+  assert.deepEqual(clock.live(), []);
+});
+
+test("S9: pagehide with no open request sends nothing", async () => {
+  const win = makeWin();
+  const ctx = askerUI({ win });
+  await ctx.ui.refresh(); await settle();
+  win.dispatch("pagehide");
+  await settle();
+  assert.equal(ctx.wire.calls.filter((c) => c.method === "DELETE").length, 0);
+});
+
+test("S9: Copy puts the approval link on the clipboard and confirms", async () => {
+  const copied = [];
+  const ctx = askerUI({
+    clipboard: { writeText: (text) => { copied.push(text); return Promise.resolve(); } },
+  });
+  await ctx.ui.startRequest();
+  box(ctx).querySelector(".pair-ask-copy").dispatch("click");
+  await settle();
+  assert.deepEqual(copied, [ORIGIN + "/?r=" + PUBLIC_ID]);
+  assert.match(allText(box(ctx).querySelector(".pair-ask")), /copiado/i);
+});
+
+test("S9: a failed copy says so instead of pretending", async () => {
+  const ctx = askerUI({
+    clipboard: { writeText: () => Promise.reject(new Error("denied")) },
+  });
+  await ctx.ui.startRequest();
+  box(ctx).querySelector(".pair-ask-copy").dispatch("click");
+  await settle();
+  assert.match(allText(box(ctx).querySelector(".pair-ask")), /No se pudo copiar/);
+});
+
+/* ---- S1-S7: the approver flow ---- */
+
+test("S1: an unpaired device with ?r= shows «No emparejado» and zero approval controls", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID, { paired: false });
+  await ctx.ui.refresh(); await settle();
+  const root = box(ctx);
+  const hint = root.querySelector(".pair-hint-approve");
+  assert.ok(hint, "the not-paired hint renders");
+  assert.match(hint.textContent, /No emparejado/);
+  assert.equal(byClass(root, "pair-approve-choice").length, 0);
+  assert.equal(root.querySelector(".pair-approve-label"), null);
+  assert.equal(root.querySelector(".pair-approve-deny"), null);
+  assert.equal(ctx.wire.to("GET", APPROVE_PATH).length, 0, "GET /pair/approve is never called");
+  assert.ok(ctx.events.includes("open-settings"), "the hint is shown to the operator");
+});
+
+test("S2: a paired device with ?r= fetches the view with the bearer and renders the challenge", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID);
+  await ctx.ui.refresh(); await settle();
+  const get = ctx.wire.to("GET", APPROVE_PATH);
+  assert.equal(get.length, 1);
+  assert.equal(get[0].options.headers.Authorization, "Bearer tok-1");
+  assert.equal(get[0].url, APPROVE_PATH);
+  const root = box(ctx);
+  assert.equal(root.querySelector(".pair-approve-asker").textContent, "Chrome on Android");
+  assert.match(root.querySelector(".pair-approve-route").textContent, /internet/);
+  assert.ok(root.querySelector(".pair-approve-claim"), "the front-door claim line");
+  assert.equal(root.querySelector(".pair-timer").attributes.role, "timer");
+  const label = root.querySelector(".pair-approve-label");
+  assert.equal(label.attributes.maxlength, "48");
+  assert.equal(label.value, "Chrome on Android", "sensible default: the asker family");
+  const choices = byClass(root, "pair-approve-choice");
+  assert.deepEqual(choices.map((b) => b.textContent), ["ZZ99QQ", "AB23CD", "KK11MM"]);
+  assert.equal(choices[0].attributes.type, "button");
+  assert.match(root.querySelector(".pair-approve-deny").textContent, /No es mi dispositivo/);
+  assert.ok(ctx.events.includes("open-settings"));
+});
+
+test("S2: without ?r= the boot never touches /pair/approve", async () => {
+  const ctx = approverUI("");
+  await ctx.ui.refresh(); await settle();
+  assert.equal(ctx.wire.calls.filter((c) => c.url.startsWith("/pair/approve")).length, 0);
+  assert.deepEqual(ctx.clock.live(), []);
+  assert.equal(box(ctx).querySelector(".pair-approve"), null);
+  assert.deepEqual(ctx.events, []);
+});
+
+test("S2: a hostile asker string is a label default only when it fits the family shape", async () => {
+  const hostile = "<img src=x onerror=alert(1)>";
+  const ctx = approverUI("?r=" + PUBLIC_ID, { view: Object.assign({}, APPROVE_VIEW, { asker: hostile }) });
+  await ctx.ui.refresh(); await settle();
+  const root = box(ctx);
+  assert.equal(root.querySelector(".pair-approve-asker").textContent, hostile);
+  assert.equal(root.querySelector(".pair-approve-label").value, "Dispositivo nuevo");
+});
+
+test("S7: the caution banner rides caution === true and is absent otherwise", async () => {
+  const cautious = approverUI("?r=" + PUBLIC_ID, { view: Object.assign({}, APPROVE_VIEW, { caution: true }) });
+  await cautious.ui.refresh(); await settle();
+  const banner = box(cautious).querySelector(".pair-approve-caution");
+  assert.ok(banner, "the banner renders");
+  assert.equal(banner.attributes.role, "alert");
+  assert.match(banner.textContent, /fuera de tu propia red/);
+  const calm = approverUI("?r=" + PUBLIC_ID, {
+    view: Object.assign({}, APPROVE_VIEW, { caution: false, network_class: "lan" }),
+  });
+  await calm.ui.refresh(); await settle();
+  assert.equal(box(calm).querySelector(".pair-approve-caution"), null);
+});
+
+test("S3: the matching code posts approve+code+label, confirms and strips ?r=", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID + "&v=7");
+  const posts = [];
+  ctx.wire.on("POST", APPROVE_PATH, (call) => {
+    posts.push(call);
+    return { status: 200, json: { status: "approved", label: "tablet", expires_at: null, collect_grace_s: 30 } };
+  });
+  const { ui, history, clock } = ctx;
+  await ui.refresh(); await settle();
+  const root = box(ctx);
+  const label = root.querySelector(".pair-approve-label");
+  label.value = "tablet";
+  label.dispatch("input");
+  byClass(root, "pair-approve-choice").find((b) => b.textContent === "AB23CD").dispatch("click");
+  await settle();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].options.headers.Authorization, "Bearer tok-1");
+  assert.equal(posts[0].options.headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(posts[0].options.body), { decision: "approve", code: "AB23CD", label: "tablet" });
+  assert.match(allText(root.querySelector(".pair-approve")), /«tablet» ya puede usar Brain/);
+  assert.equal(byClass(root, "pair-approve-choice").length, 0, "the challenge is gone");
+  assert.deepEqual(history.calls.map((h) => h.url), ["/?v=7"], "only ?r= is stripped");
+  assert.deepEqual(clock.live(), [], "the countdown stopped");
+});
+
+test("S3: end to end — the approver's tap hands the token to the asker's next poll", async () => {
+  const brain = { status: "pending", label: null };
+  const asker = askerUI();
+  asker.wire.on("GET", "/devices", () => ({
+    status: 200,
+    json: asker.storage.items[TOKEN_KEY]
+      ? { enforced: true, current: brain.label, devices: [] }
+      : { enforced: true, current: null, devices: [] },
+  }));
+  asker.wire.on("GET", REQUEST_PATH, () => (brain.status === "approved"
+    ? { status: 200, json: { status: "approved", token: "tok-fresh", label: brain.label, expires_at: null } }
+    : { status: 200, json: { status: "pending", expires_in_s: 118 } }));
+  const approver = approverUI("?r=" + PUBLIC_ID);
+  approver.wire.on("GET", APPROVE_PATH, () => ({
+    status: 200,
+    json: {
+      asker: REQUEST_OK.asker, network_class: "lan", caution: false, claim: "unknown",
+      expires_in_s: 119, choices: ["ZZ99QQ", REQUEST_OK.code, "KK11MM"], status: brain.status,
+    },
+  }));
+  approver.wire.on("POST", APPROVE_PATH, (call) => {
+    const body = JSON.parse(call.options.body);
+    if (body.decision === "deny") { brain.status = "refused"; return { status: 200, json: { status: "refused" } }; }
+    if (body.code !== REQUEST_OK.code) { brain.status = "refused"; return { status: 409, json: { error: "wrong-code" } }; }
+    brain.status = "approved";
+    brain.label = body.label;
+    return { status: 200, json: { status: "approved", label: body.label, expires_at: null, collect_grace_s: 30 } };
+  });
+
+  await asker.ui.startRequest();        /* the asker shows the code */
+  asker.clock.advance(2000); await settle();   /* pending */
+  await approver.ui.refresh(); await settle();   /* the approver opened ?r= */
+  byClass(box(approver), "pair-approve-choice")
+    .find((b) => b.textContent === REQUEST_OK.code).dispatch("click");
+  await settle();
+  assert.equal(brain.status, "approved");
+
+  asker.clock.advance(2000); await settle();   /* the asker's next poll collects the token */
+  assert.equal(asker.storage.items[TOKEN_KEY], "tok-fresh");
+  assert.deepEqual(asker.events, ["paired:" + REQUEST_OK.asker]);
+  assert.equal(asker.ui.isPaired(), true);
+});
+
+test("S4: a decoy tap posts once, shows «Código incorrecto» and leaves zero active controls", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID);
+  const posts = [];
+  ctx.wire.on("POST", APPROVE_PATH, (call) => {
+    posts.push(call);
+    return { status: 409, json: { error: "wrong-code", detail: "incorrect code; request terminated" } };
+  });
+  const { ui } = ctx;
+  await ui.refresh(); await settle();
+  const root = box(ctx);
+  byClass(root, "pair-approve-choice").find((b) => b.textContent === "ZZ99QQ").dispatch("click");
+  await settle();
+  assert.equal(posts.length, 1);
+  assert.deepEqual(JSON.parse(posts[0].options.body), { decision: "approve", code: "ZZ99QQ", label: "Chrome on Android" });
+  const card = root.querySelector(".pair-approve");
+  assert.match(allText(card), /Código incorrecto/);
+  assert.match(allText(card), /anulada/, "the request is dead");
+  assert.equal(byClass(root, "pair-approve-choice").length, 0, "no code buttons remain");
+  assert.equal(root.querySelector(".pair-approve-deny"), null);
+  assert.equal(root.querySelector(".pair-approve-label"), null);
+  await ui.answerApprove("AB23CD");
+  assert.equal(posts.length, 1, "nothing can be answered after the kill");
+});
+
+test("S5: «No es mi dispositivo» posts deny and ends the request", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID);
+  const posts = [];
+  ctx.wire.on("POST", APPROVE_PATH, (call) => {
+    posts.push(call);
+    return { status: 200, json: { status: "refused" } };
+  });
+  await ctx.ui.refresh(); await settle();
+  const root = box(ctx);
+  root.querySelector(".pair-approve-deny").dispatch("click");
+  await settle();
+  assert.equal(posts.length, 1);
+  assert.deepEqual(JSON.parse(posts[0].options.body), { decision: "deny" });
+  assert.equal(posts[0].options.headers.Authorization, "Bearer tok-1");
+  assert.match(allText(root.querySelector(".pair-approve")), /no entró/);
+  assert.equal(byClass(root, "pair-approve-choice").length, 0);
+  assert.equal(root.querySelector(".pair-approve-deny"), null);
+});
+
+test("S6: a 404 view is the honest gone state with zero active controls", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID, { view: { detail: "not found" }, viewStatus: 404 });
+  await ctx.ui.refresh(); await settle();
+  const root = box(ctx);
+  assert.match(allText(root.querySelector(".pair-approve")), /terminó/);
+  assert.equal(byClass(root, "pair-approve-choice").length, 0);
+  assert.equal(root.querySelector(".pair-approve-deny"), null);
+  assert.deepEqual(ctx.clock.live(), []);
+});
+
+test("S6: an already-ended view (status expired, no choices) is gone too", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID, {
+    view: { asker: "Unknown", network_class: "lan", caution: false, claim: "unknown", expires_in_s: 0, choices: [], status: "expired" },
+  });
+  await ctx.ui.refresh(); await settle();
+  const root = box(ctx);
+  assert.match(allText(root.querySelector(".pair-approve")), /terminó/);
+  assert.equal(byClass(root, "pair-approve-choice").length, 0);
+});
+
+test("S6: a 409 expired on answer is gone, and the URL is stripped", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID);
+  ctx.wire.on("POST", APPROVE_PATH, () => ({ status: 409, json: { error: "expired", detail: "pairing request expired" } }));
+  await ctx.ui.refresh(); await settle();
+  const root = box(ctx);
+  byClass(root, "pair-approve-choice")[0].dispatch("click");
+  await settle();
+  assert.match(allText(root.querySelector(".pair-approve")), /terminó/);
+  assert.equal(byClass(root, "pair-approve-choice").length, 0);
+  assert.deepEqual(ctx.history.calls.map((h) => h.url), ["/"]);
+});
+
+test("S6: the countdown reaching zero ends the challenge before anything is sent", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID, { view: Object.assign({}, APPROVE_VIEW, { expires_in_s: 2 }) });
+  const { ui, wire, clock } = ctx;
+  await ui.refresh(); await settle();
+  clock.advance(2000); await settle();
+  const root = box(ctx);
+  assert.match(allText(root.querySelector(".pair-approve")), /terminó/);
+  assert.equal(byClass(root, "pair-approve-choice").length, 0);
+  assert.equal(root.querySelector(".pair-approve-deny"), null);
+  assert.equal(wire.calls.filter((c) => c.method === "POST").length, 0);
+});
+
+test("S3: a blank label never posts; a duplicate label keeps the challenge open", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID);
+  const posts = [];
+  ctx.wire.on("POST", APPROVE_PATH, (call) => {
+    posts.push(call);
+    return { status: 409, json: { error: "duplicate-label", detail: "device label already in use" } };
+  });
+  await ctx.ui.refresh(); await settle();
+  let root = box(ctx);
+  let label = root.querySelector(".pair-approve-label");
+  label.value = "   ";
+  label.dispatch("input");
+  byClass(root, "pair-approve-choice")[1].dispatch("click");
+  await settle();
+  assert.equal(posts.length, 0, "a blank label sends nothing");
+  assert.ok(box(ctx).querySelector(".pair-approve-name-error"), "the label error shows");
+
+  root = box(ctx);
+  label = root.querySelector(".pair-approve-label");
+  label.value = "móvil";
+  label.dispatch("input");
+  byClass(root, "pair-approve-choice")[1].dispatch("click");
+  await settle();
+  assert.equal(posts.length, 1);
+  assert.deepEqual(JSON.parse(posts[0].options.body), { decision: "approve", code: "AB23CD", label: "móvil" });
+  assert.equal(byClass(box(ctx), "pair-approve-choice").length, 3, "the challenge stays open");
+  assert.match(allText(box(ctx).querySelector(".pair-approve-name-error")), /en uso/);
+});
+
+test("S6: a view the device may not read (403) is forbidden, never an open challenge", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID, { view: { detail: "dispositivo no emparejado" }, viewStatus: 403 });
+  await ctx.ui.refresh(); await settle();
+  const root = box(ctx);
+  assert.match(allText(root.querySelector(".pair-approve")), /no puede dejar entrar/);
+  assert.equal(byClass(root, "pair-approve-choice").length, 0);
+});
+
+test("the approver card keeps the typed label across a re-render", async () => {
+  const ctx = approverUI("?r=" + PUBLIC_ID);
+  await ctx.ui.refresh(); await settle();
+  let label = box(ctx).querySelector(".pair-approve-label");
+  label.value = "tablet del salón";
+  label.dispatch("input");
+  ctx.ui.render();
+  label = box(ctx).querySelector(".pair-approve-label");
+  assert.equal(label.value, "tablet del salón");
+});
+
+/* ---- S10: contracts ---- */
+
+test("S10: pairing.js never writes through an HTML sink", () => {
+  const src = fs.readFileSync(
+    path.join(__dirname, "..", "..", "src", "herdr_brain", "static", "pairing.js"), "utf8");
+  for (const sink of [".innerHTML", "insertAdjacentHTML", ".outerHTML", "document.write"]) {
+    assert.ok(!src.includes(sink), "pairing.js must not contain " + sink);
+  }
+});
+
+test("S10: the poll secret rides the header seam only — never a URL anywhere", async () => {
+  const ctx = askerUI();
+  ctx.wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "pending", expires_in_s: 118 } }));
+  ctx.wire.on("DELETE", REQUEST_PATH, () => ({ status: 200, json: { status: "cancelled" } }));
+  await ctx.ui.startRequest();
+  ctx.clock.advance(2000); await settle();
+  await ctx.ui.cancelRequest();
+  for (const call of ctx.wire.calls) {
+    assert.equal(call.url.includes(POLL_SECRET), false, call.url);
+    assert.equal((call.options.body || "").includes(POLL_SECRET), false);
+  }
+  const headerCalls = ctx.wire.calls.filter((c) => c.options.headers[PAIR_POLL_HEADER] === POLL_SECRET);
+  assert.equal(headerCalls.length, 2, "poll + cancel carry the header");
+});
+
+test("P132-58: tr() rides window.I18N.t when app.js injected no t, and the built-in Spanish when the key is missing", async () => {
+  const ctx = makePairUI({ location: makeLocation() });
+  ctx.wire.on("GET", "/devices", () => ({ status: 200, json: { enforced: false, current: null, devices: [] } }));
+  globalThis.I18N = { t: (key) => (key === "pair.ask_start" ? "Request approval from another device" : key) };
+  try {
+    await ctx.ui.refresh(); await settle();
+    const root = box(ctx);
+    assert.equal(root.querySelector(".pair-ask-start").textContent, "Request approval from another device");
+    assert.match(root.querySelector(".pair-status").textContent, /Sin emparejar/, "missing keys fall back");
+  } finally {
+    delete globalThis.I18N;
+  }
+});
+
+test("P132-58: an injected t wins over the global dictionary", async () => {
+  const ctx = makePairUI({
+    location: makeLocation(),
+    t: (key) => (key === "pair.ask_start" ? "injected" : key),
+  });
+  ctx.wire.on("GET", "/devices", () => ({ status: 200, json: { enforced: false, current: null, devices: [] } }));
+  globalThis.I18N = { t: (key) => (key === "pair.ask_start" ? "global" : key) };
+  try {
+    await ctx.ui.refresh(); await settle();
+    assert.equal(box(ctx).querySelector(".pair-ask-start").textContent, "injected");
+  } finally {
+    delete globalThis.I18N;
+  }
+});
+
+test("P132-58: the es dictionary renders the P132-58 cards byte-identical to the built-in Spanish", async () => {
+  const es = require("../../src/herdr_brain/static/i18n/es.js");
+  const esT = (key) => (Object.prototype.hasOwnProperty.call(es, key) ? es[key] : key);
+  async function renderAsker(t) {
+    const ctx = askerUI({ t });
+    ctx.wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "pending", expires_in_s: 118 } }));
+    await ctx.ui.startRequest();
+    ctx.clock.advance(1000); await settle();
+    return allText(box(ctx));
+  }
+  async function renderApprover(t) {
+    const view = Object.assign({}, APPROVE_VIEW, { claim: "remote" });
+    const plain = makePairUI({ location: makeLocation("?r=" + PUBLIC_ID), t });
+    plain.storage.items[TOKEN_KEY] = "tok-1";
+    plain.wire.on("GET", "/devices", () => ({ status: 200, json: PAIRED_DEVICES }));
+    plain.wire.on("GET", APPROVE_PATH, () => ({ status: 200, json: view }));
+    await plain.ui.refresh(); await settle();
+    return allText(box(plain));
+  }
+  assert.equal(await renderAsker(esT), await renderAsker(undefined));
+  assert.equal(await renderApprover(esT), await renderApprover(undefined));
 });
