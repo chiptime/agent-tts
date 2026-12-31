@@ -59,6 +59,12 @@
   var REQUEST_TTL_S = 120;
   var REQUEST_POLL_MS = 2000;
   var TICK_MS = 1000;
+  /* The server's collection window after an approval
+   * (pair_request.COLLECT_GRACE_S). The asker keeps asking for exactly
+   * this long past its own countdown: the server, not the local clock,
+   * decides when a request is over — and the bound keeps the loop
+   * finite. */
+  var COLLECT_GRACE_MS = 30 * 1000;
   /* The device label bound the server enforces (normalize_label). */
   var LABEL_MAX = 48;
   /* The safe shape of the server's "Browser on OS" asker family. Only
@@ -716,6 +722,7 @@
         var resp = outcome.resp;
         var body = outcome.body;
         if (resp.ok && body.public_id && body.poll_secret && body.code) {
+          var deadlineAt = now() + (Number(body.expires_in_s) || REQUEST_TTL_S) * 1000;
           ask = {
             publicId: String(body.public_id),
             pollSecret: String(body.poll_secret),
@@ -724,7 +731,8 @@
             message: "",
             copied: false,
             polling: false,
-            deadlineAt: now() + (Number(body.expires_in_s) || REQUEST_TTL_S) * 1000,
+            deadlineAt: deadlineAt,
+            graceEndsAt: deadlineAt + COLLECT_GRACE_MS,
             nextPollAt: now() + REQUEST_POLL_MS
           };
           render();
@@ -766,12 +774,18 @@
       return tr("pair.ask_error", "No se pudo conectar con Brain. Inténtalo de nuevo.");
     }
 
-    /* One 1 s tick paints the countdown; every second tick polls. */
+    /* One 1 s tick paints the countdown; every second tick polls. Past
+     * the local countdown the asker keeps asking for one bounded grace:
+     * the server is the authority on liveness. A request it already
+     * expired answers "expired" on that very poll, and one approved (or
+     * mid-enrolment) at the buzzer still holds a token to collect. Only
+     * a server that never answers terminally runs the grace out — and
+     * then the loop ends locally, finite by construction. */
     function askTick() {
       if (!ask || ask.status !== "open") { stopTimer(); return; }
       var remaining = (ask.deadlineAt - now()) / 1000;
-      if (remaining <= 0) { endAsk("expired"); return; }
-      paintTimer(remaining);
+      if (remaining <= 0 && now() >= ask.graceEndsAt) { endAsk("expired"); return; }
+      paintTimer(Math.max(0, remaining));
       if (now() >= ask.nextPollAt) {
         ask.nextPollAt = now() + REQUEST_POLL_MS;
         pollRequest();
@@ -794,9 +808,16 @@
         /* 404 is the server's one answer for an unknown id AND a wrong
          * secret (constant time); 400 means the secret left the header. */
         if (resp.status === 404 || resp.status === 400) { endAsk("gone"); return; }
-        if (!resp.ok) return;  /* transient: the TTL bounds the retries */
+        if (!resp.ok) return;  /* transient: the TTL + grace bound the retries */
         if (body.status === "pending") {
           current.deadlineAt = now() + (Number(body.expires_in_s) || 0) * 1000;
+          current.graceEndsAt = current.deadlineAt + COLLECT_GRACE_MS;
+          return;
+        }
+        if (body.status === "answering") {
+          /* The approver tapped the right code and the server is
+           * enrolling the device (enrol_approved runs off the loop):
+           * in progress, nothing to anchor — the token comes next. */
           return;
         }
         if (body.status === "approved" && body.token) { collectApproval(body); return; }
@@ -804,7 +825,7 @@
         if (body.status === "expired") { endAsk("expired"); return; }
         endAsk("gone");  /* cancelled, collected, anything else */
       }, function () {
-        if (current === ask) current.polling = false;  /* network: bounded by the TTL */
+        if (current === ask) current.polling = false;  /* network: bounded by the TTL + grace */
       });
     }
 

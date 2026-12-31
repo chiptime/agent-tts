@@ -457,6 +457,46 @@ def test_s9_an_approved_poll_pairs_the_device_in_the_browser(karaoke_app):
     assert len(_sent(harness, "GET", REQUEST_PATH)) == 1
 
 
+def test_s9_correction_an_answering_poll_keeps_the_request_alive_and_the_token_is_collected(karaoke_app):
+    """Verifier finding against the live P132-57 backend: while the
+    approver's enrolment runs (asyncio.to_thread) the poll answers 200
+    {"status": "answering"} BEFORE "approved". That answer is in progress:
+    the asker must keep polling and collect the token on a later poll,
+    never treat it as gone (the uncollected token is revoked at 30 s)."""
+    harness, page = _load_asker(karaoke_app)
+    harness.respond(REQUEST_PATH, {"status": "answering"})
+    harness.respond("/devices", {
+        "enforced": True, "current": "tablet",
+        "devices": [{"label": "tablet", "createdAt": 1, "lastSeenAt": 2, "current": True}],
+    })
+    page.locator(".pair-ask-start").click()
+    expect(page.locator(".pair-ask-code")).to_have_text("AB23CD")
+    polls = ("() => __karaokeHarness.fetchCalls.filter(p => p === '" + REQUEST_PATH + "').length")
+
+    # TWO polls answer "answering" (2 s apart): the request stays open
+    # with the code showing — a second poll only happens if the first
+    # answering answer did not end the request.
+    page.wait_for_function(polls + " >= 2", timeout=15_000)
+    page.wait_for_timeout(400)  # let the second answer land
+    card = page.locator(".pair-ask")
+    expect(card).to_have_attribute("data-state", "open")
+    assert page.locator(".pair-ask-code").text_content() == "AB23CD"
+    assert "ya no existe" not in page.locator("#pairing-box").text_content()
+    assert "caducó" not in page.locator("#pairing-box").text_content()
+    assert page.evaluate(f"() => localStorage.getItem('{TOKEN_KEY}')") is None
+
+    # The enrolment finishes: the next poll collects the token.
+    harness.respond(REQUEST_PATH, {
+        "status": "approved", "token": "tok-new", "label": "tablet", "expires_at": None,
+    })
+    expect(page.locator(".pair-status")).to_have_text("📱 Emparejado como «tablet»", timeout=10_000)
+    assert page.evaluate(f"() => localStorage.getItem('{TOKEN_KEY}')") == "tok-new"
+    assert page.locator(".pair-ask").count() == 0
+    # Polling stopped with the collection.
+    page.wait_for_timeout(2500)
+    assert 3 <= len(_sent(harness, "GET", REQUEST_PATH)) <= 4
+
+
 def test_s9_no_approver_is_an_honest_message_with_zero_polling(karaoke_app):
     harness, page = _load_asker(
         karaoke_app,

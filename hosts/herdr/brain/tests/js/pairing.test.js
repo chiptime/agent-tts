@@ -843,18 +843,97 @@ test("S9: a transient poll failure keeps polling inside the TTL instead of dying
   assert.deepEqual(clock.live(), [1000]);
 });
 
-test("S9: the countdown hitting zero ends the request locally with no poll loop", async () => {
+/* P132-58 correction (verifier finding against the live P132-57 backend):
+ * while the approver's enrolment runs (asyncio.to_thread) the poll
+ * answers 200 {"status": "answering"} before "approved". "answering" is
+ * IN PROGRESS — the asker must keep polling and collect the token on the
+ * next poll. The server, not the local clock, is the authority on
+ * liveness: after the local countdown hits zero the asker keeps asking
+ * for one bounded grace (the server's own 30 s collection window). */
+
+function pairedTablet(ctx) {
+  ctx.wire.on("GET", "/devices", () => (ctx.storage.items[TOKEN_KEY]
+    ? { status: 200, json: { enforced: true, current: "tablet", devices: [] } }
+    : { status: 200, json: { enforced: true, current: null, devices: [] } }));
+}
+
+test("S9 correction: a 200 answering poll keeps the request alive and the next poll collects the token", async () => {
+  const ctx = askerUI();
+  const { ui, wire, storage, events, clock } = ctx;
+  pairedTablet(ctx);
+  const answers = [
+    { status: 200, json: { status: "pending", expires_in_s: 116 } },
+    { status: 200, json: { status: "answering" } },
+    { status: 200, json: { status: "approved", token: "tok-new", label: "tablet", expires_at: null } },
+  ];
+  wire.on("GET", REQUEST_PATH, () => answers.shift());
+  await ui.startRequest();
+  clock.advance(2000); await settle();   /* pending */
+  clock.advance(2000); await settle();   /* answering: the enrolment is in flight */
+  assert.equal(box(ctx).querySelector(".pair-ask").attributes["data-state"], "open",
+    "answering is in progress, not gone");
+  assert.ok(box(ctx).querySelector(".pair-ask-code"), "the code is still showing");
+  assert.deepEqual(clock.live(), [1000], "the poll goes on");
+  assert.equal(storage.items[TOKEN_KEY], undefined, "nothing to store yet");
+  clock.advance(2000); await settle();   /* approved */
+  assert.equal(storage.items[TOKEN_KEY], "tok-new", "the next poll collects the token");
+  assert.deepEqual(events, ["paired:tablet"]);
+  assert.deepEqual(clock.live(), []);
+});
+
+test("S9 correction: an approval landing right at the deadline is still collected", async () => {
+  const ctx = askerUI();
+  const { ui, wire, storage, events, clock } = ctx;
+  pairedTablet(ctx);
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "pending", expires_in_s: 1 } }));
+  await ui.startRequest();
+  clock.advance(2000); await settle();   /* pending: 1 s left (deadline t0+3 s) */
+  /* The approver taps the right code at the buzzer: the server is
+   * mid-enrolment when the local clock reaches 0:00. */
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "answering" } }));
+  clock.advance(1000); await settle();   /* 0:00 locally: the request is NOT buried */
+  assert.ok(box(ctx).querySelector(".pair-ask-code"), "the local clock alone does not end the request");
+  clock.advance(1000); await settle();   /* poll: answering */
+  assert.ok(box(ctx).querySelector(".pair-ask-code"));
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "approved", token: "tok-late", label: "tablet", expires_at: null } }));
+  clock.advance(2000); await settle();   /* poll: approved */
+  assert.equal(storage.items[TOKEN_KEY], "tok-late");
+  assert.deepEqual(events, ["paired:tablet"]);
+});
+
+test("S9: the countdown hitting zero asks the server once more; its expired answer ends the request", async () => {
   const ctx = askerUI();
   const { ui, wire, clock } = ctx;
-  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "pending", expires_in_s: 1 } }));
-  await ui.startRequest();               /* expires_in_s 120 -> tick the clock far past it */
-  clock.advance(1000); await settle();
-  clock.advance(1000); await settle();   /* poll: the server says 1 s left */
-  clock.advance(1000); await settle();   /* zero -> expired */
+  const answers = [
+    { status: 200, json: { status: "pending", expires_in_s: 1 } },
+    { status: 200, json: { status: "expired" } },
+  ];
+  wire.on("GET", REQUEST_PATH, () => answers.shift() || { status: 200, json: { status: "expired" } });
+  await ui.startRequest();
+  clock.advance(2000); await settle();   /* pending: 1 s left */
+  clock.advance(1000); await settle();   /* 0:00 locally: keep asking, bounded */
+  assert.ok(box(ctx).querySelector(".pair-ask-code"));
+  clock.advance(1000); await settle();   /* the server's own sweep answers expired */
   assert.match(allText(box(ctx).querySelector(".pair-ask")), /caducó/);
   assert.deepEqual(clock.live(), [], "the tick is gone");
   clock.advance(10000); await settle();
-  assert.equal(wire.to("GET", REQUEST_PATH).length, 1, "no polls after expiry");
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 2, "one extra poll, then nothing");
+});
+
+test("S9: a server that never answers terminally after the deadline cannot loop forever", async () => {
+  const ctx = askerUI();
+  const { ui, wire, clock } = ctx;
+  ctx.wire.on("POST", "/pair/request", () => ({ status: 200, json: Object.assign({}, REQUEST_OK, { expires_in_s: 2 }) }));
+  wire.on("GET", REQUEST_PATH, () => ({ status: 200, json: { status: "answering" } }));
+  await ui.startRequest();               /* deadline t0+2 s; the grace adds 30 s */
+  for (let i = 0; i < 31; i++) { clock.advance(1000); await settle(); }
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 15, "the bounded grace keeps asking every 2 s");
+  assert.ok(box(ctx).querySelector(".pair-ask-code"), "still open inside the grace");
+  clock.advance(1000); await settle();   /* the grace is over */
+  assert.match(allText(box(ctx).querySelector(".pair-ask")), /caducó/);
+  assert.deepEqual(clock.live(), []);
+  for (let i = 0; i < 20; i++) { clock.advance(1000); await settle(); }
+  assert.equal(wire.to("GET", REQUEST_PATH).length, 15, "zero polls after the grace: no infinite loop");
 });
 
 test("S9: 409 no-approver is an honest message with zero polling", async () => {

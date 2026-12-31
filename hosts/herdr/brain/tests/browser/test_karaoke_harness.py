@@ -425,7 +425,7 @@ EXPECTED_DIGESTS = {
     # asker card with the poll secret in the x-brain-pair-poll header,
     # the ?r= approver card with the 56px code choices). Zero new boot
     # fetches: the approver view loads only when ?r= is present.
-    "/pairing.js": "4c997aea1ea721ccfd4053b993d69b75d09c006f6d741c1e25f45fbac6360dcc",
+    "/pairing.js": "49570d79253a817f712348c68fe841235bde12a68e96429956819daf08e00dbf",
     "/stream-uplink.js": "b6219ada4a8f5753cdd3608b6e5733eba477f0027c79811b00914c85230f2324",
     "/stream-worklet.js": "af0ce65c1775eac8babad1c6727c345b30c59906581edd4f07d70ac8d2b61eec",
     "/tts-engine.js": "9af61a2bf9d708c552206d57bcba0bf0b730c4722c014f3c9ab807d890bd0aba",
