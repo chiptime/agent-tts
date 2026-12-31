@@ -14,6 +14,8 @@ recovers a live gate after reload (PRD-action-approval-gate §5).
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import hashlib
 import glob
 import hmac
@@ -3695,18 +3697,8 @@ def create_app(
     # outright: the local brain cannot read another machine's
     # filesystem, and a local fallback would read the WRONG workspace.
 
-    def _workspace_target(pane_id: Optional[str]) -> dict:
-        """Shared pane resolution for the /workspace/* routes."""
-        peer = crew_remote_peer(pane_id)
-        if peer is not None:
-            return {
-                "pane_id": pane_id,
-                "available": False,
-                "error": (
-                    "workspace explorer is local-only: a remote crew "
-                    "pane's files are not readable from this brain"
-                ),
-            }
+    def _local_workspace_target(pane_id: Optional[str]) -> dict:
+        """Resolve ONLY a local pane's workspace root (never forwards)."""
         try:
             target = tools.resolve_target(pane_id)
         except CrewTargetRefused as exc:
@@ -3735,25 +3727,108 @@ def create_app(
             }
         return {"pane_id": target.pane_id, "cwd": target.cwd, "available": True}
 
+    def _remote_local_only_refusal(pane_id: Optional[str]) -> dict:
+        return {
+            "pane_id": pane_id,
+            "available": False,
+            "error": (
+                "workspace explorer is local-only: a remote crew "
+                "pane's files are not readable from this brain"
+            ),
+        }
+
+    def _workspace_target(pane_id: Optional[str]) -> dict:
+        """Shared pane resolution for the /workspace/* routes."""
+        peer = crew_remote_peer(pane_id)
+        if peer is not None:
+            return _remote_local_only_refusal(pane_id)
+        return _local_workspace_target(pane_id)
+
+    def _crew_workspace_client(peer: str):
+        """Enrolled CrewClient for ``peer``, or None (fail-closed)."""
+        if crew_gateway is None:
+            return None
+        client_for = getattr(crew_gateway, "client_for", None)
+        if not callable(client_for):
+            return None
+        return client_for(peer)
+
+    def _mask_workspace_payload(value):
+        """Lead-side defense-in-depth masking for proxied workspace JSON.
+
+        Runs ``mask_text(..., hinted=False)`` over every string field
+        (including ``content``, ``diff``, ``error``, and multiline PEM
+        secrets) even when the peer sent unmasked data (P132-29 S4).
+        """
+        if isinstance(value, str):
+            return mask_text(value, hinted=False)
+        if isinstance(value, list):
+            return [_mask_workspace_payload(item) for item in value]
+        if isinstance(value, dict):
+            return {k: _mask_workspace_payload(v) for k, v in value.items()}
+        return value
+
+    async def _crew_workspace_call(peer: str, call):
+        """Run a read-only crew workspace RPC off the event loop (C8).
+
+        Passes no ``op`` to ``crew_call`` so neither success nor
+        transport/auth failure ever writes an audit line (P132-29 S6,
+        T3-fu). Masks error detail strings with ``hinted=False`` so a
+        member refusal can never leak a secret (S3).
+        """
+        try:
+            return await asyncio.to_thread(crew_call, peer, call)
+        except HTTPException as exc:
+            detail = exc.detail
+            if isinstance(detail, str):
+                detail = mask_text(detail, hinted=False)
+            raise HTTPException(status_code=exc.status_code, detail=detail) from exc
+
     @app.get("/workspace/tree")
-    def workspace_tree(
+    async def workspace_tree(
         pane_id: Optional[str] = None,
         path: str = "",
         depth: Optional[int] = None,
     ) -> dict:
         """Bounded file tree (size + mtime) of one pane's workspace."""
-        base = _workspace_target(pane_id)
+        peer = crew_remote_peer(pane_id)
+        if peer is not None:
+            if _crew_workspace_client(peer) is None:
+                return {**_remote_local_only_refusal(pane_id), "entries": [], "truncated": False}
+            _, rest = split_pane_id(pane_id or "")
+            payload = await _crew_workspace_call(
+                peer, lambda client: client.workspace_tree(rest, path=path, depth=depth)
+            )
+            if not isinstance(payload, dict):
+                raise HTTPException(status_code=502, detail="invalid peer workspace response")
+            masked = _mask_workspace_payload(payload)
+            masked["pane_id"] = pane_id
+            return masked
+        base = _local_workspace_target(pane_id)
         if not base.get("available"):
             return {**base, "entries": [], "truncated": False}
         payload = workspace.list_tree(base["cwd"], subpath=path, depth=depth)
         return {**base, **payload}
 
     @app.get("/workspace/file")
-    def workspace_file(
+    async def workspace_file(
         pane_id: Optional[str] = None, path: str = ""
     ) -> dict:
         """Traversal-safe, 64 KB-capped read of ONE workspace file."""
-        base = _workspace_target(pane_id)
+        peer = crew_remote_peer(pane_id)
+        if peer is not None:
+            if _crew_workspace_client(peer) is None:
+                return {**_remote_local_only_refusal(pane_id), "path": path, "content": None}
+            _, rest = split_pane_id(pane_id or "")
+            payload = await _crew_workspace_call(
+                peer, lambda client: client.workspace_file(rest, path=path)
+            )
+            if not isinstance(payload, dict):
+                raise HTTPException(status_code=502, detail="invalid peer workspace response")
+            masked = _mask_workspace_payload(payload)
+            masked["pane_id"] = pane_id
+            return masked
+        base = _local_workspace_target(pane_id)
         if not base.get("available"):
             return {**base, "path": path, "content": None}
         payload = workspace.read_file(base["cwd"], path)
@@ -3787,7 +3862,38 @@ def create_app(
         ):
             return JSONResponse(status_code=422, content={"detail": "invalid pane_id"})
 
-        base = _workspace_target(pane_id)
+        peer = crew_remote_peer(pane_id)
+        if peer is not None:
+            if _crew_workspace_client(peer) is None:
+                return JSONResponse(status_code=404, content={"detail": "unknown-path"})
+            _, rest = split_pane_id(pane_id or "")
+            payload = await _crew_workspace_call(
+                peer, lambda client: client.workspace_image(rest, path)
+            )
+            if not isinstance(payload, dict) or not isinstance(payload.get("data_b64"), str):
+                return JSONResponse(status_code=502, content={"detail": "invalid image response"})
+            data_b64 = payload["data_b64"]
+            max_b64 = ((workspace.MAX_IMAGE_BYTES + 2) // 3) * 4
+            if len(data_b64) > max_b64:
+                return JSONResponse(status_code=413, content={"detail": "image too large"})
+            try:
+                raw = base64.b64decode(data_b64, validate=True)
+            except (ValueError, binascii.Error):
+                return JSONResponse(status_code=502, content={"detail": "invalid image response"})
+            if len(raw) > workspace.MAX_IMAGE_BYTES:
+                return JSONResponse(status_code=413, content={"detail": "image too large"})
+            sniffed = workspace._sniff_image_mime(raw[:16])
+            if sniffed is None:
+                return JSONResponse(
+                    status_code=415, content={"detail": "unsupported image format"}
+                )
+            return Response(
+                content=raw,
+                media_type=sniffed,
+                headers=_IMAGE_SECURITY_HEADERS,
+            )
+
+        base = _local_workspace_target(pane_id)
         if not base.get("available"):
             return JSONResponse(status_code=404, content={"detail": "unknown-path"})
 
@@ -3828,7 +3934,7 @@ def create_app(
         return {**base, **payload}
 
     @app.get("/workspace/changes")
-    def workspace_changes(
+    async def workspace_changes(
         pane_id: Optional[str] = None,
         ref: Optional[str] = None,
         repo: Optional[str] = None,
@@ -3847,11 +3953,44 @@ def create_app(
         the payload is byte-compatible with the legacy callers (``ref``
         alone is legacy too).
         """
-        base = _workspace_target(pane_id)
         new_params = any(
             value not in (None, "") for value in (repo, path, view)
         ) or depth is not None or nested is not None
         include_repos = new_params and nested is not False
+        peer = crew_remote_peer(pane_id)
+        if peer is not None:
+            if _crew_workspace_client(peer) is None:
+                payload = {
+                    **_remote_local_only_refusal(pane_id),
+                    "is_git_repo": False,
+                    "entries": [],
+                    "commits": [],
+                    "diff": None,
+                    "truncated": False,
+                    "ref": None,
+                }
+                if include_repos:
+                    payload["repos"] = []
+                return payload
+            _, rest = split_pane_id(pane_id or "")
+            payload = await _crew_workspace_call(
+                peer,
+                lambda client: client.workspace_changes(
+                    rest,
+                    ref=ref,
+                    repo=repo,
+                    path=path,
+                    view=view,
+                    depth=depth,
+                    nested=nested,
+                ),
+            )
+            if not isinstance(payload, dict):
+                raise HTTPException(status_code=502, detail="invalid peer workspace response")
+            masked = _mask_workspace_payload(payload)
+            masked["pane_id"] = pane_id
+            return masked
+        base = _local_workspace_target(pane_id)
         if not base.get("available"):
             payload = {
                 **base,
@@ -8467,11 +8606,107 @@ def create_app(
                 replay_and_report(resolved, speak=False)
             return {"ok": True, "decision": word, "state": resolved.state}
 
+        def _safe_bool(raw):
+            if raw is None or raw == "":
+                return None
+            if isinstance(raw, bool):
+                return raw
+            lowered = str(raw).strip().lower()
+            if lowered in ("true", "1", "yes", "on"):
+                return True
+            if lowered in ("false", "0", "no", "off"):
+                return False
+            return None
+
+        def _h_workspace_tree(pane_id=None, path="", depth=None, **_query):
+            base = _local_workspace_target(pane_id)
+            if not base.get("available"):
+                return {**base, "entries": [], "truncated": False}
+            parsed_depth = _safe_int(depth, None) if depth not in (None, "") else None
+            payload = workspace.list_tree(base["cwd"], subpath=path or "", depth=parsed_depth)
+            return {**base, **payload}
+
+        def _h_workspace_file(pane_id=None, path="", **_query):
+            base = _local_workspace_target(pane_id)
+            if not base.get("available"):
+                return {**base, "path": path or "", "content": None}
+            payload = workspace.read_file(base["cwd"], path or "")
+            return {**base, **payload}
+
+        def _h_workspace_changes(
+            pane_id=None,
+            ref=None,
+            repo=None,
+            path=None,
+            view=None,
+            depth=None,
+            nested=None,
+            **_query,
+        ):
+            parsed_depth = _safe_int(depth, None) if depth not in (None, "") else None
+            parsed_nested = _safe_bool(nested)
+            new_params = any(
+                value not in (None, "") for value in (repo, path, view)
+            ) or parsed_depth is not None or parsed_nested is not None
+            include_repos = new_params and parsed_nested is not False
+            base = _local_workspace_target(pane_id)
+            if not base.get("available"):
+                payload = {
+                    **base,
+                    "is_git_repo": False,
+                    "entries": [],
+                    "commits": [],
+                    "diff": None,
+                    "truncated": False,
+                    "ref": None,
+                }
+                if include_repos:
+                    payload["repos"] = []
+                return payload
+            result = workspace.git_changes(
+                base["cwd"],
+                ref=ref or None,
+                repo=repo or None,
+                path=path or None,
+                view=view or None,
+            )
+            if include_repos:
+                result["repos"] = workspace.list_repos(
+                    base["cwd"],
+                    depth=parsed_depth if parsed_depth is not None else workspace.DEFAULT_LIST_DEPTH,
+                ).get("repos", [])
+            return {**base, **result}
+
+        def _h_workspace_image(pane_id=None, path=None, **_query):
+            if not isinstance(path, str) or not path.strip():
+                return 422, {"detail": "missing path"}
+            base = _local_workspace_target(pane_id)
+            if not base.get("available"):
+                return 404, {"detail": "unknown-path"}
+            result = workspace.read_image(base["cwd"], path)
+            if not result.get("ok"):
+                status = int(result.get("status", 404))
+                if status == 413:
+                    return 413, {"detail": "image too large"}
+                if status == 415:
+                    return 415, {"detail": "unsupported image format"}
+                return 404, {"detail": "unknown-path"}
+            return 200, {
+                "ok": True,
+                "media_type": result["media_type"],
+                "size": int(result["size"]),
+                "data_b64": base64.b64encode(result["data"]).decode("ascii"),
+            }
+
         crew_handlers = {
             "herd": _h_herd,
             "load": _h_load,
             "view": _h_view,
             "history": _h_history,
+            "workspace_tree": _h_workspace_tree,
+            "workspace_file": _h_workspace_file,
+            "workspace_changes": _h_workspace_changes,
+            "workspace_image": _h_workspace_image,
             "mirror": _h_mirror,
             "reply": _h_reply,
             "keys": _h_keys,
