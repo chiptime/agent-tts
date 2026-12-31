@@ -108,6 +108,9 @@ METADATA_KEYS = frozenset({
     # P132-04 broadcast events: ``target`` is strictly ``"all"`` or a
     # validated known roster host name (never unvalidated input).
     "target",
+    # P132-57 pair-request events: closed enum
+    # (loopback/lan/tailnet/internet/unknown), never raw IP or UA.
+    "network_class",
 })
 
 # A constant, never "⟨n chars⟩". An exact length is itself content — a

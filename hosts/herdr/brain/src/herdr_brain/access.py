@@ -258,6 +258,10 @@ _WRITE_RULES = (
     ("POST", re.compile(r"^/approval/[^/]+/(approve|reject|resolve)$")),
     ("PATCH", re.compile(r"^/approval/[^/]+$")),
     ("POST", re.compile(r"^/devices/revoke$")),
+    # P132-57: approving a 1-of-3 pair request enrols a new device —
+    # Origin + paired device bearer enforced. GET /pair/approve/{id}
+    # stays a device-gated read (never exempt).
+    ("POST", re.compile(r"^/pair/approve/[^/]+$")),
     # S5 web push: subscribing/unsubscribing changes which phones the
     # brain may wake, a transport test IS a delivery, and snooze /
     # cache-watch mutate persisted push state — all behind Origin +
@@ -368,7 +372,9 @@ def classify(method: str, path: str) -> str:
     PWA's local echo), ``POST /approval/{id}/action`` (keeps
     HERDR_BRAIN_APPROVAL_TOKEN because ntfy cannot attach a bearer) and
     the speech transport (job-token authenticated, unchanged)."""
-    if method == "POST" and path == "/pair":
+    if method == "POST" and path in ("/pair", "/pair/request"):
+        return "pair"
+    if method == "DELETE" and re.match(r"^/pair/request/[^/]+$", path):
         return "pair"
     if path == "/call/stream":
         return "write"
@@ -420,6 +426,9 @@ _DEVICE_EXEMPT_RULES = (
     ("POST", re.compile(r"^/approval/[^/]+/action$")),  # ntfy: its own token
     (None, re.compile(r"^/speech/[^/]+/(next|cancel)$")),  # job-token bound
     ("POST", re.compile(r"^/pair$")),  # the bootstrap itself (defence in depth)
+    ("POST", re.compile(r"^/pair/request$")),  # P132-57: unpaired device asks to join
+    ("GET", re.compile(r"^/pair/request/[^/]+$")),  # gated by x-brain-pair-poll header
+    ("DELETE", re.compile(r"^/pair/request/[^/]+$")),  # gated by Origin + x-brain-pair-poll
     (None, re.compile(r"^/call/stream$")),  # first-message device-token auth (PRD-03 / D9)
 )
 
