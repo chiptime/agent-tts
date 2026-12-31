@@ -32,6 +32,14 @@ def _page_with_hold(karaoke_app, pending):
     return harness, harness.load().page
 
 
+def _past_guard(page):
+    """P132-66b S5: the card ignores taps for 400 ms after it mounts (or
+    after the top hold changes). These tests answer on purpose, so they
+    wait the guard out; test_push_hook_ui.py proves the guarded tap."""
+    expect(page.locator("#hook-permission")).to_be_visible()
+    page.wait_for_timeout(450)
+
+
 def test_card_hidden_with_nothing_held(karaoke_app):
     harness, page = _page_with_hold(karaoke_app, [])
     expect(page.locator("#hook-permission")).to_be_hidden()
@@ -66,6 +74,7 @@ def test_allow_posts_the_decision_and_clears(karaoke_app):
         {"ok": True, "decision": "allow"},
         method="POST",
     )
+    _past_guard(page)
     page.locator("#hp-allow").click()
     # The toast for the granted decision…
     expect(page.locator("#toast")).to_contain_text("Permiso concedido", timeout=8000)
@@ -87,6 +96,7 @@ def test_deny_posts_the_decision(karaoke_app):
         {"ok": True, "decision": "deny"},
         method="POST",
     )
+    _past_guard(page)
     page.locator("#hp-deny").click()
     expect(page.locator("#toast")).to_contain_text("Permiso rechazado", timeout=8000)
     posted = [
@@ -107,6 +117,7 @@ def test_gone_hold_refreshes_without_an_error(karaoke_app):
         method="POST",
         status=409,
     )
+    _past_guard(page)
     page.locator("#hp-allow").click()
     # 409 is not an error toast: the card re-reads the pending list and
     # falls away once it comes back empty.
