@@ -143,7 +143,7 @@ test("refresh restores an existing matching browser subscription after reopening
   await made.ui.refresh();
   assert.equal(made.ui.state().endpoint, SUBSCRIPTION.endpoint);
   assert.ok(findButton(made.doc.getElementById("push-box"), "push-test"));
-  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key", "/push/snooze"]);
+  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key", "/push/snooze", "/push/cache-watch"]);
 });
 
 test("refresh does not trust a subscription for another server key", async () => {
@@ -205,6 +205,7 @@ test("enable asks permission, subscribes with the public key and posts", async (
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },  // refresh
     { status: 200, json: { muted_until_ms: null, muted: false } },    // snooze
+    { status: 200, json: { panes: [], global_enabled: false } },      // cache-watch
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },       // subscribe
   ];
   await made.ui.refresh();
@@ -249,6 +250,7 @@ test("a refused subscription (422) surfaces the server detail", async () => {
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
     { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 200, json: { panes: [], global_enabled: false } },
     { status: 422, json: { detail: "subscription needs keys.p256dh and keys.auth" } },
   ];
   await made.ui.refresh();
@@ -266,6 +268,7 @@ test("disable unsubscribes the server first, then the browser", async () => {
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
     { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 200, json: { panes: [], global_enabled: false } },
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
     { status: 200, json: { ok: true } },
   ];
@@ -311,6 +314,7 @@ test("sendTest posts /push/test and reports the sent count", async () => {
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
     { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 200, json: { panes: [], global_enabled: false } },
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
     { status: 200, json: { sent: 2 } },
   ];
@@ -368,6 +372,7 @@ async function enableWithExisting(existingKey) {
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "BRAINKEY" } },
     { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 200, json: { panes: [], global_enabled: false } },
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
   ];
   await made.ui.refresh();
@@ -419,7 +424,7 @@ test("denied permission never mutates an existing subscription or the server", a
   assert.equal(made.registration.calls.getSubscription, 0);
   assert.equal(made.registration.calls.unsubscribe, 0);
   assert.equal(made.registration.calls.subscribe.length, 0);
-  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key", "/push/snooze"]);
+  assert.deepEqual(made.http.calls.map((call) => call.url), ["/push/key", "/push/snooze", "/push/cache-watch"]);
 });
 
 /* ---- PN-08 S3: per-kind switches ----
@@ -565,6 +570,7 @@ test("a successful test leaves a persistent health line on the card", async () =
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
     { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 200, json: { panes: [], global_enabled: false } },
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
     { status: 200, json: { sent: 2 } },
   ];
@@ -610,6 +616,7 @@ test("a failed test writes nothing to the health record", async () => {
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
     { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 200, json: { panes: [], global_enabled: false } },
     { status: 200, json: { endpoint: SUBSCRIPTION.endpoint } },
   ];
   await made.ui.refresh();
@@ -655,6 +662,7 @@ test("snooze card renders 3 presets when unmuted and fetches /push/snooze", asyn
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
     { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 200, json: { panes: [], global_enabled: false } },
   ];
   await made.ui.refresh();
   const root = made.doc.getElementById("push-box");
@@ -664,7 +672,7 @@ test("snooze card renders 3 presets when unmuted and fetches /push/snooze", asyn
     ["30m", "1h", "4h"]
   );
   assert.equal(findByClass(root, "push-snooze-resume").length, 0);
-  assert.deepEqual(made.http.calls.map((c) => c.url), ["/push/key", "/push/snooze"]);
+  assert.deepEqual(made.http.calls.map((c) => c.url), ["/push/key", "/push/snooze", "/push/cache-watch"]);
 });
 
 test("snooze preset posts until = now + durationMs and shows role=status + Reanudar", async () => {
@@ -673,6 +681,7 @@ test("snooze preset posts until = now + durationMs and shows role=status + Reanu
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
     { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 200, json: { panes: [], global_enabled: false } },
     { status: 200, json: { muted_until_ms: nowMs + 30 * 60 * 1000, muted: true } },
   ];
   await made.ui.refresh();
@@ -698,6 +707,7 @@ test("snooze Reanudar posts {until: null} and restores presets", async () => {
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
     { status: 200, json: { muted_until_ms: nowMs + 60 * 60 * 1000, muted: true } },
+    { status: 200, json: { panes: [], global_enabled: false } },
     { status: 200, json: { muted_until_ms: null, muted: false } },
   ];
   await made.ui.refresh();
@@ -719,6 +729,7 @@ test("snooze HTTP error preserves previous state and renders inline alert", asyn
   made.http.responder.queue = [
     { status: 200, json: { enabled: true, public_key: "PUBKEY" } },
     { status: 200, json: { muted_until_ms: null, muted: false } },
+    { status: 200, json: { panes: [], global_enabled: false } },
     { status: 500, json: { detail: "store down" } },
   ];
   await made.ui.refresh();

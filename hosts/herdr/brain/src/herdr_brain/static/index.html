@@ -4620,6 +4620,40 @@
     .push-snooze-preset:disabled,
     .push-snooze-resume:disabled { opacity: 0.55; }
     .push-snooze-error { font-size: 12px; color: var(--danger); }
+    /* P132-64: per-pane cache watch list inside #push-box + header toggle. */
+    #cache-watch-btn { flex-shrink: 0; }
+    #cache-watch-btn[aria-pressed="true"] {
+      color: var(--accent);
+      border: 1px solid var(--accent);
+      background: var(--chip-bg);
+    }
+    #cache-watch-btn:disabled { opacity: 0.55; }
+    .push-watch {
+      margin-top: 6px; padding-top: 8px;
+      border-top: 1px solid var(--line);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .push-watch-title { font-size: 12px; font-weight: 700; color: var(--text); }
+    .push-watch-empty { font-size: 12px; color: var(--muted); }
+    .push-watch-list {
+      list-style: none; margin: 0; padding: 0;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .push-watch-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .push-watch-label {
+      font-size: 13px; color: var(--text);
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .push-watch-remove {
+      flex: 0 0 auto; min-height: 44px; min-width: 44px; padding: 0 12px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--chip-bg); color: var(--text);
+      font-size: 13px; cursor: pointer;
+    }
+    .push-watch-remove:disabled { opacity: 0.55; }
+    .push-watch-error { font-size: 12px; color: var(--danger); }
 
     /* Status cards (POST-08): Cuotas de IA + Carga del host ride the
      * pairing/push card language inside the Ajustes sheet. Bars are
@@ -5984,6 +6018,8 @@
          held + queued messages once the sheet has read the log (never
          polled, never fetched at boot). -->
     <button id="walky-btn" class="head-btn hidden" type="button" aria-haspopup="dialog" title="Mensajes con el agente" aria-label="Mensajes con el agente" data-i18n-title="walky.btn_title" data-i18n-aria-label="walky.btn_aria"><span aria-hidden="true">✉</span><span id="walky-badge" class="hidden"></span></button>
+    <!-- P132-64: per-pane cache watch toggle; shown ONLY when a live pane is viewed. -->
+    <button id="cache-watch-btn" class="head-btn hidden" type="button" aria-pressed="false" title="Vigilar caché de este pane" aria-label="Vigilar caché de este pane" data-i18n-title="push.watch_toggle_title" data-i18n-aria-label="push.watch_toggle_aria"><span aria-hidden="true">👁</span></button>
     <button id="settings-btn" class="head-btn" title="Ajustes" data-i18n-title="header.settings_title">⚙</button>
   </header>
   <button id="zen-exit-btn" type="button" title="Salir del Modo Zen" data-i18n="settings.zen_exit" data-i18n-title="settings.zen_exit_title">✕ Salir Zen</button>

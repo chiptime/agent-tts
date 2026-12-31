@@ -1643,6 +1643,12 @@
      * poll can neither retarget a half-typed reply nor point the pad at a
      * dialog other than the one on screen. */
     var viewed = viewedPane || lastEffectivePane || selectedPane;
+    /* P132-64: per-pane cache watch toggle tracks ONLY live viewed panes. */
+    var liveWatchPane = (viewed && herdEntry(viewed)) ? viewed : null;
+    if (liveWatchPane !== cacheWatchPane) {
+      cacheWatchPane = liveWatchPane;
+      syncCacheWatchBtn();
+    }
     var viewedBlocked = false;
     for (i = 0; i < blocked.length; i++) {
       if (blocked[i].pane_id === viewed) { viewedBlocked = true; break; }
@@ -4779,6 +4785,31 @@
    * operator looking at it, and the boot poll stays free of push
    * traffic. Fail-soft by design: a brain without push keys, a browser
    * without service workers — the card explains, the call goes on. */
+  var cacheWatchBtn = document.getElementById("cache-watch-btn");
+  var cacheWatchPane = null;
+
+  function cacheWatchLabelFor(paneId) {
+    var entry = paneId ? herdEntry(paneId) : null;
+    if (entry && typeof entry.label === "string" && entry.label) return entry.label;
+    if (entry && typeof entry.title === "string" && entry.title) return entry.title;
+    return paneId || "";
+  }
+
+  function syncCacheWatchBtn() {
+    if (!cacheWatchBtn) return;
+    cacheWatchBtn.classList.toggle("hidden", !cacheWatchPane);
+    var watched = Boolean(pushUI && cacheWatchPane && pushUI.isPaneWatched(cacheWatchPane));
+    cacheWatchBtn.setAttribute("aria-pressed", watched ? "true" : "false");
+    cacheWatchBtn.disabled = Boolean(pushUI && pushUI.state().cacheWatch.busy);
+    var titleKey = watched ? "push.watch_toggle_on_title" : "push.watch_toggle_title";
+    var ariaKey = watched ? "push.watch_toggle_on_aria" : "push.watch_toggle_aria";
+    var trFn = window.i18n && window.i18n.t;
+    var titleText = trFn ? trFn(titleKey) : titleKey;
+    var ariaText = trFn ? trFn(ariaKey) : ariaKey;
+    cacheWatchBtn.setAttribute("title", titleText);
+    cacheWatchBtn.setAttribute("aria-label", ariaText);
+  }
+
   var pushUI = null;
   if (window.Push) {
     pushUI = window.Push.createPushUI({
@@ -4791,7 +4822,28 @@
           return null;
         });
       },
-      showToast: showToast
+      showToast: showToast,
+      t: (window.i18n && window.i18n.t) ? window.i18n.t : null,
+      onCacheWatchChange: syncCacheWatchBtn
+    });
+  }
+
+  if (cacheWatchBtn) {
+    cacheWatchBtn.addEventListener("click", function () {
+      if (!cacheWatchPane || !pushUI) return;
+      var targetPane = cacheWatchPane;
+      var targetLabel = cacheWatchLabelFor(targetPane);
+      var toggle = function () {
+        var nextWatched = !pushUI.isPaneWatched(targetPane);
+        return pushUI.setCacheWatch(targetPane, nextWatched, targetLabel);
+      };
+      if (pushUI.state().cacheWatch.loaded) {
+        toggle();
+      } else {
+        pushUI.refreshCacheWatch().then(function (cw) {
+          if (cw && cacheWatchPane === targetPane) toggle();
+        });
+      }
     });
   }
 

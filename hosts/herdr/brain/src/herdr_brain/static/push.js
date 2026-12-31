@@ -137,9 +137,14 @@
       endpoint: null,
       busy: false,
       snooze: { muted: false, mutedUntilMs: null, busy: false, error: null, loaded: false },
+      cacheWatch: { panes: [], globalEnabled: false, busy: false, error: null, loaded: false },
     };
     var subscriptionRevision = 0;
     var snoozeRevision = 0;
+    var watchRevision = 0;
+    var onCacheWatchChange = typeof options.onCacheWatchChange === "function"
+      ? options.onCacheWatchChange
+      : null;
     var prefs = loadPrefs();
 
     function tr(key, fallback) {
@@ -239,6 +244,78 @@
 
       renderPrefs(root);
       renderSnooze(root);
+      renderCacheWatch(root);
+    }
+
+    function parseCacheWatchBody(body) {
+      if (!body || typeof body !== "object" || !Array.isArray(body.panes)) return null;
+      var panes = [];
+      for (var i = 0; i < body.panes.length; i++) {
+        var row = body.panes[i];
+        if (!row || typeof row !== "object" || typeof row.pane_id !== "string" || !row.pane_id) {
+          continue;
+        }
+        panes.push({
+          pane_id: row.pane_id,
+          label: typeof row.label === "string" ? row.label : "",
+          last_seen_ms: typeof row.last_seen_ms === "number" ? row.last_seen_ms : 0,
+          last_sent_ms: typeof row.last_sent_ms === "number" ? row.last_sent_ms : null,
+        });
+      }
+      return { panes: panes, globalEnabled: Boolean(body.global_enabled) };
+    }
+
+    function isPaneWatched(paneId) {
+      if (!paneId) return false;
+      for (var i = 0; i < state.cacheWatch.panes.length; i++) {
+        if (state.cacheWatch.panes[i].pane_id === paneId) return true;
+      }
+      return false;
+    }
+
+    function notifyCacheWatch() {
+      if (onCacheWatchChange) onCacheWatchChange(state.cacheWatch);
+    }
+
+    /* P132-64: server-backed per-pane cache watch list inside #push-box.
+     * No localStorage source of truth — state comes exclusively from
+     * GET/POST /push/cache-watch. All row text uses textContent only. */
+    function renderCacheWatch(root) {
+      var section = el("div", "push-watch");
+      section.appendChild(el("div", "push-watch-title", tr("push.watch_title", "Vigilancia de caché")));
+
+      if (state.cacheWatch.panes.length === 0) {
+        section.appendChild(el("div", "push-watch-empty", tr("push.watch_empty", "Ningún pane vigilado")));
+      } else {
+        var list = el("ul", "push-watch-list");
+        state.cacheWatch.panes.forEach(function (row) {
+          var item = el("li", "push-watch-row");
+          var display = row.label || row.pane_id;
+          item.appendChild(el("span", "push-watch-label", display));
+          var removeBtn = el("button", "push-watch-remove", tr("push.watch_remove", "Quitar"));
+          removeBtn.setAttribute("type", "button");
+          removeBtn.setAttribute("data-pane-id", row.pane_id);
+          removeBtn.setAttribute(
+            "aria-label",
+            tr("push.watch_remove_aria", "Dejar de vigilar {name}").replace("{name}", display)
+          );
+          removeBtn.disabled = state.cacheWatch.busy;
+          removeBtn.addEventListener("click", function () {
+            setCacheWatch(row.pane_id, false, row.label);
+          });
+          item.appendChild(removeBtn);
+          list.appendChild(item);
+        });
+        section.appendChild(list);
+      }
+
+      if (state.cacheWatch.error) {
+        var errNode = el("div", "push-watch-error", state.cacheWatch.error);
+        errNode.setAttribute("role", "alert");
+        section.appendChild(errNode);
+      }
+
+      root.appendChild(section);
     }
 
     function isSnoozeActive() {
@@ -424,6 +501,106 @@
         });
     }
 
+    function refreshCacheWatch() {
+      var revision = ++watchRevision;
+      return request("/push/cache-watch", { cache: "no-store" })
+        .then(function (resp) {
+          if (!resp.ok) {
+            return resp.json().then(
+              function (body) {
+                var detail = body && typeof body.detail === "string"
+                  ? body.detail
+                  : ("error " + resp.status);
+                throw new Error(detail);
+              },
+              function () { throw new Error("error " + resp.status); }
+            );
+          }
+          return resp.json().then(parseCacheWatchBody, function () { return null; });
+        })
+        .then(function (parsed) {
+          if (revision !== watchRevision || state.cacheWatch.busy) return state.cacheWatch;
+          if (parsed) {
+            state.cacheWatch.panes = parsed.panes;
+            state.cacheWatch.globalEnabled = parsed.globalEnabled;
+            state.cacheWatch.error = null;
+            state.cacheWatch.loaded = true;
+            render();
+            notifyCacheWatch();
+          }
+          return state.cacheWatch;
+        })
+        .catch(function (err) {
+          if (revision !== watchRevision || state.cacheWatch.busy) return null;
+          var detail = err && err.message
+            ? err.message
+            : tr("push.watch_network_error", "sin conexión");
+          state.cacheWatch.error = tr("push.watch_load_failed", "No se pudo cargar la vigilancia de caché: {error}")
+            .replace("{error}", detail);
+          render();
+          notifyCacheWatch();
+          return null;
+        });
+    }
+
+    function setCacheWatch(paneId, watched, label) {
+      if (state.cacheWatch.busy || !paneId) return Promise.resolve(null);
+      var revision = ++watchRevision;
+      state.cacheWatch.busy = true;
+      state.cacheWatch.error = null;
+      render();
+      notifyCacheWatch();
+      var payload = { pane_id: paneId, watched: Boolean(watched) };
+      if (typeof label === "string" && label) payload.label = label;
+      return request("/push/cache-watch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload)
+      })
+        .then(function (resp) {
+          if (!resp.ok) {
+            return resp.json().then(
+              function (body) {
+                var detail = body && typeof body.detail === "string"
+                  ? body.detail
+                  : ("error " + resp.status);
+                throw new Error(detail);
+              },
+              function () { throw new Error("error " + resp.status); }
+            );
+          }
+          return resp.json().then(function (body) {
+            var parsed = parseCacheWatchBody(body);
+            if (!parsed) throw new Error("invalid response");
+            return parsed;
+          });
+        })
+        .then(function (parsed) {
+          if (revision !== watchRevision) return null;
+          state.cacheWatch.panes = parsed.panes;
+          state.cacheWatch.globalEnabled = parsed.globalEnabled;
+          state.cacheWatch.error = null;
+          state.cacheWatch.loaded = true;
+          return "ok";
+        })
+        .catch(function (err) {
+          if (revision !== watchRevision) return null;
+          var detail = err && err.message
+            ? err.message
+            : tr("push.watch_network_error", "sin conexión");
+          state.cacheWatch.error = tr("push.watch_update_failed", "No se pudo actualizar la vigilancia de caché: {error}")
+            .replace("{error}", detail);
+          showToast(state.cacheWatch.error, 5000);
+          return null;
+        })
+        .then(function (outcome) {
+          state.cacheWatch.busy = false;
+          render();
+          notifyCacheWatch();
+          return outcome;
+        });
+    }
+
     function refresh() {
       var revision = ++subscriptionRevision;
       return request("/push/key", { cache: "no-store" })
@@ -440,6 +617,7 @@
           render();
           if (!info.enabled) return state;
           var snoozePromise = refreshSnooze();
+          var watchPromise = refreshCacheWatch();
           var subPromise;
           if (!info.publicKey || !getRegistration || state.busy ||
               notificationPermission() !== "granted") {
@@ -457,7 +635,7 @@
               return state;
             });
           }
-          return Promise.all([snoozePromise, subPromise]).then(function () { return state; });
+          return Promise.all([snoozePromise, watchPromise, subPromise]).then(function () { return state; });
         })
         .catch(function () { return null; });
     }
@@ -619,6 +797,9 @@
       refresh: refresh,
       refreshSnooze: refreshSnooze,
       setSnooze: setSnooze,
+      refreshCacheWatch: refreshCacheWatch,
+      setCacheWatch: setCacheWatch,
+      isPaneWatched: isPaneWatched,
       enable: enablePush,
       disable: disablePush,
       sendTest: sendTest,

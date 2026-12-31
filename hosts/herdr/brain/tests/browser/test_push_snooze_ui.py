@@ -26,6 +26,7 @@ def _snooze_harness(karaoke_app, *, initial_snooze=None):
     harness.respond("/push/key", {"enabled": True, "public_key": PUBLIC_KEY})
     state = dict(initial_snooze or {"muted_until_ms": None, "muted": False})
     harness.respond("/push/snooze", state)
+    harness.respond("/push/cache-watch", {"panes": [], "global_enabled": False})
     page = harness.load().page
     return harness, page, state
 
