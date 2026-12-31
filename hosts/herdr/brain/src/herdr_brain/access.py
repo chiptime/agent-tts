@@ -310,6 +310,13 @@ _WRITE_RULES = (
     # Origin + device gate and audited as session.worktree. GET
     # /session/worktree/plan stays a read and is never device-exempt.
     ("POST", re.compile(r"^/session/worktree$")),
+    # P132-38: adding, removing or renaming an added launcher mutates the
+    # persisted launchers-added.json (0600) — a row the operator can then
+    # launch through /operator/launch — so it is a write behind the same
+    # Origin + paired device bearer and the audit log. Exact paths only:
+    # GET /session/launchers/added stays a device-gated read (never
+    # exempt) and nested look-alikes keep reading as reads.
+    ("POST", re.compile(r"^/session/launchers/added(/remove|/rename)?$")),
     # parity-f7f S4: focusing a herdr workspace changes the operator's
     # REAL active workspace — a write behind the device gate and the
     # audit log, exactly like the launches whose workspace targeting it

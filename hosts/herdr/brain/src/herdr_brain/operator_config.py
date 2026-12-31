@@ -24,6 +24,14 @@ with one reported reason (file, row, reason) while its healthy siblings
 keep serving. An unparsable dock file keeps its last valid rows, if any;
 a missing or unreadable file clears that surface. Files reload by mtime
 on the next request — one cheap ``stat`` per surface under a lock.
+
+Added launchers (P132-38, ``launchers_added.py``) are a SEPARATE store
+under the state dir. They merge into the launcher allowlist READ-ONLY
+through :meth:`OperatorConfig.attach_added_launchers`: ``launchers()`` then
+answers the TOML rows followed by the added rows, so an added row launches
+through the unchanged ``launch_plan`` gate (``no_prompts`` included) and
+nothing here ever writes ``launchers.toml``. The ``config check`` report
+keeps counting TOML rows only.
 """
 
 from __future__ import annotations
@@ -36,7 +44,7 @@ import tomllib
 import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, Dict, NamedTuple, Optional, Tuple
+from typing import Callable, Dict, NamedTuple, Optional, Protocol, Tuple
 
 from .herdr import MAX_SEND_KEYS, PRESET_KEY_ALLOWLIST
 
@@ -585,6 +593,35 @@ _SURFACE_ROOTS = ("roots", FILE_ROOTS, validate_roots)
 _ALL_SURFACES = _SURFACES + (_SURFACE_ROOTS,)
 
 
+# ── added launchers: the READ-ONLY merge (P132-38) ─────────────────────────
+
+
+class AddedLaunchersSource(Protocol):
+    """What an attached added-launcher store contributes (structural):
+    verified rows already in the allowlist shape. ``launcher_rows`` never
+    raises for a corrupt or missing file — it answers fewer rows."""
+
+    def launcher_rows(self) -> Tuple[Launcher, ...]: ...  # pragma: no cover
+
+
+def merge_launchers(
+    operator_rows: Tuple[Launcher, ...], added_rows: Tuple[Launcher, ...]
+) -> Tuple[Launcher, ...]:
+    """The TOML rows first, then the added rows they do not shadow.
+
+    Pure. An operator row always wins an id collision, so an added row can
+    never replace something the operator authored; a duplicate inside
+    ``added_rows`` is dropped the same way (first one kept)."""
+    merged = list(operator_rows)
+    seen = {row.id for row in merged}
+    for row in added_rows:
+        if row.id in seen:
+            continue
+        seen.add(row.id)
+        merged.append(row)
+    return tuple(merged)
+
+
 class OperatorConfig:
     """Thread-safe, mtime-cached view of the four operator files.
 
@@ -601,10 +638,19 @@ class OperatorConfig:
         self._lock = threading.Lock()
         self._cache: Dict[str, _CacheEntry] = {}
         self._reload_counts: Dict[str, int] = {name: 0 for name, _, _ in _ALL_SURFACES}
+        self._added_launchers: Optional[AddedLaunchersSource] = None
 
     @property
     def config_dir(self) -> Path:
         return self._dir
+
+    def attach_added_launchers(self, source: AddedLaunchersSource) -> None:
+        """Attach the added-launcher store (P132-38) — the same
+        attach-after-construction seam the tools use, so injected catalogs
+        keep their plain behavior until the composition root attaches the
+        store. Read-only on ``launchers.toml`` by construction: the source
+        only ADDS rows to what :meth:`launchers` answers."""
+        self._added_launchers = source
 
     def reload_counts(self) -> Dict[str, int]:
         """Reloads served per surface — test observability for the
@@ -661,7 +707,20 @@ class OperatorConfig:
         return self._surface("key_presets")[0]
 
     def launchers(self) -> Tuple[Launcher, ...]:
-        return self._surface("launchers")[0]
+        """The validated ``launchers.toml`` rows, then — when a store is
+        attached — the verified added rows (P132-38, read-only merge).
+        A source that cannot answer adds nothing: the TOML rows keep
+        serving exactly as before."""
+        rows = self._surface("launchers")[0]
+        source = self._added_launchers
+        if source is None:
+            return rows
+        try:
+            added = tuple(source.launcher_rows())
+        except Exception:  # noqa: BLE001 — fail-closed: no rows from a broken source
+            logger.warning("added launchers unreadable — serving operator rows only")
+            return rows
+        return merge_launchers(rows, added)
 
     def roots(self) -> Tuple[Root, ...]:
         """The allowed cwd roots for the PWA "New" sheet (doc 03 §2)."""

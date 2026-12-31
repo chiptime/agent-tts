@@ -653,5 +653,64 @@ def test_pair_request_and_approve_follow_access_matrix():
         assert refusal == access.DEVICE_NOT_PAIRED
 
 
+def test_added_launcher_routes_follow_the_write_and_read_matrix():
+    """P132-38 S1/S5: POST /session/launchers/added{,/remove,/rename}
+    persist launcher rows — write gate (Origin + paired device bearer),
+    never device-exempt. GET /session/launchers/added stays a device-gated
+    read and never accepts a query-string token."""
+    for path in (
+        "/session/launchers/added",
+        "/session/launchers/added/remove",
+        "/session/launchers/added/rename",
+    ):
+        assert access.classify("POST", path) == "write"
+        assert access.is_device_exempt("POST", path) is False
+        # method and path confusion must not inherit the write rule
+        assert access.classify("GET", path) == "read"
+        assert access.classify("DELETE", path) == "read"
+        assert access.classify("PUT", path) == "read"
+    assert access.classify("POST", "/session/launchers/added/extra") == "read"
+    assert access.classify("POST", "/session/launchers/added/remove/extra") == "read"
+    assert access.classify("POST", "/session/launchers") == "read"
+    assert access.classify("POST", "/session/launchers/addedX") == "read"
+
+    assert access.classify("GET", "/session/launchers/added") == "read"
+    assert access.is_device_exempt("GET", "/session/launchers/added") is False
+    assert access.query_token_allowed("GET", "/session/launchers/added") is False
+
+    cfg = gate_settings()
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net"}, "write", cfg
+    ) == access.ORIGIN_REQUIRED
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net", "origin": "https://node.tail1234.ts.net"},
+        "write",
+        cfg,
+    ) is None
+
+    class EnforcedStore:
+        def enforced(self):
+            return True
+
+        def resolve_status(self, token):
+            return "invalid", None
+
+        def peek(self, token):
+            return None
+
+        def resolve(self, token):
+            return None
+
+    for method, path in (
+        ("GET", "/session/launchers/added"),
+        ("POST", "/session/launchers/added"),
+        ("POST", "/session/launchers/added/remove"),
+        ("POST", "/session/launchers/added/rename"),
+    ):
+        label, refusal = access.guard(
+            {"host": "127.0.0.1"}, method, path, cfg, EnforcedStore()
+        )
+        assert label is None
+        assert refusal == access.DEVICE_NOT_PAIRED
 
 

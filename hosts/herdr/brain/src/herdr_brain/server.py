@@ -59,6 +59,8 @@ from .approval_lexicon import (
 )
 from . import access as access_module
 from . import folder_store as folder_store_module
+from . import launchers_added as launchers_added_module
+from . import recipes as recipes_module
 from . import session_launcher
 from . import pins_store as pins_store_module
 from . import uploads as uploads_module
@@ -1930,6 +1932,16 @@ def create_app(
     # HERDR_BRAIN_CONFIG_DIR / XDG like config.env.
     if operator_config is None:
         operator_config = OperatorConfig()
+
+    # P132-38: recipe-only added launchers (launchers_added.py), bound to
+    # THIS app's state dir. Lazy: nothing is read or created at boot. The
+    # rows merge READ-ONLY into the launcher allowlist above, so they list
+    # in /operator/config and launch through the UNCHANGED /operator/launch
+    # gate (no_prompts confirmation included); launchers.toml is never
+    # touched. Injected catalogs take the same attach seam as the tools.
+    added_launchers = launchers_added_module.AddedLaunchersStore(cfg.state_dir)
+    if hasattr(operator_config, "attach_added_launchers"):
+        operator_config.attach_added_launchers(added_launchers)
 
     # Claude slash-command discovery cache (P132-17b): 30 s TTL memo
     # guarded by a threading.Lock because discovery runs off the event
@@ -7447,6 +7459,216 @@ def create_app(
             return folder_store_module.browse_folders(path, roots)
         except folder_store_module.UnknownPathError:
             raise HTTPException(status_code=404, detail="unknown-path") from None
+
+    # ── Added launchers (P132-38): recipe rows, never client argv ─────
+
+    # Fixed 422 strings (C5): a refusal never echoes a client key or value.
+    _ADDED_ADD_INVALID = (
+        'cuerpo invalido: se espera {"label": "<str>", "harness": "<str>", "options": {}}'
+    )
+    _ADDED_REMOVE_INVALID = 'cuerpo invalido: se espera {"id": "<str>"}'
+    _ADDED_RENAME_INVALID = (
+        'cuerpo invalido: se espera {"id": "<str>", "label": "<str>"}'
+    )
+    _ADDED_WRITE_FAILED = "no se pudo guardar el lanzador añadido"
+
+    def _added_public(entry: launchers_added_module.AddedLauncher) -> dict:
+        """One added launcher as a client sees it: its identity and its own
+        recipe choices. The argv NEVER crosses a read route (the row
+        launches by id through /operator/launch like any other)."""
+        return {
+            "id": entry.id,
+            "label": entry.label,
+            "harness": entry.harness,
+            "options": dict(entry.options),
+            "no_prompts": entry.no_prompts,
+        }
+
+    def _added_audit(action: str, request: Request, outcome: str, **meta) -> None:
+        """One line per attempt: outcome plus the metadata that is KNOWN
+        (the minted entry id, a canonical harness name, a label LENGTH) —
+        never the label text, an option value or the argv (S5)."""
+        detail: dict = {"outcome": outcome}
+        for key in ("entry_id", "harness", "label_len"):
+            if meta.get(key) is not None:
+                detail[key] = meta[key]
+        audit_log.record({
+            "action": action,
+            "device": audit_device(request),
+            "detail": detail,
+        })
+
+    @app.get("/session/launchers/added")
+    def session_launchers_added() -> dict:
+        """The added launchers, the recipe catalog a client may choose from,
+        the corrupt flag and the cap (device-gated read, never exempt).
+
+        A corrupt file reads as no entries with ``corrupt: true``; a
+        tampered or stale row is simply absent (re-verified on read)."""
+        entries, corrupt = added_launchers.snapshot()
+        return {
+            "entries": [_added_public(entry) for entry in entries],
+            "recipes": recipes_module.recipe_catalog(),
+            "corrupt": corrupt,
+            "max_entries": launchers_added_module.MAX_ADDED_LAUNCHERS,
+        }
+
+    @app.post("/session/launchers/added")
+    async def session_launchers_added_add(request: Request) -> dict:
+        """Append one RECIPE row: ``{label, harness, options}`` and nothing
+        else — a client-supplied ``argv`` or ``command`` is an unexpected
+        key (422). The command line is built server-side from the
+        versioned table; the store write runs off the event loop via
+        ``asyncio.to_thread`` (C8). Every attempt is audited as
+        ``launcher.added.add``."""
+        def _audit(outcome: str, **meta) -> None:
+            _added_audit("launcher.added.add", request, outcome, **meta)
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            _audit("invalid_body")
+            raise HTTPException(status_code=422, detail=_ADDED_ADD_INVALID) from None
+        if not (
+            isinstance(payload, dict)
+            and set(payload) == {"label", "harness", "options"}
+            and isinstance(payload["label"], str)
+            and isinstance(payload["harness"], str)
+            and isinstance(payload["options"], dict)
+        ):
+            _audit("invalid_body")
+            raise HTTPException(status_code=422, detail=_ADDED_ADD_INVALID)
+        label: str = payload["label"]
+        harness: str = payload["harness"]
+        options: dict = payload["options"]
+        label_len = len(label)
+        # Only a CANONICAL table name is ever audited — never raw input.
+        known = recipes_module.canonical_harness(harness)
+        try:
+            entry = await asyncio.to_thread(
+                added_launchers.add_entry, label, harness, options
+            )
+        except launchers_added_module.InvalidLabelError:
+            _audit("invalid_label", label_len=label_len)
+            raise HTTPException(
+                status_code=422, detail="launchers.invalid_label"
+            ) from None
+        except recipes_module.RecipeError as exc:
+            _audit(exc.reason, harness=known, label_len=label_len)
+            raise HTTPException(
+                status_code=422, detail=f"launchers.{exc.reason}"
+            ) from None
+        except launchers_added_module.DuplicateLauncherError:
+            _audit("duplicate", harness=known, label_len=label_len)
+            raise HTTPException(
+                status_code=409, detail="launchers.duplicate"
+            ) from None
+        except launchers_added_module.LaunchersLimitError:
+            _audit("limit_reached", harness=known, label_len=label_len)
+            raise HTTPException(
+                status_code=409, detail="launchers.limit_reached"
+            ) from None
+        except launchers_added_module.CorruptStoreError:
+            _audit("corrupt", harness=known, label_len=label_len)
+            raise HTTPException(
+                status_code=409, detail="launchers.corrupt"
+            ) from None
+        except launchers_added_module.LauncherWriteError:
+            _audit("write_failed", harness=known, label_len=label_len)
+            raise HTTPException(
+                status_code=500, detail=_ADDED_WRITE_FAILED
+            ) from None
+        _audit("added", entry_id=entry.id, harness=entry.harness, label_len=label_len)
+        return {"ok": True, "entry": _added_public(entry)}
+
+    @app.post("/session/launchers/added/remove")
+    async def session_launchers_added_remove(request: Request) -> dict:
+        """Remove one added launcher by its minted id (``{id}`` only). A
+        corrupt store refuses without touching the file; an id that is
+        not there (or no longer reconstructs) is a 404. Audited as
+        ``launcher.added.remove``; the write runs via ``asyncio.to_thread``."""
+        def _audit(outcome: str, **meta) -> None:
+            _added_audit("launcher.added.remove", request, outcome, **meta)
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            _audit("invalid_body")
+            raise HTTPException(
+                status_code=422, detail=_ADDED_REMOVE_INVALID
+            ) from None
+        if not (
+            isinstance(payload, dict)
+            and set(payload) == {"id"}
+            and launchers_added_module.valid_entry_id(payload["id"])
+        ):
+            _audit("invalid_body")
+            raise HTTPException(status_code=422, detail=_ADDED_REMOVE_INVALID)
+        entry_id: str = payload["id"]
+        try:
+            await asyncio.to_thread(added_launchers.remove_entry, entry_id)
+        except launchers_added_module.CorruptStoreError:
+            _audit("corrupt", entry_id=entry_id)
+            raise HTTPException(status_code=409, detail="launchers.corrupt") from None
+        except launchers_added_module.UnknownEntryError:
+            _audit("unknown", entry_id=entry_id)
+            raise HTTPException(
+                status_code=404, detail="launchers.unknown"
+            ) from None
+        except launchers_added_module.LauncherWriteError:
+            _audit("write_failed", entry_id=entry_id)
+            raise HTTPException(status_code=500, detail=_ADDED_WRITE_FAILED) from None
+        _audit("removed", entry_id=entry_id)
+        return {"ok": True, "id": entry_id}
+
+    @app.post("/session/launchers/added/rename")
+    async def session_launchers_added_rename(request: Request) -> dict:
+        """Relabel one added launcher (``{id, label}`` only — the recipe
+        is untouched). Audited as ``launcher.added.rename``; the write runs
+        via ``asyncio.to_thread``."""
+        def _audit(outcome: str, **meta) -> None:
+            _added_audit("launcher.added.rename", request, outcome, **meta)
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            _audit("invalid_body")
+            raise HTTPException(
+                status_code=422, detail=_ADDED_RENAME_INVALID
+            ) from None
+        if not (
+            isinstance(payload, dict)
+            and set(payload) == {"id", "label"}
+            and launchers_added_module.valid_entry_id(payload["id"])
+            and isinstance(payload["label"], str)
+        ):
+            _audit("invalid_body")
+            raise HTTPException(status_code=422, detail=_ADDED_RENAME_INVALID)
+        entry_id: str = payload["id"]
+        label: str = payload["label"]
+        label_len = len(label)
+        try:
+            entry = await asyncio.to_thread(
+                added_launchers.rename_entry, entry_id, label
+            )
+        except launchers_added_module.InvalidLabelError:
+            _audit("invalid_label", entry_id=entry_id, label_len=label_len)
+            raise HTTPException(
+                status_code=422, detail="launchers.invalid_label"
+            ) from None
+        except launchers_added_module.CorruptStoreError:
+            _audit("corrupt", entry_id=entry_id)
+            raise HTTPException(status_code=409, detail="launchers.corrupt") from None
+        except launchers_added_module.UnknownEntryError:
+            _audit("unknown", entry_id=entry_id)
+            raise HTTPException(
+                status_code=404, detail="launchers.unknown"
+            ) from None
+        except launchers_added_module.LauncherWriteError:
+            _audit("write_failed", entry_id=entry_id)
+            raise HTTPException(status_code=500, detail=_ADDED_WRITE_FAILED) from None
+        _audit("renamed", entry_id=entry.id, label_len=label_len)
+        return {"ok": True, "entry": _added_public(entry)}
 
     # ── Hardened git worktrees (P132-33b, Q18) ────────────────────────
 
