@@ -28,7 +28,10 @@ Socket protocol (v1, one request and one reply per connection, each a
 newline-terminated JSON object):
 
 * hook → brain: ``{"v":1,"hook_event_name":"PreToolUse","tool_name":…,
-  "tool_input":{…},"session_id":…,"cwd":…}``
+  "tool_input":{…},"session_id":…,"cwd":…}`` — plus an OPTIONAL
+  ``"options"`` list (P132-66a: strings or ``{"label", "description",
+  "decision"}`` objects the PWA card shows as buttons; see
+  :func:`normalize_options`). The reply stays the binary allow/deny.
 * brain → hook: ``{"v":1,"decision":"allow"|"deny","reason":…}``
 
 The socket lives under the brain's state dir (0700 dir, 0600 socket,
@@ -42,6 +45,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
 import socket
 import sys
@@ -81,6 +85,28 @@ SUMMARY_MAX_CHARS = 240
 #: Bash commands and file edits carry the one field worth previewing;
 #: anything else falls back to a compact JSON rendering.
 _PREVIEW_FIELDS = ("command", "file_path", "path", "url", "pattern", "description")
+
+#: The hook card shows the tool's REAL input (P132-66a): this many lines,
+#: each capped, plus the count of omitted lines. Masking runs on the
+#: WHOLE text BEFORE this cut (the brain security invariant): a secret
+#: straddling the cut — a PEM block opening on line 7 and closing on
+#: line 14 — would lose its END fence to the truncation and leak raw
+#: if the cut came first.
+TOOL_INPUT_MAX_LINES = 8
+TOOL_INPUT_LINE_MAX_CHARS = 400
+
+#: Structured options a hook request may declare (P132-66a): at most this
+#: many; label and description are capped AFTER masking, for the same
+#: reason as the input.
+OPTIONS_MAX = 8
+OPTION_LABEL_MAX_CHARS = 120
+OPTION_DESCRIPTION_MAX_CHARS = 240
+
+#: A PRIVATE KEY fence the block detector left behind. The detector needs
+#: BOTH fences, so a body that lost its END line would otherwise survive
+#: unmasked: fail closed from that fence to the end of the text.
+_PEM_BEGIN_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----")
+_PEM_PLACEHOLDER = "[masked:private-key]"
 
 
 def hook_timeout_s_from_env(env: Optional[Dict[str, str]] = None) -> float:
@@ -130,6 +156,128 @@ def summarize_tool_input(tool_name: str, tool_input: Any) -> str:
     return masked[: SUMMARY_MAX_CHARS - 1] + "…"
 
 
+def _compact_json(value: Any) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):  # circular refs and the like
+        return str(value)
+
+
+def render_tool_input(tool_input: Any) -> str:
+    """The tool's REAL input as readable text — unmasked, uncut.
+
+    A dict renders one ``key: value`` entry per line in the order the
+    harness sent it; a string value keeps its own line breaks (a file
+    write shows the first lines of its content), anything else renders
+    as compact JSON. Non-dict input renders as JSON; ``None`` is empty.
+    """
+    if tool_input is None:
+        return ""
+    if isinstance(tool_input, dict):
+        return "\n".join(
+            f"{key}: {value if isinstance(value, str) else _compact_json(value)}"
+            for key, value in tool_input.items()
+        )
+    return _compact_json(tool_input)
+
+
+def _mask_whole(text: str) -> str:
+    """Masks ``text`` whole (unhinted — like every excerpt) and fails
+    closed on a PRIVATE KEY fence the block detector left behind."""
+    masked = mask_text(text, hinted=False)
+    open_fence = _PEM_BEGIN_RE.search(masked)
+    if open_fence is not None:
+        masked = masked[: open_fence.start()] + _PEM_PLACEHOLDER
+    return masked
+
+
+def _mask_display(text: str, max_chars: int) -> str:
+    """Masks ``text`` whole, then caps it to ``max_chars``.
+
+    The order is the invariant: only MASKED bytes are ever cut, so a
+    secret the cap would bisect never loses its detectable shape.
+    """
+    masked = _mask_whole(text)
+    if len(masked) > max_chars:
+        masked = masked[: max_chars - 1] + "…"
+    return masked
+
+
+def project_tool_input(tool_input: Any) -> Tuple[str, int]:
+    """``(tool_input, tool_input_extra_lines)`` for the wire payload.
+
+    Render the WHOLE input, mask the WHOLE text (multiline PEM, JWT,
+    bearer, URL credentials, provider keys — unhinted, like every
+    excerpt), THEN cut to ``TOOL_INPUT_MAX_LINES`` lines and cap each
+    line. ``extra`` counts the lines beyond the window in the MASKED
+    text — the view the card shows (a PEM block is one line there).
+    """
+    lines = _mask_whole(render_tool_input(tool_input)).splitlines()
+    shown = [
+        line
+        if len(line) <= TOOL_INPUT_LINE_MAX_CHARS
+        else line[: TOOL_INPUT_LINE_MAX_CHARS - 1] + "…"
+        for line in lines[:TOOL_INPUT_MAX_LINES]
+    ]
+    return "\n".join(shown), max(0, len(lines) - TOOL_INPUT_MAX_LINES)
+
+
+def normalize_options(raw: Any) -> Tuple[Dict[str, Any], ...]:
+    """Validates the options a hook request declared — RAW, unmasked.
+
+    Each surviving entry is ``{"id", "label", "description", "decision"}``:
+    ``id`` is the 1-based position as a string, ``label`` is required (a
+    non-blank string), ``description`` is a string or None, ``decision``
+    is ``allow``/``deny`` or None (the card shows the option; the binary
+    answer stays the client's call). A string entry is a bare label.
+    Anything else — a non-list, a blank label, a number, an unknown
+    shape — is dropped, never guessed; at most ``OPTIONS_MAX`` survive.
+    Masking is NOT done here: it happens on the way out
+    (:meth:`HeldPermission.as_payload`), whole, before the cap.
+    """
+    if not isinstance(raw, list):
+        return ()
+    options: List[Dict[str, Any]] = []
+    for entry in raw:
+        if isinstance(entry, str):
+            entry = {"label": entry}
+        if not isinstance(entry, dict):
+            continue
+        label = entry.get("label")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        description = entry.get("description")
+        if not isinstance(description, str) or not description.strip():
+            description = None
+        decision = entry.get("decision")
+        if decision not in DECISIONS:
+            decision = None
+        options.append(
+            {
+                "id": str(len(options) + 1),
+                "label": label,
+                "description": description,
+                "decision": decision,
+            }
+        )
+        if len(options) == OPTIONS_MAX:
+            break
+    return tuple(options)
+
+
+def _option_payload(option: Dict[str, Any]) -> dict:
+    """One option on the wire: masked whole, then capped."""
+    description = option["description"]
+    return {
+        "id": option["id"],
+        "label": _mask_display(option["label"], OPTION_LABEL_MAX_CHARS),
+        "description": None
+        if description is None
+        else _mask_display(description, OPTION_DESCRIPTION_MAX_CHARS),
+        "decision": option["decision"],
+    }
+
+
 @dataclass
 class HeldPermission:
     """One hook connection waiting for the operator's decision."""
@@ -146,10 +294,23 @@ class HeldPermission:
     decision: Optional[str] = None
     decided_by: Optional[str] = None
     event: threading.Event = field(default_factory=threading.Event)
+    # P132-66a: the REAL input and the declared options, kept RAW — masked
+    # only on the way out (as_payload), never rewritten in place. Neither
+    # joins the repr: a logged or asserted hold must not print a secret.
+    tool_input: Any = field(default=None, repr=False)
+    options: Tuple[Dict[str, Any], ...] = field(default=(), repr=False)
 
     def as_payload(self, now: Optional[float] = None) -> dict:
-        """The PWA/list wire shape: masked summary, no secrets, no tokens."""
+        """The PWA/list wire shape: masked previews only — no secrets, no tokens.
+
+        P132-66a (strictly additive): ``tool_input`` is the real input
+        masked on the WHOLE text BEFORE the 8-line cut,
+        ``tool_input_extra_lines`` counts what the cut omitted, and
+        ``options`` are the declared options (masked whole, then capped).
+        The stored record is never touched.
+        """
         current = time.time() if now is None else now
+        tool_input, extra_lines = project_tool_input(self.tool_input)
         return {
             "request_id": self.request_id,
             "tool_name": self.tool_name,
@@ -160,6 +321,9 @@ class HeldPermission:
             "agent": self.agent,
             "created_at": self.created_at,
             "expires_in_s": max(0.0, round(self.deadline_at - current, 1)),
+            "tool_input": tool_input,
+            "tool_input_extra_lines": extra_lines,
+            "options": [_option_payload(option) for option in self.options],
         }
 
 
@@ -225,8 +389,15 @@ class HookPermissionBroker:
         pane_id: Optional[str] = None,
         agent: Optional[str] = None,
         timeout_s: Optional[float] = None,
+        options: Any = None,
     ) -> HeldPermission:
-        """Registers one held request with an unguessable id."""
+        """Registers one held request with an unguessable id.
+
+        ``tool_input`` is kept RAW for the card projection (masked on the
+        way out, never here); ``options`` is whatever the hook request
+        declared, validated by :func:`normalize_options` (absent or
+        invalid → no options).
+        """
         now = self._clock()
         window = self.timeout_s if timeout_s is None else float(timeout_s)
         held = HeldPermission(
@@ -239,6 +410,8 @@ class HookPermissionBroker:
             deadline_at=now + window,
             pane_id=pane_id,
             agent=agent,
+            tool_input=tool_input,
+            options=normalize_options(options),
         )
         with self._lock:
             self._sweep(now)
@@ -491,6 +664,8 @@ class HookPermissionSocketServer:
             cwd=str(request.get("cwd") or ""),
             pane_id=pane_id,
             agent=agent,
+            # P132-66a: optional, validated at the broker (absent → none).
+            options=request.get("options"),
         )
         decided = self._broker.wait(held)
         if not decided or held.decision is None:
@@ -574,6 +749,11 @@ def run_hook(
             "session_id": request.get("session_id"),
             "cwd": request.get("cwd"),
         }
+        options = request.get("options")
+        if isinstance(options, list):
+            # P132-66a: declared options ride the wire ONLY when present,
+            # so the legacy payload stays byte-identical without them.
+            payload["options"] = options
     except ValueError as exc:
         return deny(f"herdr-brain hook could not read the request: {exc}")
 

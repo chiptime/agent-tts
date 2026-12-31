@@ -574,7 +574,57 @@ def test_push_snooze_and_cache_watch_follow_the_write_and_read_matrix():
         assert refusal == access.DEVICE_NOT_PAIRED
 
 
-def test_workspace_image_is_device_gated_read_never_exempt():
+def test_push_subscriptions_is_a_device_gated_read_never_exempt():
+    """P132-62a S2: GET /push/subscriptions is a device-gated read — never
+    device-exempt, never write-classified and never a query-string token
+    route — so an unpaired device gets 403 once pairing is enforced."""
+    cfg = gate_settings()
+    path = "/push/subscriptions"
+    assert access.classify("GET", path) == "read"
+    assert access.is_device_exempt("GET", path) is False
+    assert access.query_token_allowed("GET", path) is False
+    # Reads need no Origin (browsers omit it on same-origin GETs).
+    assert access.check_access({"host": "node.tail1234.ts.net"}, "read", cfg) is None
+
+    # No other method becomes a write or an exemption through this path.
+    for method in ("POST", "PUT", "DELETE", "PATCH", "HEAD"):
+        assert access.classify(method, path) == "read"
+        assert access.is_device_exempt(method, path) is False
+        assert access.query_token_allowed(method, path) is False
+
+    # Look-alikes stay reads and never inherit an exemption either.
+    for lookalike in (
+        "/push/subscriptions/x",
+        "/push/subscription",
+        "/push/subscriptions.json",
+        "/push/subscriptions/",
+    ):
+        assert access.classify("GET", lookalike) == "read"
+        assert access.is_device_exempt("GET", lookalike) is False
+
+    class EnforcedStore:
+        def enforced(self):
+            return True
+
+        def resolve_status(self, token):
+            return "invalid", None
+
+        def peek(self, token):
+            return None
+
+        def resolve(self, token):
+            return None
+
+    label, refusal = access.guard(
+        {"host": "127.0.0.1"}, "GET", path, cfg, EnforcedStore()
+    )
+    assert label is None
+    assert refusal == access.DEVICE_NOT_PAIRED
+    # A query-string bearer changes nothing on this route.
+    label, refusal = access.guard(
+        {"host": "127.0.0.1"}, "GET", path, cfg, EnforcedStore(), query_token="tok"
+    )
+    assert refusal == access.DEVICE_NOT_PAIRED
     """P132-26a S5: GET /workspace/image is a device-gated read, never
     device-exempt, and never accepts query-string tokens."""
     cfg = gate_settings()
