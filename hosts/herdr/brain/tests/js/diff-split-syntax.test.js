@@ -1,13 +1,16 @@
-/* node --test suite for P132-27 (split diff layout).
+/* node --test suite for P132-27 (split diff) + P132-28 (syntax highlighting).
  *
  * cockpit.js owns fetching and painting; the pure halves are exported so
  * tests/js can pin them without a browser — the same discipline as
  * DiffRender.plan (P132-24) and Cockpit.Split (P132-51):
+ *  - DiffModel.highlightTokens / diffSyntaxLang / overSyntaxCap: the
+ *    vanilla highlighter's HTML string turned into {cls, text} pairs
+ *    that the painter renders with createElement + textContent only;
  *  - Cockpit.DiffSplit: the per-device preference (localStorage with
  *    try/catch) and the layout rule (>= 1280px AND two-sided diff).
  *
  * The real-DOM half (boundingClientRect geometry at 1280x720 and
- * 390x844) is the Playwright
+ * 390x844, zero injected elements, poll re-render) is the Playwright
  * suite's job (tests/browser/test_diff_split_syntax.py). */
 
 const test = require("node:test");
@@ -24,6 +27,13 @@ const Files = requireStatic("files.js").FilesExplorer;
 
 /* ---- module surface ---------------------------------------------------- */
 
+test("DiffModel exports the syntax helpers for P132-28", () => {
+  assert.strictEqual(typeof DiffModel.highlightTokens, "function");
+  assert.strictEqual(typeof DiffModel.diffSyntaxLang, "function");
+  assert.strictEqual(typeof DiffModel.overSyntaxCap, "function");
+  assert.strictEqual(DiffModel.SYNTAX_MAX_LINES, 2000);
+});
+
 test("Cockpit.DiffSplit exports the split-layout pure surface", () => {
   const Cockpit = requireStatic("cockpit.js");
   assert.ok(Cockpit.DiffSplit, "Cockpit.DiffSplit namespace exists");
@@ -34,6 +44,130 @@ test("Cockpit.DiffSplit exports the split-layout pure surface", () => {
   }
   /* The pn22-modules contract still holds: the export stays one line. */
   assert.match(read("cockpit.js"), /var api = \{ createCockpit: [^\n]*DiffSplit: \{/);
+});
+
+/* ---- highlightTokens: lossless, whitelisted, never markup --------------- */
+
+const TOKEN_CLASS_RE = /^tok-(cmt|key|str|kwd|val|num|fn)$/;
+
+function render(tokens) {
+  /* A textContent-only "render": every token becomes either a text node
+   * or a span carrying a token class — the only two shapes the painter
+   * ever creates. Returns a serialisable tree. */
+  return tokens.map((tok) => (tok.cls ? ["span", tok.cls, ["#text", tok.text]] : ["#text", tok.text]));
+}
+
+function elementNodes(tree) {
+  return tree.filter((node) => node[0] === "span");
+}
+
+function lossless(line, lang) {
+  const tokens = DiffModel.highlightTokens(line, lang, Files.highlightLine);
+  assert.strictEqual(tokens.map((t) => t.text).join(""), line, `tokens must rebuild the line: ${JSON.stringify(line)}`);
+  for (const tok of tokens) {
+    assert.ok(tok.cls === "" || TOKEN_CLASS_RE.test(tok.cls), `class ${tok.cls} is whitelisted`);
+  }
+  return tokens;
+}
+
+test("highlightTokens reuses highlightLine: a Python line keeps its token classes", () => {
+  const tokens = lossless("def hello(self, count=42): # greeting", "python");
+  const classes = tokens.map((t) => t.cls);
+  for (const cls of ["tok-kwd", "tok-fn", "tok-val", "tok-num", "tok-cmt"]) {
+    assert.ok(classes.includes(cls), `${cls} is produced`);
+  }
+  assert.strictEqual(tokens.find((t) => t.cls === "tok-kwd").text, "def");
+  assert.strictEqual(tokens.find((t) => t.cls === "tok-cmt").text, "# greeting");
+});
+
+test("highlightTokens on a TypeScript line yields at least two distinct token classes", () => {
+  const tokens = lossless("const label = \"new\" + String(3); // max", "typescript");
+  const distinct = new Set(tokens.map((t) => t.cls).filter(Boolean));
+  assert.ok(distinct.size >= 2, `distinct classes: ${[...distinct]}`);
+});
+
+test("S5: <script>alert(1)</script> and <img src=x onerror=1> become text, never elements", () => {
+  for (const line of [
+    "<script>alert(1)</script>",
+    "<img src=x onerror=1>",
+    "<script>window.__pwned=1</script> <img src=x onerror=alert(2)>",
+  ]) {
+    for (const lang of ["python", "javascript", "html", "plain"]) {
+      const tokens = lossless(line, lang);
+      const tree = render(tokens);
+      /* Only spans with a whitelisted token class exist — and their
+       * TEXT is what carries the hostile markup. No node is ever named
+       * script/img, and no attribute is ever produced. */
+      for (const node of elementNodes(tree)) {
+        assert.strictEqual(node[0], "span");
+        assert.ok(TOKEN_CLASS_RE.test(node[1]), node[1]);
+      }
+      assert.ok(tree.some((n) => (n[0] === "span" ? n[2][1] : n[1]).includes("<script>") ||
+        (n[0] === "span" ? n[2][1] : n[1]).includes("<img")), "the markup survives as text");
+      assert.strictEqual(JSON.stringify(tree).includes('"onerror='), false,
+        "attributes are never materialised as nodes");
+    }
+  }
+  /* Every token class across the hostile inputs is whitelisted. */
+  const all = render(DiffModel.highlightTokens("<img src=x onerror=1>", "html", Files.highlightLine));
+  assert.ok(elementNodes(all).every((n) => TOKEN_CLASS_RE.test(n[1])));
+});
+
+test("highlightTokens round-trips every escaped entity exactly (& < > \" ')", () => {
+  for (const line of [
+    "a = \"<b>&'\\\"\" + 'x'",
+    "&lt; &gt; &quot; &#39; &amp;",
+    "'<<>>&'",
+    "\"\"\"",
+    "<",
+    "&",
+  ]) {
+    lossless(line, "python");
+    lossless(line, "plain");
+  }
+});
+
+test("highlightTokens degrades to one plain token without a highlighter or text", () => {
+  assert.deepEqual(DiffModel.highlightTokens("x = 1", "python", undefined), [{ cls: "", text: "x = 1" }]);
+  assert.deepEqual(DiffModel.highlightTokens("x = 1", "python", null), [{ cls: "", text: "x = 1" }]);
+  assert.deepEqual(DiffModel.highlightTokens("", "python", Files.highlightLine), [{ cls: "", text: "" }]);
+  assert.deepEqual(DiffModel.highlightTokens(null, "python", Files.highlightLine), [{ cls: "", text: "" }]);
+});
+
+test("highlightTokens treats a hostile highlighter output as text (defence in depth)", () => {
+  /* A highlighter that leaks raw markup: nothing it returns is ever
+   * interpreted — an unknown class is dropped to plain text and a stray
+   * "<" outside a span is kept as the character "<". */
+  const leaky = () => '<span class="tok-evil">x</span><script>alert(1)</script><span class="tok-kwd">y</span>';
+  const tokens = DiffModel.highlightTokens("irrelevant", "python", leaky);
+  for (const tok of tokens) assert.ok(tok.cls === "" || TOKEN_CLASS_RE.test(tok.cls), tok.cls);
+  assert.strictEqual(tokens.map((t) => t.text).join(""), leaky().replace(/<\/?span[^>]*>/g, ""));
+  const stray = () => 'a < b <span class="tok-num">3</span>';
+  assert.deepEqual(DiffModel.highlightTokens("a < b 3", "python", stray), [
+    { cls: "", text: "a < b " },
+    { cls: "tok-num", text: "3" },
+  ]);
+});
+
+test("diffSyntaxLang: a known extension highlights, plain or unknown stays plain", () => {
+  assert.strictEqual(DiffModel.diffSyntaxLang("src/app.py", Files.detectLanguage), "python");
+  assert.strictEqual(DiffModel.diffSyntaxLang("src/ui.ts", Files.detectLanguage), "typescript");
+  assert.strictEqual(DiffModel.diffSyntaxLang("README.txt", Files.detectLanguage), null);
+  assert.strictEqual(DiffModel.diffSyntaxLang("diff", Files.detectLanguage), null);
+  assert.strictEqual(DiffModel.diffSyntaxLang(undefined, Files.detectLanguage), null);
+  assert.strictEqual(DiffModel.diffSyntaxLang("x.py", undefined), null);
+});
+
+/* ---- S6: the 2000-line cap --------------------------------------------- */
+
+test("S6: overSyntaxCap flips strictly above 2000 rendered rows", () => {
+  assert.strictEqual(DiffModel.overSyntaxCap(0), false);
+  assert.strictEqual(DiffModel.overSyntaxCap(1999), false);
+  assert.strictEqual(DiffModel.overSyntaxCap(2000), false);
+  assert.strictEqual(DiffModel.overSyntaxCap(2001), true);
+  assert.strictEqual(DiffModel.overSyntaxCap(20000), true);
+  assert.strictEqual(DiffModel.overSyntaxCap(undefined), false);
+  assert.strictEqual(DiffModel.overSyntaxCap(null), false);
 });
 
 /* ---- Cockpit.DiffSplit: preference + layout rule ------------------------ */
@@ -125,6 +259,18 @@ test("es and en i18n carry the same files.diff_split keys", () => {
     assert.ok(en[key], `en has ${key}`);
     assert.notStrictEqual(es[key], en[key], `${key} is translated, not copied`);
   }
+});
+
+test("the diff painter never uses an HTML sink (textContent/createElement only)", () => {
+  const src = read("cockpit.js");
+  const from = src.indexOf("function paintDiffCode");
+  const to = src.indexOf("function setDiffNotice");
+  assert.ok(from !== -1 && to > from, "the painter region exists");
+  const region = src.slice(from, to);
+  assert.strictEqual(region.includes("innerHTML"), false, "no innerHTML in the diff painter");
+  assert.strictEqual(region.includes("insertAdjacentHTML"), false);
+  assert.strictEqual(region.includes("outerHTML"), false);
+  assert.strictEqual(region.includes("document.write"), false);
 });
 
 /* ---- integration: the painter against a small fake DOM ------------------ */
@@ -344,3 +490,62 @@ test("S4: a new-file (add-only) diff stays unified even with split active at 128
   assert.ok(rows.every((r) => r.classList.contains("diff-line-add")));
 });
 
+test("S5/S7: code cells are painted as whitelisted token spans over text nodes, never markup", async () => {
+  const hostile = [
+    "diff --git a/x.py b/x.py",
+    "--- a/x.py",
+    "+++ b/x.py",
+    "@@ -1,2 +1,2 @@",
+    "-<script>alert(1)</script>",
+    "+<img src=x onerror=1>",
+    "+def f(s): return 'ok'  # done",
+  ].join("\n");
+  const env = fakeEnv(390, { [DiffSplit.STORAGE_KEY]: "1" });
+  const { content } = await bootDiff(env, hostile, { width: 390 });
+  const codes = byClass(content, "diff-code");
+  assert.strictEqual(codes.length, 3);
+  assert.strictEqual(codes[0].textContent, "<script>alert(1)</script>");
+  assert.strictEqual(codes[1].textContent, "<img src=x onerror=1>");
+  const nodes = codes.flatMap((c) => c.children);
+  for (const node of nodes) {
+    if (node.nodeType === 3) continue;
+    assert.strictEqual(node.tagName, "SPAN", "only spans wrap tokens");
+    assert.strictEqual(node.className.startsWith("tok-"), true, node.className);
+    assert.strictEqual(Object.keys(node.attrs).length, 0, "token spans carry no attributes");
+  }
+  const classes = new Set(nodes.filter((n) => n.nodeType === 1).map((n) => n.className));
+  assert.ok(classes.size >= 2, `>= 2 token classes: ${[...classes]}`);
+});
+
+test("S6: a diff over 2000 rendered rows paints plain code cells; exactly 2000 still highlights", async () => {
+  function bigDiff(codeRows) {
+    const lines = ["diff --git a/big.py b/big.py", "--- a/big.py", "+++ b/big.py", "@@ -1,1 +1,1 @@", "-old = 1"];
+    for (let i = 0; i < codeRows - 2; i += 1) lines.push(`+value_${i} = ${i}`);
+    lines.push(" keep = 0");
+    return lines.join("\n");
+  }
+  /* 3 header/meta + 1 hunk + N code rows = rendered rows. */
+  const at = fakeEnv(390);
+  const atContent = (await bootDiff(at, bigDiff(1996))).content;   // 2000 rows
+  const atCodes = byClass(atContent, "diff-code");
+  assert.strictEqual(atCodes.length, 1996);
+  assert.ok(atCodes.some((c) => c.children.some((n) => n.nodeType === 1)), "2000 rows still highlight");
+
+  const over = fakeEnv(390);
+  const overContent = (await bootDiff(over, bigDiff(1997))).content; // 2001 rows
+  const overCodes = byClass(overContent, "diff-code");
+  assert.strictEqual(overCodes.length, 1997);
+  assert.strictEqual(overCodes.filter((c) => c.textContent !== "" && c._text === "").length, 0,
+    "over the cap every code cell is a single plain text node");
+  assert.ok(overCodes.every((c) => c.children.length === 0), "no token spans over the cap");
+});
+
+test("a plain-language file (detectLanguage → plain) paints without tokens", async () => {
+  const txt = ["diff --git a/notes.txt b/notes.txt", "--- a/notes.txt", "+++ b/notes.txt", "@@ -1,1 +1,1 @@", "-old line", "+new line 42"].join("\n");
+  const env = fakeEnv(390);
+  const { content } = await bootDiff(env, txt, { width: 390 });
+  const codes = byClass(content, "diff-code");
+  assert.strictEqual(codes.length, 2);
+  assert.ok(codes.every((c) => c.children.length === 0), "no tokens for plain text");
+  assert.strictEqual(codes[1].textContent, "new line 42");
+});

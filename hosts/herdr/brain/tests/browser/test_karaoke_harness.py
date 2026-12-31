@@ -214,14 +214,16 @@ EXPECTED_DIGESTS = {
     # P132-58: pair-request / pair-approve CSS in index.html (the asker
     # card, the approver's 56px code choices, the caution banner); no new
     # var(--panel-2) occurrence (static-css-pins keeps its count at 9).
-    # P132-27: #files-diff-split-toggle in the diff head (hidden below
-    # 1280px) and the .diff-pair / .diff-half side-by-side grid CSS; still
-    # no new var(--panel-2) occurrence.
+    # P132-27/28: #files-diff-split-toggle in the diff head (hidden below
+    # 1280px), the .diff-pair / .diff-half side-by-side grid CSS; still no
+    # new var(--panel-2) occurrence.
     "/": "7cedd7df00f91b7970897bc908fd6406b0cb895ce57502712a47627993ecd2cf",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
-    "/diff-model.js": "dcc202d78c75cc83f2154e8aef42363e5a4947a95f465203df2f7da6e845d65f",
+    # P132-28: highlightTokens / diffSyntaxLang / overSyntaxCap (the
+    # highlighter's HTML string as {cls, text} pairs for the diff painter).
+    "/diff-model.js": "6927b31d57643526b3fc36289afebd48fc65dda0b41134aeae557e0f866dfcab",
     "/pins.js": "539aa9f8178500f8bf11c9541e766073999b3d56b36db1884acf8d26771b9d27",
     "/pathlinks.js": "fc297beb659c49d17d225c68962356d61ae2a4eb74f9f4ce12a7156d5d1b7825",
     # send-track.js re-pinned for the correction batch (f7g): the
@@ -310,9 +312,10 @@ EXPECTED_DIGESTS = {
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
-    # P132-27: the split-diff painter (Cockpit.DiffSplit, the layout
-    # toggle + resize wiring, side-by-side pairs).
-    "/cockpit.js": "bbc29e052ba237cc8383dd834e8f30ec90ead40521ea53ee5c2631b75258e05b",
+    # P132-27/28: the split-diff painter (Cockpit.DiffSplit, the layout
+    # toggle + resize wiring, side-by-side pairs) and the textContent-only
+    # syntax token painting with the 2000-row cap.
+    "/cockpit.js": "aed9d33313faacff0816c3e362ec662af331c778ce8f7b9564627c89755f62f8",
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.

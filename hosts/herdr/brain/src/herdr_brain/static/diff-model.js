@@ -5,7 +5,7 @@
  * keys for comment anchoring, human line-range labels, the structured
  * markdown quote block handed to the agent composer, and the
  * side-by-side pairing for the split view. Nothing here touches the
- * DOM: cockpit.js (P132-24/25/27) owns fetching and painting.
+ * DOM: cockpit.js (P132-24/25/27/28) owns fetching and painting.
  *
  * The same discipline as files.js / send-track.js: every function is
  * pure, so tests/js can pin the behaviour without a browser.
@@ -212,6 +212,79 @@
     return hasCtx || (hasDel && hasAdd);
   }
 
+  /* ---- P132-28: syntax tokens for diff code lines -------------------
+   * The vanilla highlighter (files.js highlightLine) returns an HTML
+   * string: whitelisted `<span class="tok-x">` wrappers around
+   * entity-escaped text. Diff text is untrusted, so the painter never
+   * assigns that string to an HTML sink. highlightTokens turns it into
+   * {cls, text} pairs — entities decoded, classes whitelisted — that
+   * cockpit.js renders with createElement + textContent only. A stray
+   * "<" that is not a highlighter span comes back as the character "<",
+   * and the tokens always concatenate back to the original line. */
+
+  var TOKEN_CLASSES = { cmt: 1, key: 1, str: 1, kwd: 1, val: 1, num: 1, fn: 1 };
+  var SPAN_OPEN_RE = /^<span class="tok-([a-z]+)">/;
+
+  /* Diffs rendering more rows than this paint as plain text: the
+   * tokenizer is a seven-way regex per line and a huge patch must not
+   * stall a phone (collie diff-highlight.ts oracle). */
+  var SYNTAX_MAX_LINES = 2000;
+
+  function overSyntaxCap(rowCount) {
+    return Number(rowCount) > SYNTAX_MAX_LINES;
+  }
+
+  /* The highlighter language for a diff's file path, or null when the
+   * path has no known language (plain text paints without tokens). */
+  function diffSyntaxLang(path, detectLanguage) {
+    var lang = typeof detectLanguage === "function" ? detectLanguage(path) : "plain";
+    return lang && lang !== "plain" ? lang : null;
+  }
+
+  /* The inverse of files.js escapeHtml: `&amp;` last, so an escaped
+   * entity literal (`&amp;lt;`) comes back as `&lt;`, not as `<`. */
+  function decodeEntities(text) {
+    return text.replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, "&");
+  }
+
+  function highlightTokens(line, lang, highlightLine) {
+    var text = line == null ? "" : String(line);
+    if (!text || typeof highlightLine !== "function") return [{ cls: "", text: text }];
+    var html = String(highlightLine(text, lang) || "");
+    var out = [];
+    function push(cls, chunk) {
+      if (!chunk) return;
+      var prev = out.length > 0 ? out[out.length - 1] : null;
+      if (prev && prev.cls === cls) prev.text += chunk;
+      else out.push({ cls: cls, text: chunk });
+    }
+    var i = 0;
+    while (i < html.length) {
+      var lt = html.indexOf("<", i);
+      if (lt === -1) {
+        push("", decodeEntities(html.slice(i)));
+        break;
+      }
+      if (lt > i) push("", decodeEntities(html.slice(i, lt)));
+      var open = SPAN_OPEN_RE.exec(html.slice(lt));
+      var close = open ? html.indexOf("</span>", lt) : -1;
+      if (open && close !== -1) {
+        push(TOKEN_CLASSES[open[1]] ? "tok-" + open[1] : "",
+          decodeEntities(html.slice(lt + open[0].length, close)));
+        i = close + "</span>".length;
+      } else {
+        /* Not a highlighter span: keep the "<" as text, never markup. */
+        push("", "<");
+        i = lt + 1;
+      }
+    }
+    return out.length > 0 ? out : [{ cls: "", text: text }];
+  }
+
   var api = {
     parseUnifiedDiff: parseUnifiedDiff,
     diffRowKey: diffRowKey,
@@ -221,6 +294,10 @@
     formatComment: formatComment,
     splitLines: splitLines,
     diffHasTwoSides: diffHasTwoSides,
+    SYNTAX_MAX_LINES: SYNTAX_MAX_LINES,
+    overSyntaxCap: overSyntaxCap,
+    diffSyntaxLang: diffSyntaxLang,
+    highlightTokens: highlightTokens,
   };
 
   if (typeof module !== "undefined" && module.exports) {

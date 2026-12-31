@@ -455,7 +455,7 @@
 
   function rerenderCurrentDiff() {
     if (!filesDiffCurrent) return;
-    renderColoredDiff(filesDiffCurrent.lines, filesDiffCurrent.raw);
+    renderColoredDiff(filesDiffCurrent.lines, filesDiffCurrent.raw, filesDiffCurrent.path);
   }
 
   function toggleDiffSplit() {
@@ -1106,12 +1106,13 @@
     return res;
   }
 
-  /* ---------------- P132-24/27: structured diff painter --------------
+  /* ---------------- P132-24/27/28: structured diff painter ------------
    * The pure plan lives at module scope (Cockpit.DiffRender.plan); this
    * half builds the real row elements inside #files-diff-content —
    * unified rows, or at >= 1280px with the split preference on, the
-   * side-by-side pairs of P132-27. Everything renders through
-   * textContent: untrusted diff text is never HTML. */
+   * side-by-side pairs of P132-27. Code cells carry the vanilla syntax
+   * tokens of P132-28, painted with createElement + textContent ONLY:
+   * untrusted diff text is never HTML, in either layout. */
 
   /* The diff painter's only text sink. */
   function resetDiffContent() {
@@ -1119,6 +1120,41 @@
     filesDiffContent.classList.remove("diff-split");
     filesDiffContent.style.removeProperty("--diff-gutter-ch");
     filesDiffCurrent = null;
+  }
+
+  /* P132-28: the tokeniser for one diff, or null when its code paints
+   * plain: an unknown language, a diff over the 2000-row cap, or the
+   * vanilla highlighter being absent. */
+  function diffHighlighterFor(path, rowCount) {
+    var files = window.FilesExplorer;
+    var model = window.DiffModel;
+    if (!files || typeof files.highlightLine !== "function") return null;
+    if (!model || typeof model.highlightTokens !== "function" || typeof model.diffSyntaxLang !== "function") return null;
+    if (typeof model.overSyntaxCap === "function" && model.overSyntaxCap(rowCount)) return null;
+    var lang = model.diffSyntaxLang(path, files.detectLanguage);
+    if (!lang) return null;
+    return function (text) { return model.highlightTokens(text, lang, files.highlightLine); };
+  }
+
+  /* One code cell: token spans (whitelisted tok-* classes) over text
+   * nodes, or the plain line. Nothing here reads an HTML string. */
+  function paintDiffCode(code, text, highlight) {
+    if (!highlight) {
+      code.textContent = text;
+      return;
+    }
+    var tokens = highlight(text);
+    for (var i = 0; i < tokens.length; i += 1) {
+      var token = tokens[i];
+      if (!token.cls) {
+        code.appendChild(document.createTextNode(token.text));
+        continue;
+      }
+      var span = document.createElement("span");
+      span.className = token.cls;
+      span.textContent = token.text;
+      code.appendChild(span);
+    }
   }
 
   function makeDiffCell(className) {
@@ -1129,7 +1165,7 @@
 
   /* A unified row, or a hunk/header line across the full width (the
    * split view uses the same full-width lines between its pairs). */
-  function appendDiffLine(frag, row) {
+  function appendDiffLine(frag, row, highlight) {
     if (row.kind === "hunk" || row.kind === "header") {
       var line = document.createElement("span");
       line.className = "diff-line diff-line-" + row.kind;
@@ -1152,7 +1188,7 @@
     var signCell = makeDiffCell("diff-sign");
     if (row.sign) signCell.textContent = row.sign;
     var code = makeDiffCell("diff-code");
-    code.textContent = row.text;
+    paintDiffCode(code, row.text, highlight);
     div.appendChild(gOld);
     div.appendChild(gNew);
     div.appendChild(signCell);
@@ -1163,7 +1199,7 @@
   /* P132-27: one half of a side-by-side pair — the row's own gutter
    * number, its sign and its code. A null row is the empty padding cell
    * that keeps the shorter side of a del/add run aligned. */
-  function buildDiffHalf(side, row) {
+  function buildDiffHalf(side, row, highlight) {
     var half = document.createElement("div");
     half.className = "diff-half diff-half-" + side;
     if (!row) half.classList.add("diff-half-empty");
@@ -1176,7 +1212,7 @@
     var signCell = makeDiffCell("diff-sign");
     if (row && row.sign) signCell.textContent = row.sign;
     var code = makeDiffCell("diff-code");
-    if (row) code.textContent = row.text;
+    if (row) paintDiffCode(code, row.text, highlight);
     half.appendChild(gutter);
     half.appendChild(signCell);
     half.appendChild(code);
@@ -1188,26 +1224,27 @@
    * both sides, null padding on the shorter side); hunk and header rows
    * span the full width like in the unified view. Each pair is one
    * two-track grid row, so its halves share top and height. */
-  function paintSplitRows(frag, plan, rows) {
+  function paintSplitRows(frag, plan, rows, highlight) {
     var pairs = window.DiffModel.splitLines(rows);
     for (var i = 0; i < pairs.length; i += 1) {
       var pair = pairs[i];
       if (pair.kind === "full") {
-        appendDiffLine(frag, plan.rows[pair.i]);
+        appendDiffLine(frag, plan.rows[pair.i], highlight);
         continue;
       }
       var div = document.createElement("div");
       div.className = "diff-pair";
-      div.appendChild(buildDiffHalf("old", pair.left === null ? null : plan.rows[pair.left]));
-      div.appendChild(buildDiffHalf("new", pair.right === null ? null : plan.rows[pair.right]));
+      div.appendChild(buildDiffHalf("old", pair.left === null ? null : plan.rows[pair.left], highlight));
+      div.appendChild(buildDiffHalf("new", pair.right === null ? null : plan.rows[pair.right], highlight));
       frag.appendChild(div);
     }
   }
 
-  function renderStructuredDiff(rawText) {
+  function renderStructuredDiff(rawText, path) {
     var parsed = window.DiffModel.parseUnifiedDiff(rawText);
     var plan = diffRenderPlan(parsed);
     filesDiffContent.style.setProperty("--diff-gutter-ch", plan.gutterCh + "ch");
+    var highlight = diffHighlighterFor(path, plan.rows.length);
     var model = window.DiffModel;
     var splittable = typeof model.diffHasTwoSides === "function" && typeof model.splitLines === "function";
     var layout = resolveDiffLayout(
@@ -1219,23 +1256,23 @@
     filesDiffContent.classList.toggle("diff-split", split);
     var frag = document.createDocumentFragment();
     if (split) {
-      paintSplitRows(frag, plan, parsed.rows);
+      paintSplitRows(frag, plan, parsed.rows, highlight);
     } else {
       for (var i = 0; i < plan.rows.length; i += 1) {
-        appendDiffLine(frag, plan.rows[i]);
+        appendDiffLine(frag, plan.rows[i], highlight);
       }
     }
     filesDiffContent.appendChild(frag);
   }
 
-  function renderColoredDiff(lines, rawBody) {
+  function renderColoredDiff(lines, rawBody, path) {
     resetDiffContent();
-    filesDiffCurrent = { lines: lines || null, raw: rawBody || null };
+    filesDiffCurrent = { lines: lines || null, raw: rawBody || null, path: path || null };
     if (window.DiffModel && typeof window.DiffModel.parseUnifiedDiff === "function") {
       var raw = (rawBody !== null && rawBody !== undefined) ? rawBody
         : (lines && lines.length ? lines.map(function (l) { return l.text; }).join("\n") : "");
       if (raw && raw.trim()) {
-        renderStructuredDiff(raw);
+        renderStructuredDiff(raw, path);
       }
       return;  // an empty diff paints nothing here; the caller owns the message
     }
@@ -1326,7 +1363,7 @@
       filesDiffContent.textContent = t("files.no_diff_path");
       return;
     }
-    renderColoredDiff(null, body.diff);
+    renderColoredDiff(null, body.diff, requested);
   }
 
   function paintDiffError(path, message) {
@@ -1491,7 +1528,7 @@
       openWorkspaceFileDiff(chunk.file);
     });
     filesDiffFiles.appendChild(chip);
-    if (selected) renderColoredDiff(chunk.parsedLines, chunk.body);
+    if (selected) renderColoredDiff(chunk.parsedLines, chunk.body, chunk.file);
   }
 
   filesRefreshBtn.addEventListener("click", refreshWorkspaceFiles);
