@@ -63,7 +63,7 @@ independent units; parent context far below the backstop).
 | ID | Specs | Route | Outcome | Commit |
 | --- | --- | --- | --- | --- |
 | T0 | S1–S6 | inline | RED observed on base: `node --test tests/js/idle-lock.test.js` → 1 fail (`MODULE_NOT_FOUND` `idle.js`); `pytest tests/browser/test_idle_lock.py` → 8 failed (`#idle-cover` is `null`) | C1 |
-| T1 | S1–S5 | inline | `static/idle.js` clock-injectable state machine; Node suite GREEN | (pending) |
+| T1 | S1–S5 | inline | `static/idle.js` clock-injectable state machine; Node suite: 13/13 state pins GREEN (the 4 static pins stay RED until T2/T3) | C2 |
 | T2 | S1, S2, S5 | inline | `app.js` beat gate + wiring, `index.html` script tag + cover + CSS, `i18n/{es,en}.js` | (pending) |
 | T3 | S6 | inline | `sw.js` `SHELL_ASSETS`, `server.py` `_VERSIONED_REFS`, `pwa_static.py`, digests re-pin; Playwright + stamp GREEN | (pending) |
 
