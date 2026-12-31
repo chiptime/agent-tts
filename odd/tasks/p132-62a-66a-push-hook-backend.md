@@ -25,10 +25,10 @@ Assumptions (not in the brief, recorded here):
 
 ## Tasks
 - [x] T1 (S1–S3, inline): RED tests in `tests/test_push_subscriptions.py` (NEW) + `tests/test_access.py`
-- [x] T2 (S1–S3, inline): `GET /push/subscriptions` in `server.py` (safe projection, `asyncio.to_thread`, 500 on a corrupt store) + `access.py` never-exempt note — commit `feat(brain): add device-gated GET /push/subscriptions safe projection (P132-62a)`
-- [ ] T3 (S4–S6, inline): RED tests in `tests/test_hook_permissions_payload.py` (NEW)
-- [ ] T4 (S4–S6, inline): `tool_input` projection + `options` in `hook_permissions.py` (`as_payload`, `hold`, socket server, hook client)
-- [ ] T5: focused suite + full isolated Unit/API suite GREEN; commits on the feature branch
+- [x] T2 (S1–S3, inline): `GET /push/subscriptions` in `server.py` (safe projection, `asyncio.to_thread`, 500 on a corrupt store) + `access.py` never-exempt note — commit `3293a372`
+- [x] T3 (S4–S6, inline): RED tests in `tests/test_hook_permissions_payload.py` (NEW)
+- [x] T4 (S4–S6, inline): `tool_input` projection + `options` in `hook_permissions.py` (`as_payload`, `hold`, socket server, hook client) — commit `feat(brain): expose masked tool_input and options on /hook/permissions (P132-66a)`
+- [x] T5: focused suite + full isolated Unit/API suite GREEN; commits on the feature branch
 
 Route: inline for every task (worker session, its own feature tab; no parallel units, parent context well under the backstop). Test-first: RED observed for S1–S6 before the implementation, GREEN after.
 
@@ -36,4 +36,8 @@ Route: inline for every task (worker session, its own feature tab; no parallel u
 - **L1 (2026-12-19):** Operator approved `parity-132` and all defaults (`Q1–Q28`).
 - **L2 (2026-12-31):** Worker `p132-pushhook` started from dossier `parity-132/p132-pushhook`; base `45bc2e9a`, clean tree.
 - **L3 (2026-12-31) RED:** `pytest tests/test_push_subscriptions.py tests/test_access.py -q` → `9 failed, 30 passed, 2 errors` (route missing → 404 where 200/500/503 expected; the two `transport` fixtures were undefined in the new module). `pytest tests/test_hook_permissions_payload.py` → collection `ImportError` (new constants/functions absent). The new `test_access.py` pin passed at baseline by construction (default `read` + not exempt) — it is the S2 characterization guard, not the RED signal.
-- **L4 (2026-12-31) GREEN (62a):** `pytest tests/test_push_subscriptions.py tests/test_access.py tests/test_access_gate.py -q` → `196 passed in 2.40s`. The 66a half (T3–T5) follows in the next work-unit commit.
+- **L4 (2026-12-31) GREEN (62a) commit `3293a372`:** `pytest tests/test_push_subscriptions.py tests/test_access.py tests/test_access_gate.py -q` → `196 passed in 2.40s`.
+- **L5 (2026-12-31) GREEN focused:** `pytest tests/test_push*.py tests/test_hook_permissions*.py tests/test_access.py tests/test_access_gate.py -q` → `358 passed in 14.97s`.
+- **L6 (2026-12-31) GREEN full Unit/API:** `pytest tests/ --ignore=tests/browser --ignore=tests/e2e -q --tb=short` (short PN-23 SANDBOX) → `7766 passed, 2 skipped, 1 warning in 335.69s (0:05:35)`, exit 0.
+- **L7 (2026-12-31) Lint:** `uvx ruff check` on the changed files adds only the rules the files already carry (typing generics); the two new test modules are import-sorted. Brain's test commands do not include ruff.
+- **L8 (2026-12-31) Verifier:** independent read-only security verification pending (the lead dispatches it after the `done` report). Pre-existing, out of scope, noted for the lead: the legacy `summary` keeps its public provider-prefix hint (`sk_live_…[masked]`) and shares the unterminated-PEM gap; `mask_text` skips a provider key glued to preceding alphanumerics (its documented mid-word exclusion).
