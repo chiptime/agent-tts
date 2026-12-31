@@ -4178,6 +4178,13 @@
 
 
   function refreshState() {
+    /* P132-65 (ADR 0007): the idle lock is a polling PAUSE, never a
+     * security gate. While it is paused every fetch of this beat is
+     * skipped and nothing else changes — the same shape as the locked
+     * back-off below: the poller keeps its normal arm, only the fetches
+     * pause. idle.js calls refreshState() itself on resume, after it
+     * cleared its own flag, so that one refresh passes this gate. */
+    if (idleLock && idleLock.isPaused()) return;
     /* PN-01 S2: while locked, refused beats back off; a skipped beat
      * costs no fetch at all. The poller keeps its normal arm — only the
      * fetches pause — so pairing (ok() from markPollOk / onPaired)
@@ -4206,7 +4213,29 @@
     if (!document.hidden && !agentView.classList.contains("hidden")) statePoller.noteAttention();
   }
 
+  /* P132-65 (ADR 0007): the idle lock — a polling PAUSE cover, never a
+   * security gate. 30 visible minutes without a real interaction stop
+   * the beat (refreshState skips every tick while paused) and raise the
+   * translucent #idle-cover; any pointerdown/keydown, the Resume button
+   * or a return to the foreground resumes and refreshes at once. Q25: a
+   * live voice call IS activity — the lock never arms or pauses while
+   * CallEngine is in a call, because pausing the beat mid-/call/stream
+   * could starve the audio gate. onResume calls refreshState() directly
+   * (not the throttled refreshOnResume): the visibilitychange handler
+   * near the top of this file runs first and would otherwise consume the
+   * 1 s throttle while the beat is still gated. Created here, after
+   * CallEngineUI (the Q25 predicate) and before the poller's first arm;
+   * null until then, which the gate above tolerates. */
+  var idleLock = null;
+
   function startStatePolling() {
+    idleLock = window.IdleLock.createIdleLock({
+      cover: document.getElementById("idle-cover"),
+      resumeBtn: document.getElementById("idle-resume"),
+      isCallActive: function () { return CallEngineUI.isInCallGet(); },
+      onResume: refreshState,
+    });
+    idleLock.start();
     ["pointerdown", "keydown", "wheel"].forEach(function (type) {
       document.addEventListener(type, noteAgentAttention, { capture: true, passive: true });
     });

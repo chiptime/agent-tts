@@ -6300,6 +6300,58 @@
       #pins-sheet, #pins-sheet.open,
       #pins-backdrop, #pins-backdrop.open { transition: none; }
     }
+
+    /* P132-65 (ADR 0007): the Idle Lock PAUSE cover — translucent glass
+     * over a cockpit that stays rendered. Deliberately NOT opaque, and it
+     * never hides the content: this pauses polling, it is not access
+     * control (the boundary is the tailnet plus the device's own lock
+     * screen). The cover toggles through the page's global .hidden rule;
+     * z-index 900 sits above sheets and dialogs (<= 101) and below the
+     * fullscreen exit (1000). */
+    #idle-cover {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(128, 128, 128, 0.35);
+      background: color-mix(in srgb, var(--panel) 55%, transparent);
+      -webkit-backdrop-filter: blur(3px);
+      backdrop-filter: blur(3px);
+    }
+    #idle-card {
+      max-width: min(92vw, 420px);
+      padding: 20px 22px;
+      text-align: center;
+      color: var(--text);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      box-shadow: 0 10px 30px #0005;
+    }
+    #idle-title {
+      margin: 0;
+      font-size: var(--fs-md);
+      font-weight: 600;
+    }
+    #idle-note {
+      margin: 8px 0 16px;
+      font-size: var(--fs-sm);
+      color: var(--muted);
+    }
+    #idle-resume {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 22px;
+      font-size: var(--fs-md);
+      font-weight: 600;
+      color: #fff;
+      background: var(--accent);
+      border: 0;
+      border-radius: 12px;
+    }
   </style>
 </head>
 <body>
@@ -7064,6 +7116,21 @@
     <pre id="support-report-text" class="support-report-text"></pre>
   </section>
 
+  <!-- P132-65 (ADR 0007): Idle Lock is a polling PAUSE cover, never a
+       security gate. After 30 visible minutes without an interaction the
+       5 s beat stops and this translucent glass cover goes up; the
+       cockpit underneath stays rendered (blur + translucency — never
+       display:none of the content). Any tap, the Resume button or a
+       return to the foreground resumes and refreshes at once
+       (static/idle.js). Hidden at boot through the page's own .hidden. -->
+  <div id="idle-cover" class="hidden" role="dialog" aria-modal="false" aria-labelledby="idle-title">
+    <div id="idle-card" role="document">
+      <p id="idle-title" data-i18n="idle.title">En pausa — toca para continuar</p>
+      <p id="idle-note" data-i18n="idle.note">Las actualizaciones automáticas están en pausa. El contenido de abajo sigue visible.</p>
+      <button id="idle-resume" type="button" data-i18n="idle.resume">Reanudar</button>
+    </div>
+  </div>
+
   <audio id="player"></audio>
   <script src="/endpointing.js"></script>
   <script src="/vad.js"></script>
@@ -7105,6 +7172,7 @@
     <script src="/stream-uplink.js"></script>
     <script src="/walky.js"></script>
     <script src="/sent.js"></script>
+    <script src="/idle.js"></script>
     <script src="/attachments.js"></script>
     <script src="/app.js"></script>
 </body>

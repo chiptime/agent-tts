@@ -64,14 +64,28 @@ independent units; parent context far below the backstop).
 | --- | --- | --- | --- | --- |
 | T0 | S1–S6 | inline | RED observed on base: `node --test tests/js/idle-lock.test.js` → 1 fail (`MODULE_NOT_FOUND` `idle.js`); `pytest tests/browser/test_idle_lock.py` → 8 failed (`#idle-cover` is `null`) | C1 |
 | T1 | S1–S5 | inline | `static/idle.js` clock-injectable state machine; Node suite: 13/13 state pins GREEN (the 4 static pins stay RED until T2/T3) | C2 |
-| T2 | S1, S2, S5 | inline | `app.js` beat gate + wiring, `index.html` script tag + cover + CSS, `i18n/{es,en}.js` | (pending) |
-| T3 | S6 | inline | `sw.js` `SHELL_ASSETS`, `server.py` `_VERSIONED_REFS`, `pwa_static.py`, digests re-pin; Playwright + stamp GREEN | (pending) |
+| T2 | S1, S2, S5 | inline | `app.js` beat gate in `refreshState()` + `IdleLock` wiring (`isCallActive` → `CallEngineUI.isInCallGet()`); `index.html` script tag + `#idle-cover` markup + CSS; 3 `idle.*` keys per locale | C3 |
+| T3 | S6 | inline | `sw.js` `SHELL_ASSETS`, `server.py` 1-line `_VERSIONED_REFS`, `pwa_static.py`, digests re-pinned (`/`, `/app.js`, both i18n) + `/idle.js` added; Playwright 8/8, karaoke harness 12/12, stamp 5/5 | C3 |
+
+**Risk: item 3** — the gate sits in `refreshState()`, shared by every state
+refresh (poller, resume/focus, pane switch, SSE reconcile). While paused all of
+them skip, by design; any pointer/key interaction resumes in the capture phase
+BEFORE the target handler runs, so no user-triggered refresh is ever lost
+(pinned by Playwright S2/S4). Differential for the shared path: the existing
+poller-cadence suite `tests/browser/test_history_view.py` → 14 passed with the
+gate in place. Independent verifier: **pending** (fleet rule: the lead dispatches it).
 
 Forecast: ~750 authored lines (tests ~430, module ~150, wiring ~80, doc ~110).
-Slice plan is the lead's (no push/PR from this tab): C1 RED+doc, C2 module, C3 wiring.
+Actual: see `git diff --stat 88da5ba7..HEAD`. Slice plan is the lead's (no
+push/PR from this tab): C1 RED+doc, C2 module, C3 wiring+registrations.
 
 ## Log
 
 - L1 (2026-01-01, operator → fleet worker, verbatim, token redacted): "[herdr-fleet parity-132 -> p132-idlelock] Read and execute your task dossier at /home/bruno/.local/state/herdr-fleet/parity-132/dossiers/p132-idlelock.md (P132-65 Idle Lock pause cover in /home/bruno/Code/personal/agent-tts-worktrees/p132-65-idle-lock, branch feat/p132-65-idle-lock over 88da5ba7). Stay on zai-coding-plan/glm-5.4, commit odd/tasks/p132-65-idle-lock.md + RED tests early, and report when done via: herdr-fleet report parity-132 p132-idlelock --token <redacted> --kind done "<HEAD SHA, file count, JS + stamp + Playwright counts, clean tree>"."
 - L2 (2026-01-01) Evidence before design: the 5 s beat is `refreshState()` → `HistoryView.createStatePoller` (`history.js:232`, PN-08 cadence 1.5 s/5 s/10 s) and already carries the PN-01 `lockBackoff.skipBeat()` early return (`app.js:4185`) — the idle gate takes the same shape, so the poller keeps its arm and only the fetches pause. Active call accessor: `CallEngineUI.isInCallGet()` (`app.js:740`, instance created at `app.js:7531`, before `startStatePolling()` at `app.js:7798`). `tests/test_server_stamp.py` does not exist: the stamp guard is `tests/test_server.py::test_index_stamps_every_local_ref_from_source` (generic — an unstamped `<script src="/idle.js">` is RED on its own). Playwright 1.65.3 with a `page.clock` precedent at `tests/browser/test_history_view.py:104-124`.
 - L3 (2026-01-01) Playwright design: `page.clock.install()` before `harness.load()` (time keeps flowing, proven by the precedent), `document.hidden`/`visibilityState` stubbed through `add_init_script`, the 30 minutes jumped with `fast_forward` (each due timer fires at most once, so a gated beat provably costs zero `/herd` fetches).
+- L4 (2026-01-01) RED observed on base `88da5ba7`: Node → 1 fail (`MODULE_NOT_FOUND` `idle.js`); Playwright → 8 failed (`#idle-cover` is `null`). Committed as C1 `8ee7693c`. T1 GREEN as C2 `85110d07` (13/13 state pins; the 4 static pins deliberately still RED).
+- L5 (2026-01-01) Correction 1 — S6 assertion, not code: the first Playwright run failed on `main#conversation` being `visibility: hidden`. That is the bottom sheet's BASELINE when closed (`index.html:3756`, `translateY` + `visibility: hidden`), unrelated to the cover. Replaced the absolute "content is visible" assertion with the honest differential: computed display/visibility/opacity/rect of `header`, `#cockpit-panels` and the sheet are IDENTICAL before and after the cover goes up, plus hard visibility on the two always-visible surfaces.
+- L6 (2026-01-01) Correction 2 — caught by the FULL JS suite, not by my own file: `tests/js/attachments.test.js:293` pins `/attachments.js` immediately followed by `/app.js`. My first `<script src="/idle.js">` sat between them → 1 fail. That test is outside the edit surface, so the tag moved BEFORE `/attachments.js` (still before `app.js`). Lesson recorded: run the whole JS suite after any `index.html` script-order edit; adjacency pins exist beyond the file you are writing.
+- L7 (2026-01-01) Verification evidence (all inside the PN-23 `SANDBOX` wrapper, `./.venv/bin/python -m pytest`): stamp differential — WITHOUT the `server.py` line `test_index_stamps_every_local_ref_from_source` → 1 failed (`bare (unstamped) shell refs … ['src="/idle.js"']`), WITH it → 5 passed (`-k "stamp or versioned or version_ref"`). `node --test tests/js/` → 1600 pass / 0 fail. `pytest tests/browser/test_idle_lock.py tests/browser/test_karaoke_harness.py` → 20 passed (8 + 12). `pytest tests/browser/test_history_view.py` → 14 passed (shared-path differential). Full Unit/API → 7758 passed, 2 skipped (282 s). Zero edits to `tests/browser/conftest.py`, `ROADMAP.md`, `tests/js/*` existing files, or the main checkout.
+- L8 (2026-01-01) Next: report `done` to the lead; independent read-only verification of the cover in a real browser (visual) is the lead's to dispatch.

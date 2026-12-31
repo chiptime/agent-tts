@@ -48,8 +48,15 @@ _GEOMETRY = """
   const cover = document.getElementById('idle-cover');
   const button = document.getElementById('idle-resume');
   const card = document.getElementById('idle-card');
-  const main = document.querySelector('main#conversation');
-  const header = document.querySelector('header');
+  // The content underneath: the header and the cockpit panels are the
+  // always-visible surfaces; main#conversation is the bottom sheet,
+  // which is `visibility: hidden` WHENEVER IT IS CLOSED (baseline) —
+  // so for it the proof is "the cover changed nothing", not "visible".
+  const contentEls = [
+    document.querySelector('header'),
+    document.getElementById('cockpit-panels'),
+    document.querySelector('main#conversation'),
+  ];
   const cs = (el) => getComputedStyle(el);
   const rect = (el) => {
     const r = el.getBoundingClientRect();
@@ -78,8 +85,9 @@ _GEOMETRY = """
     button: { ...rect(button), minHeight: cs(button).minHeight, text: button.textContent },
     title: document.getElementById('idle-title').textContent,
     note: document.getElementById('idle-note').textContent,
-    content: [main, header].map((el) => ({
+    content: contentEls.map((el) => ({
       tag: el.tagName.toLowerCase(),
+      id: el.id,
       display: cs(el).display,
       visibility: cs(el).visibility,
       opacity: cs(el).opacity,
@@ -120,6 +128,7 @@ def _pause(page):
 def test_s1_s6_thirty_visible_minutes_pause_the_beat_under_a_translucent_cover(karaoke_app, viewport):
     _, page = _loaded(karaoke_app, viewport=viewport)
     assert not page.evaluate(_COVER_SHOWN), "a fresh visible tab is not paused"
+    content_before = page.evaluate(_GEOMETRY)["content"]
     before_boot = page.evaluate(HERD_COUNT)
     assert before_boot > 0
 
@@ -139,11 +148,22 @@ def test_s1_s6_thirty_visible_minutes_pause_the_beat_under_a_translucent_cover(k
     assert cover["ariaModal"] == "false", "not a modal lock: the content stays reachable"
     assert (cover["rect"]["x"], cover["rect"]["y"]) == (0, 0)
     assert (cover["rect"]["width"], cover["rect"]["height"]) == (vw, vh)
+
+    # S6: the cover changes NOTHING about how the content is laid out or
+    # painted — display, visibility, opacity and geometry are identical
+    # to the instant before the cover went up (differential, so the
+    # closed bottom sheet's baseline `visibility: hidden` is not mistaken
+    # for a cover effect). And real content is rendered under the glass.
+    assert g["content"] == content_before, "the cover altered the content underneath"
+    header, panels, sheet = g["content"]
+    assert header["tag"] == "header" and panels["id"] == "cockpit-panels"
+    for visible in (header, panels):
+        assert visible["display"] != "none", visible
+        assert visible["visibility"] != "hidden", visible
+        assert visible["opacity"] == "1", visible
+        assert visible["rect"]["width"] > 0 and visible["rect"]["height"] > 0, visible
     for content in g["content"]:
-        assert content["display"] != "none", content
-        assert content["visibility"] != "hidden", content
-        assert content["opacity"] == "1", content
-        assert content["rect"]["width"] > 0 and content["rect"]["height"] > 0, content
+        assert content["display"] != "none", "never display:none of the content: %s" % (content,)
 
     # The centered card and its >= 44px Resume button.
     card = g["card"]

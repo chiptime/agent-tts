@@ -45,6 +45,7 @@ PWA_STATIC_NAMES = (
     "crew.js",         # P132-11: CrewUI census with inline SVG health rings in Ajustes
     "pane-actions.js",  # P132-32: capability-gated pane/tab actions sheet
     "sparkline.js",     # P132-12: pure SVG sparklines + on-demand load views
+    "idle.js",          # P132-65: IdleLock polling-pause state machine (ADR 0007)
 )
 
 

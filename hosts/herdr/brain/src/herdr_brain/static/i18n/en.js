@@ -1125,7 +1125,12 @@
     "paneActions.err_auth": "Pair this device to run actions.",
     "paneActions.err_network": "No connection to the brain.",
     "paneActions.err_generic": "Could not complete the action.",
-    "pathlinks.open": "Open {target} in Files"
+    "pathlinks.open": "Open {target} in Files",
+    /* P132-65: the idle pause cover (ADR 0007) — a polling pause, never
+     * access control, so the copy says "paused" and nothing else. */
+    "idle.title": "Paused — tap to resume",
+    "idle.note": "Automatic updates are paused. The content underneath stays visible.",
+    "idle.resume": "Resume"
   };
 
   if (typeof module !== "undefined" && module.exports) {
