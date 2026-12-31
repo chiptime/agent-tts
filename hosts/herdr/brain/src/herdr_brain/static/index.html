@@ -2929,6 +2929,31 @@
       font-size: 11px;
       line-height: 1.45;
     }
+    .files-img-wrap {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      max-width: 100%;
+      box-sizing: border-box;
+      overflow: hidden;
+    }
+    .files-img-preview {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.04);
+      object-fit: contain;
+    }
+    .files-img-error {
+      padding: 20px;
+      color: var(--muted);
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
     .files-code-wrap {
       flex: 1;
       min-height: 0;
@@ -6196,6 +6221,7 @@
         <div class="files-viewer-head">
           <span id="files-viewer-path"></span>
           <span id="files-viewer-meta" class="files-meta"></span>
+          <button id="files-viewer-img-toggle" type="button" class="files-tool-btn hidden" title="Código fuente" aria-label="Código fuente" data-i18n-title="files.img_source" data-i18n-aria-label="files.img_source">&lt;/&gt;</button>
           <button id="files-viewer-fullscreen" type="button" class="files-tool-btn" title="Pantalla completa" aria-label="Pantalla completa" data-i18n-title="tabs.fullscreen" data-i18n-aria-label="tabs.fullscreen">⛶</button>
           <button id="files-viewer-close" type="button" aria-label="Cerrar vista previa" data-i18n-aria-label="files.close">✕</button>
         </div>

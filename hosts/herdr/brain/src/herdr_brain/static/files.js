@@ -308,6 +308,43 @@
     return html;
   }
 
+  var IMAGE_RASTER_EXTS = {
+    png: true,
+    jpg: true,
+    jpeg: true,
+    gif: true,
+    webp: true,
+    bmp: true,
+    ico: true,
+  };
+
+  /* Classify a workspace file path for the image preview viewer (P132-26b).
+   * Returns "raster" for supported binary image extensions, "svg" for .svg
+   * (always fetched as text via /workspace/file and rendered via blob <img>
+   * so scripts never execute), or null for everything else. */
+  function imageKindOf(filepath) {
+    if (typeof filepath !== "string" || !filepath) return null;
+    var slash = filepath.lastIndexOf("/");
+    var base = filepath.slice(slash + 1);
+    if (!base) return null;
+    var dot = base.lastIndexOf(".");
+    if (dot <= 0) return null;
+    var ext = base.slice(dot + 1).toLowerCase();
+    if (ext === "svg") return "svg";
+    if (IMAGE_RASTER_EXTS[ext]) return "raster";
+    return null;
+  }
+
+  /* Map an HTTP status (or 0 / null for network/decode error) to its honest
+   * localized i18n key. */
+  function imageErrorKey(status) {
+    var code = Number(status);
+    if (code === 413) return "files.img_too_large";
+    if (code === 415) return "files.img_unsupported";
+    if (code === 404) return "files.img_not_found";
+    return "files.img_error";
+  }
+
   var api = {
     STATUS_LABELS: STATUS_LABELS,
     UNKNOWN_STATUS_LABEL: UNKNOWN_STATUS_LABEL,
@@ -320,6 +357,8 @@
     statusBadge: statusBadge,
     detectLanguage: detectLanguage,
     highlightLine: highlightLine,
+    imageKindOf: imageKindOf,
+    imageErrorKey: imageErrorKey,
   };
 
   if (typeof module !== "undefined" && module.exports) {
