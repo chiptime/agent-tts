@@ -839,6 +839,73 @@ class PairingStore:
                 outcome["backup"] = backup_name
             return "ok", outcome
 
+    def enrol_approved(
+        self,
+        label: str,
+        *,
+        approver_device: Optional[dict] = None,
+        expires_at: Optional[float] = None,
+    ) -> tuple:
+        """Enrol a device approved via the 1-of-3 pair-request flow
+        (P132-57, Q28).
+
+        Reuses the same token minting, label normalization, corrupt-
+        registry backup, and atomic write path as ``claim`` without
+        touching ``pairing-pending.json``. When ``approver_device``
+        carries ``expiresAt``, the new credential inherits it (and an
+        explicit ``expires_at`` can only tighten, never extend, it).
+        """
+        effective = normalize_label(label)
+        if effective is None:
+            return "fail", "bad-label"
+        with self._lock:
+            now = self._now()
+            approver_exp = (
+                approver_device.get("expiresAt")
+                if isinstance(approver_device, dict)
+                else None
+            )
+            effective_exp = expires_at
+            if approver_exp is not None:
+                approver_exp_f = float(approver_exp)
+                effective_exp = (
+                    min(float(effective_exp), approver_exp_f)
+                    if effective_exp is not None
+                    else approver_exp_f
+                )
+            if effective_exp is not None and effective_exp <= now:
+                return "fail", "approver-expired"
+
+            token = generate_token(self._random)
+            enrolment = {
+                "label": effective,
+                "tokenHash": sha256_hex(token),
+                "now": now,
+            }
+            if effective_exp is not None:
+                enrolment["expiresAt"] = effective_exp
+            raw = self._read_json(self.registry_path)
+            current = coerce_registry(raw)
+            enrolled = add_device(current, enrolment)
+            if enrolled is None:
+                return "fail", CLAIM_DUPLICATE_LABEL
+            backup_name = None
+            if self.registry_path.exists() and registry_corrupt(raw):
+                backup_name = self._backup_corrupt_registry()
+            self._write_atomic(
+                self.registry_path,
+                json.dumps(enrolled, ensure_ascii=False, indent=2) + "\n",
+            )
+            outcome = {
+                "token": token,
+                "label": effective,
+                "expiresAt": effective_exp,
+            }
+            if backup_name is not None:
+                outcome["recovered"] = True
+                outcome["backup"] = backup_name
+            return "ok", outcome
+
     def _backup_corrupt_registry(self) -> str:
         """Copy the registry's current bytes to
         ``paired-devices.json.corrupt-<unix-timestamp>`` (0600, atomic,

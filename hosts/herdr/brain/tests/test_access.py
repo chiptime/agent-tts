@@ -602,4 +602,56 @@ def test_workspace_image_is_device_gated_read_never_exempt():
     assert refusal == access.DEVICE_NOT_PAIRED
 
 
+def test_pair_request_and_approve_follow_access_matrix():
+    """P132-57 S9: pair-request routes are device-exempt (open to unpaired
+    devices with Host/Origin guards on POST/DELETE), while pair-approve
+    GET is a device-gated read and POST is in _WRITE_RULES."""
+    cfg = gate_settings()
+    assert access.classify("POST", "/pair/request") == "pair"
+    assert access.is_device_exempt("POST", "/pair/request") is True
+    assert access.classify("DELETE", "/pair/request/abc123") == "pair"
+    assert access.is_device_exempt("DELETE", "/pair/request/abc123") is True
+    assert access.classify("GET", "/pair/request/abc123") == "read"
+    assert access.is_device_exempt("GET", "/pair/request/abc123") is True
+
+    # Remote POST/DELETE without Origin must be refused
+    assert access.check_access(
+        {"host": "node.tail1234.ts.net"}, "pair", cfg
+    ) == access.ORIGIN_REQUIRED
+
+    # Approve routes are NEVER exempt
+    assert access.classify("GET", "/pair/approve/abc123") == "read"
+    assert access.is_device_exempt("GET", "/pair/approve/abc123") is False
+    assert access.classify("POST", "/pair/approve/abc123") == "write"
+    assert access.is_device_exempt("POST", "/pair/approve/abc123") is False
+    assert access.classify("POST", "/pair/approve/a/b") == "read"
+    assert access.query_token_allowed("GET", "/pair/request/abc123") is False
+    assert access.query_token_allowed("GET", "/pair/approve/abc123") is False
+
+    class EnforcedStore:
+        def enforced(self):
+            return True
+
+        def resolve_status(self, token):
+            return "invalid", None
+
+        def peek(self, token):
+            return None
+
+        def resolve(self, token):
+            return None
+
+    for method, path in (
+        ("GET", "/pair/approve/abc123"),
+        ("POST", "/pair/approve/abc123"),
+    ):
+        headers = {"host": "127.0.0.1"}
+        if method == "POST":
+            headers["origin"] = "http://127.0.0.1"
+        label, refusal = access.guard(headers, method, path, cfg, EnforcedStore())
+        assert label is None
+        assert refusal == access.DEVICE_NOT_PAIRED
+
+
+
 

@@ -107,9 +107,16 @@ from .operator_config import (
 from .pairing import (
     ClaimRateLimiter,
     PairingStore,
+    bearer_token,
     normalize_label as normalize_device_label,
     pair_limit_key,
     to_device_wire,
+)
+from .pair_request import (
+    POLL_HEADER as PAIR_POLL_HEADER,
+    PairRequestStore,
+    front_door_claim as pair_front_door_claim,
+    has_live_approver as pair_has_live_approver,
 )
 from .reader import ReaderCache, turn_id
 from .sdk import register_sdk_surface
@@ -1909,6 +1916,10 @@ def create_app(
     # app, never in the pairing files.
     pair_limiter = ClaimRateLimiter()
 
+    # P132-57: in-memory 1-of-3 pair-request / pair-approve challenge
+    # store (cleared on restart, matching Collie ADR 0139).
+    pair_requests = PairRequestStore()
+
     # Idempotent launches (parity-f7c S2, doc 03 §4): on-disk receipts
     # under <state_dir>/launch-receipts.json. Lazy like the pairing
     # store — boot reads nothing; the first receipted launch loads.
@@ -2447,6 +2458,8 @@ def create_app(
     app = FastAPI(title="herdr-brain", version=__version__)
     app.add_middleware(AccessMiddleware, cfg=cfg, pairing=pairing_store)
     app.state.watcher = watcher
+    app.state.pairing_store = pairing_store
+    app.state.pair_requests = pair_requests
     app.state.send_tracker = send_tracker
     app.state.hook_broker = hook_broker_
     if hook_socket is not None:
@@ -6175,6 +6188,296 @@ def create_app(
             response["recovered"] = True
             response["backup"] = outcome["backup"]
         return response
+
+    # ── P132-57: 1-of-3 pair-request / pair-approve challenge flow ─────────
+
+    _PAIR_QUERY_SECRET_KEYS = frozenset({"poll_secret", "secret", "token", "poll"})
+    _PAIR_APPROVE_KEYS = frozenset({"decision", "code", "label", "deny"})
+
+    async def _sweep_pair_requests() -> None:
+        to_revoke = pair_requests.sweep()
+        for item in to_revoke:
+            await asyncio.to_thread(pairing_store.revoke, item["label"])
+            audit_log.record({
+                "action": "pair.request.refused",
+                "detail": {
+                    "reason": item["reason"],
+                    "network_class": item["network_class"],
+                },
+            })
+
+    def _reject_pair_query_secrets(request: Request) -> None:
+        for key in _PAIR_QUERY_SECRET_KEYS:
+            if key in request.query_params:
+                raise HTTPException(
+                    status_code=400,
+                    detail="poll secret must be sent in header",
+                )
+
+    @app.post("/pair/request")
+    async def pair_request_create(request: Request) -> dict:
+        """Create an in-memory 1-of-3 pair-request challenge (P132-57).
+
+        Manual JSON validation (C5): optional empty body or empty JSON
+        object; malformed JSON or extra keys return fixed 422 detail
+        with zero input echo.
+        """
+        await _sweep_pair_requests()
+        raw = await request.body()
+        if raw.strip():
+            try:
+                payload = json.loads(raw)
+            except (ValueError, UnicodeDecodeError):
+                raise HTTPException(
+                    status_code=422, detail="invalid JSON body"
+                ) from None
+            if not isinstance(payload, dict):
+                raise HTTPException(
+                    status_code=422, detail="body must be a JSON object"
+                )
+            if payload:
+                raise HTTPException(
+                    status_code=422, detail="unexpected fields in request body"
+                )
+
+        source_ip = request.client.host if request.client else "unknown"
+        ua = request.headers.get("user-agent")
+        host_claim = pair_front_door_claim(request.headers.get("host"))
+        live = pair_has_live_approver(pairing_store.registry(), pair_requests._now())
+        status, result = pair_requests.create(
+            source_ip,
+            ua,
+            has_live_approver=live,
+            host_claim=host_claim,
+        )
+        if status == "no-approver":
+            audit_log.record({
+                "action": "pair.request.refused",
+                "detail": {"reason": "no-approver", "network_class": result},
+            })
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "no-approver",
+                    "detail": "no live paired device to approve request",
+                },
+            )
+        if status in ("rate-source", "rate-global", "too-many-open"):
+            from .pair_request import classify_network
+
+            net_class, _ = classify_network(source_ip)
+            audit_log.record({
+                "action": "pair.request.refused",
+                "detail": {"reason": "rate", "network_class": net_class},
+            })
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "error": status,
+                    "detail": "too many pairing requests",
+                },
+                headers={"Retry-After": str(result)},
+            )
+        audit_log.record({
+            "action": "pair.request",
+            "detail": {"network_class": result["network_class"]},
+        })
+        return result
+
+    @app.get("/pair/request/{public_id}")
+    async def pair_request_poll(public_id: str, request: Request) -> dict:
+        """Poll a pair-request status using ``x-brain-pair-poll`` header."""
+        _reject_pair_query_secrets(request)
+        await _sweep_pair_requests()
+        poll_secret = request.headers.get(PAIR_POLL_HEADER)
+        outcome = pair_requests.get_poll(public_id, poll_secret)
+        if outcome is None:
+            raise HTTPException(status_code=404, detail="not found")
+        return outcome
+
+    @app.delete("/pair/request/{public_id}")
+    async def pair_request_cancel(public_id: str, request: Request) -> dict:
+        """Cancel a pair-request using ``x-brain-pair-poll`` header."""
+        _reject_pair_query_secrets(request)
+        await _sweep_pair_requests()
+        poll_secret = request.headers.get(PAIR_POLL_HEADER)
+        status, info = pair_requests.cancel(public_id, poll_secret)
+        if status == "not-found":
+            raise HTTPException(status_code=404, detail="not found")
+        if status == "ok-revoke" and info and info.get("label"):
+            await asyncio.to_thread(pairing_store.revoke, info["label"])
+        if status in ("ok", "ok-revoke") and info:
+            audit_log.record({
+                "action": "pair.request.refused",
+                "detail": {
+                    "reason": info["reason"],
+                    "network_class": info["network_class"],
+                },
+            })
+            return {"status": "cancelled"}
+        return {"status": info["status"] if info else "gone"}
+
+    @app.get("/pair/approve/{public_id}")
+    async def pair_approve_view(public_id: str) -> dict:
+        """Read-only approver view for a pending pair request (device-gated)."""
+        await _sweep_pair_requests()
+        view = pair_requests.get_approve_view(public_id)
+        if view is None:
+            raise HTTPException(status_code=404, detail="not found")
+        return view
+
+    @app.post("/pair/approve/{public_id}")
+    async def pair_approve_submit(public_id: str, request: Request) -> dict:
+        """Approve or deny a pending pair request (write + device gated).
+
+        Manual JSON validation (C5) rejects malformed payloads, extra
+        keys, and invalid types with fixed 422 messages and zero echo.
+        Pairing store writes offload via ``asyncio.to_thread`` (C8).
+        """
+        await _sweep_pair_requests()
+        try:
+            payload = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            raise HTTPException(
+                status_code=422, detail="invalid JSON body"
+            ) from None
+        if not isinstance(payload, dict):
+            raise HTTPException(
+                status_code=422, detail="body must be a JSON object"
+            )
+        if not set(payload).issubset(_PAIR_APPROVE_KEYS):
+            raise HTTPException(
+                status_code=422, detail="unexpected fields in request body"
+            )
+
+        deny_flag = payload.get("deny")
+        if deny_flag is not None and not isinstance(deny_flag, bool):
+            raise HTTPException(status_code=422, detail="invalid deny")
+        raw_decision = payload.get("decision")
+        if raw_decision is not None and raw_decision not in ("approve", "deny"):
+            raise HTTPException(status_code=422, detail="invalid decision")
+
+        if deny_flag is True:
+            if raw_decision == "approve":
+                raise HTTPException(status_code=422, detail="invalid decision")
+            decision = "deny"
+        elif raw_decision == "deny":
+            decision = "deny"
+        elif raw_decision == "approve" or (
+            raw_decision is None and "code" in payload
+        ):
+            decision = "approve"
+        else:
+            raise HTTPException(status_code=422, detail="invalid decision")
+
+        code: Optional[str] = None
+        label: Optional[str] = None
+        if decision == "approve":
+            raw_code = payload.get("code")
+            if not isinstance(raw_code, str) or not raw_code.strip():
+                raise HTTPException(status_code=422, detail="invalid code")
+            code = raw_code
+            label = normalize_device_label(payload.get("label"))
+            if label is None:
+                raise HTTPException(
+                    status_code=422, detail="label must be 1-48 usable characters"
+                )
+
+        approver_token = bearer_token(request.headers.get)
+        approver_device = (
+            pairing_store.peek(approver_token) if approver_token else None
+        )
+        claim_status, claim_info = pair_requests.claim_for_answer(
+            public_id,
+            decision=decision,
+            code=code,
+        )
+        if claim_status == "not-found":
+            raise HTTPException(status_code=404, detail="not found")
+        if claim_status == "expired":
+            return JSONResponse(
+                status_code=409,
+                content={"error": "expired", "detail": "pairing request expired"},
+            )
+        if claim_status == "already-answered":
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "answered",
+                    "detail": "pairing request already answered",
+                },
+            )
+        if claim_status == "refused":
+            audit_log.record({
+                "action": "pair.request.refused",
+                "device": audit_device(request),
+                "detail": {
+                    "reason": "denied",
+                    "network_class": claim_info["network_class"],
+                },
+            })
+            return {"status": "refused"}
+        if claim_status == "wrong-code":
+            audit_log.record({
+                "action": "pair.request.refused",
+                "device": audit_device(request),
+                "detail": {
+                    "reason": "wrong-code",
+                    "network_class": claim_info["network_class"],
+                },
+            })
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "wrong-code",
+                    "detail": "incorrect code; request terminated",
+                },
+            )
+
+        enrol_status, outcome = await asyncio.to_thread(
+            pairing_store.enrol_approved,
+            label,
+            approver_device=approver_device,
+        )
+        if enrol_status != "ok":
+            if outcome == "duplicate-label":
+                pair_requests.release_answer(public_id)
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "error": "duplicate-label",
+                        "detail": "device label already in use",
+                    },
+                )
+            pair_requests.mark_refused(public_id)
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "approver-expired",
+                    "detail": "approver device cannot enrol",
+                },
+            )
+
+        approved = pair_requests.finish_approval(
+            public_id,
+            token=outcome["token"],
+            label=outcome["label"],
+            expires_at=outcome.get("expiresAt"),
+        )
+        audit_log.record({
+            "action": "pair.approve",
+            "device": audit_device(request),
+            "detail": {
+                "network_class": approved["network_class"],
+                "reason": "approved",
+            },
+        })
+        return {
+            "status": "approved",
+            "label": approved["label"],
+            "expires_at": approved["expires_at"],
+            "collect_grace_s": approved["collect_grace_s"],
+        }
 
     def _devices_payload(request: Request) -> dict:
         # "current" is resolved at RESPONSE time, not from the
