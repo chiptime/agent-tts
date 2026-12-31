@@ -354,6 +354,11 @@
     "holdpermission.fail_option": "Could not send «{option}»: {detail}",
     "holdpermission.fail_locked_option": "Could not send «{option}»: pair this device",
     "holdpermission.fail_offline_option": "Could not send «{option}»: no connection to the brain",
+    /* P132-67: hold-to-approve (destructive options: hold 1.5 s or press twice). */
+    "hold.rest": "Hold for 1.5 s to confirm",
+    "hold.holding": "Keep holding…",
+    "hold.armed": "Press again to confirm",
+    "hold.title": "Destructive option ({reason}): hold for 1.5 s or press twice",
 
     /* ---- cockpit tabs ---- */
     "tabs.aria": "Agent views",

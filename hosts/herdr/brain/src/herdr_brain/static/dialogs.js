@@ -1102,6 +1102,327 @@
     };
   }
 
+  /* ── P132-67: Hold-to-Approve ─────────────────────────────────────────
+   * Collie parity (ADR 0156): the yes to a DESTRUCTIVE approval is never
+   * a single tap. Two pure pieces. `isDestructiveOption` decides which
+   * options need friction; `createHoldButton` upgrades an existing
+   * <button> into the gate — a 1500 ms pointer hold (a release, a leave,
+   * a cancel, a scroll or a changed card ends it with no yes) or a
+   * second press of Enter/Space (the first arms for a bounded time).
+   * app.js owns the DOM painting and the POST; the widget only calls
+   * `onFire`, exactly once per finished hold or confirmed press. */
+  var HOLD_MS = 1500;
+  var HOLD_ARM_MS = 3000;
+  var HOLD_MOVE_CANCEL_PX = 10;
+
+  /* Approval WORDS the reviewed command lexicon (destructive.js) does not
+   * cover: a standing yes ("always allow") outlives this one request, and
+   * a label that names a destructive act is that act. Whole words, both
+   * page languages; a false positive costs one hold, a false negative
+   * costs a terminal. */
+  var DESTRUCTIVE_OPTION_PHRASES = [
+    { re: /\balways\s+allow\b|\ballow\s+always\b|\ballow\s+all\b|\ball\s+(?:edits|commands?|tools?|changes)\b|\bfor\s+this\s+session\b|\b(?:do\s+not|don'?t)\s+ask\s+again\b|\bnever\s+ask\s+again\b|\bbypass\s+permissions?\b|\bskip\s+permissions?\b|\btrust\s+(?:this|it)\b/i,
+      reason: "standing permission" },
+    { re: /\bpermitir\s+siempre\b|\bpermitir\s+tod[oa]s\b|\bno\s+volver\s+a\s+preguntar\b|\bno\s+preguntar\s+(?:de\s+nuevo|otra\s+vez)\b|\bconfiar\s+en\s+est[oa]\b/i,
+      reason: "permiso permanente" },
+    { re: /\bdelete(?:s|d|ing)?\b|\bdestroy(?:s|ed|ing)?\b|\bdrop\s+(?:table|database|schema|db)\b|\bdropdb\b|\btruncat(?:e|es|ed|ing)\b|\bwipe(?:s|d|ing)?\b|\bpurge(?:s|d|ing)?\b|\bforce[\s-]*push(?:ed)?\b|\breset\s+--hard\b/i,
+      reason: "destructive action" },
+    { re: /\belimin(?:ar|a(?:d[oa]s?)?)\b|\bborra(?:r|d[oa]s?)\b|\bdestru(?:ir|ye|id[oa]s?)\b|\bvaci(?:ar|a(?:d[oa]s?)?)\b|\bpush\s+forc(?:e|ado)\b/i,
+      reason: "acción destructiva" },
+  ];
+
+  /* A label that is itself the brake: never held, whatever the command. */
+  var REFUSAL_LABEL_RE = /^\s*(?:no|nope|cancel|deny|decline|reject|refuse|abort|stop|quit|exit|back|dismiss|never|parar|cancelar|denegar|rechazar|salir|volver|atr[sá]s)\b/i;
+
+  /* destructive.js is a sibling script (loaded first by index.html); in
+   * the node suite it is required next to this module. */
+  function destructiveGuard() {
+    if (global.DestructiveGuard) return global.DestructiveGuard;
+    if (typeof require === "function") {
+      try { return require("./destructive.js"); } catch (e) { return null; }
+    }
+    return null;
+  }
+
+  /* Does tapping `option` approve something destructive? Returns
+   * {kind: flag|phrase|command, reason} when it does, null when the tap
+   * stays instant. `context` carries what the option would let run:
+   * {command, question, decision}. The brake is never held: an explicit
+   * `deny` decision or a refusal label returns null whatever the text. */
+  function isDestructiveOption(option, context) {
+    if (!option || typeof option !== "object") return null;
+    context = context || {};
+    var decision = context.decision || option.decision;
+    if (decision === "deny") return null;
+    if (option.destructive === true) return { kind: "flag", reason: "flag" };
+    var text = [option.label, option.description].filter(function (part) {
+      return typeof part === "string";
+    }).join("\n");
+    for (var i = 0; i < DESTRUCTIVE_OPTION_PHRASES.length; i++) {
+      if (DESTRUCTIVE_OPTION_PHRASES[i].re.test(text)) {
+        return { kind: "phrase", reason: DESTRUCTIVE_OPTION_PHRASES[i].reason };
+      }
+    }
+    if (REFUSAL_LABEL_RE.test(String(option.label == null ? "" : option.label))) {
+      return null;
+    }
+    /* The command this yes would let run: only the reviewed analyzer
+     * decides (rm -r, git push --force, sudo, --force, dd, mkfs, system
+     * redirects — markup, quotes and homoglyphs already normalized). */
+    var command = [context.command, context.question].filter(function (part) {
+      return typeof part === "string" && part;
+    }).join("\n");
+    if (!command) return null;
+    var guard = destructiveGuard();
+    var why = guard ? guard.isDestructiveInput(command) : null;
+    return why ? { kind: "command", reason: why } : null;
+  }
+
+  /* Hold-to-Approve reason line for the button's title: the page
+   * language names the gate and why this option earned it. */
+  function holdTitle(reason) {
+    return tr("hold.title", "Opción destructiva ({reason}): mantén 1,5 s o pulsa dos veces")
+      .replace("{reason}", String(reason == null ? "" : reason));
+  }
+
+  var holdSeq = 0;
+
+  /* Upgrade an EXISTING <button> into the gate. opts: {button, onFire,
+   * title, holdMs, armMs, moveCancelPx, enabled, createElement,
+   * setTimeoutFn, clearTimeoutFn, document, window}. The caller keeps
+   * owning the button's label children (painted above the fill) and
+   * its disabled state. Returns {button, reset, setEnabled, destroy,
+   * phase}:
+   *   reset()      — the card changed (resetKey): ends any hold or arm
+   *                  from the previous card; a stale timer fires nothing.
+   *   setEnabled() — false ends a live hold (an answer is in flight);
+   *                  re-enabling an enabled button changes nothing.
+   *   destroy()    — removes every listener and timer and restores the
+   *                  plain button (the instant tap path works again).
+   *
+   * WHAT ENDS A HOLD WITH NO YES: the finger lifts early, leaves the
+   * button or moves past moveCancelPx (a scroll), pointercancel (the
+   * browser took the pan — the button is touch-action: pan-y), the
+   * window losing focus, the page going hidden, reset()/setEnabled(false)
+   * /destroy(), a second finger or a non-primary button (ignored), a
+   * disabled or detached button. A click NEVER answers: a pointer-made
+   * click (detail !== 0) was already judged by the hold; a click no
+   * pointer made (Enter, Space, an assistive click — detail 0) arms on
+   * the first press and fires on the second, within armMs. */
+  function createHoldButton(opts) {
+    opts = opts || {};
+    var button = opts.button;
+    if (!button || typeof button.addEventListener !== "function") {
+      throw new Error("createHoldButton: a button element is required");
+    }
+    var onFire = typeof opts.onFire === "function" ? opts.onFire : function () {};
+    var holdMs = opts.holdMs != null ? opts.holdMs : HOLD_MS;
+    var armMs = opts.armMs != null ? opts.armMs : HOLD_ARM_MS;
+    var moveCancelPx = opts.moveCancelPx != null ? opts.moveCancelPx : HOLD_MOVE_CANCEL_PX;
+    var createElement = opts.createElement || function (tag) {
+      return document.createElement(tag);
+    };
+    var setTimeoutFn = opts.setTimeoutFn || function (fn, ms) {
+      return setTimeout(fn, ms);
+    };
+    var clearTimeoutFn = opts.clearTimeoutFn || clearTimeout;
+    var doc = opts.document || button.ownerDocument || null;
+    var win = opts.window || (doc && doc.defaultView) ||
+      (typeof window !== "undefined" ? window : null);
+
+    var hintId = "hold-hint-" + (++holdSeq);
+    var phase = "rest";        // rest | holding | armed | done
+    var enabled = opts.enabled !== false;
+    /* A hold belongs to the card state it began in: every reset bumps
+     * the epoch, and a timer whose stamp is older approves nothing. */
+    var epoch = 0;
+    var stamp = -1;
+    var finger = null;         // the pointerId that holds, until it lifts
+    var from = null;           // where the finger went down
+    var holdTimer = null;
+    var armTimer = null;
+    var fill = null;
+    var hint = null;
+    var bindings = [];
+
+    function bind(target, type, fn) {
+      target.addEventListener(type, fn);
+      bindings.push([target, type, fn]);
+    }
+    function unbindAll() {
+      for (var i = 0; i < bindings.length; i++) {
+        bindings[i][0].removeEventListener(bindings[i][1], bindings[i][2]);
+      }
+      bindings = [];
+    }
+    function clearTimers() {
+      if (holdTimer !== null) { clearTimeoutFn(holdTimer); holdTimer = null; }
+      if (armTimer !== null) { clearTimeoutFn(armTimer); armTimer = null; }
+    }
+    function hintFor(p) {
+      if (p === "holding") return tr("hold.holding", "Sigue manteniendo…");
+      if (p === "armed") return tr("hold.armed", "Pulsa de nuevo para confirmar");
+      return tr("hold.rest", "Mantén 1,5 s para confirmar");
+    }
+    function setPhase(next) {
+      phase = next;
+      button.setAttribute("data-hold-phase", next);
+      if (hint) hint.textContent = hintFor(next === "done" ? "rest" : next);
+    }
+    function pressable() {
+      return enabled && !button.disabled && button.isConnected !== false;
+    }
+    function disarm() {
+      if (armTimer !== null) { clearTimeoutFn(armTimer); armTimer = null; }
+      if (phase === "armed") setPhase("rest");
+    }
+    function cancelHold() {
+      if (holdTimer !== null) { clearTimeoutFn(holdTimer); holdTimer = null; }
+      finger = null;
+      from = null;
+      if (phase === "holding") setPhase("rest");
+    }
+    function reset() {
+      epoch++;
+      cancelHold();
+      disarm();
+      if (phase === "done") setPhase("rest");
+    }
+    function fire() {
+      if (!pressable()) return;
+      setPhase("done");
+      onFire();
+    }
+    function held() {
+      holdTimer = null;
+      var ok = finger !== null && stamp === epoch && pressable();
+      finger = null;
+      from = null;
+      if (!ok) {
+        if (phase === "holding") setPhase("rest");
+        return;
+      }
+      fire();
+    }
+    function tap() {
+      if (phase === "armed") {
+        disarm();
+        fire();
+        return;
+      }
+      if (armTimer !== null) { clearTimeoutFn(armTimer); armTimer = null; }
+      setPhase("armed");
+      armTimer = setTimeoutFn(disarm, armMs);
+    }
+    function setEnabled(flag) {
+      var next = !!flag;
+      if (next === enabled) return;
+      enabled = next;
+      if (!enabled) reset();
+    }
+
+    function onPointerDown(event) {
+      if (!pressable()) return;
+      if (event.button != null && event.button !== 0) return;
+      if (finger !== null) return;
+      disarm();
+      if (phase === "done") setPhase("rest");
+      /* Flush the resting width so the fill's transition starts from 0. */
+      if (fill) void fill.offsetWidth;
+      finger = event.pointerId;
+      stamp = epoch;
+      from = { x: event.clientX, y: event.clientY };
+      setPhase("holding");
+      holdTimer = setTimeoutFn(held, holdMs);
+    }
+    function onPointerMove(event) {
+      if (finger === null || event.pointerId !== finger) return;
+      if (Math.abs(event.clientX - from.x) > moveCancelPx ||
+          Math.abs(event.clientY - from.y) > moveCancelPx) cancelHold();
+    }
+    function onPointerEnd(event) {
+      if (finger === null || event.pointerId !== finger) return;
+      cancelHold();
+    }
+    function onContextMenu(event) {
+      /* A phone's long-press raises a menu half a second in: no
+       * shortcut, nothing to keep away from the yes. */
+      event.preventDefault();
+    }
+    function onKeyDown(event) {
+      if (event.key === "Escape") {
+        cancelHold();
+        disarm();
+        return;
+      }
+      /* A held key's repeats make no press (no native click). */
+      if ((event.key === "Enter" || event.key === " " || event.key === "Spacebar") &&
+          event.repeat) {
+        event.preventDefault();
+      }
+    }
+    function onBlur() {
+      cancelHold();
+      disarm();
+    }
+    function onVisibility() {
+      if (doc && doc.visibilityState === "hidden") onBlur();
+    }
+    function onClick(event) {
+      event.preventDefault();
+      event.stopPropagation();
+      /* A pointer made this click: the hold already judged that press. */
+      if (event.detail !== 0) return;
+      if (!pressable()) return;
+      tap();
+    }
+
+    button.classList.add("hold-btn");
+    button.setAttribute("data-hold", "1");
+    if (opts.title) button.setAttribute("title", opts.title);
+    fill = createElement("span");
+    fill.className = "hold-fill";
+    fill.setAttribute("aria-hidden", "true");
+    hint = createElement("span");
+    hint.className = "hold-hint";
+    hint.id = hintId;
+    hint.setAttribute("role", "status");
+    button.insertBefore(fill, button.firstChild);
+    button.appendChild(hint);
+    button.setAttribute("aria-describedby", hintId);
+    setPhase("rest");
+
+    bind(button, "pointerdown", onPointerDown);
+    bind(button, "pointermove", onPointerMove);
+    bind(button, "pointerup", onPointerEnd);
+    bind(button, "pointerleave", onPointerEnd);
+    bind(button, "pointercancel", onPointerEnd);
+    bind(button, "contextmenu", onContextMenu);
+    bind(button, "keydown", onKeyDown);
+    bind(button, "blur", onBlur);
+    bind(button, "click", onClick);
+    if (win) bind(win, "blur", onBlur);
+    if (doc) bind(doc, "visibilitychange", onVisibility);
+
+    return {
+      button: button,
+      reset: reset,
+      setEnabled: setEnabled,
+      phase: function () { return phase; },
+      destroy: function () {
+        reset();
+        unbindAll();
+        if (fill && fill.parentNode) fill.parentNode.removeChild(fill);
+        if (hint && hint.parentNode) hint.parentNode.removeChild(hint);
+        button.classList.remove("hold-btn");
+        button.removeAttribute("data-hold");
+        button.removeAttribute("data-hold-phase");
+        button.removeAttribute("aria-describedby");
+        if (opts.title) button.removeAttribute("title");
+      },
+    };
+  }
+
   var api = {
     buttonsFor: buttonsFor,
     unreadCard: unreadCard,
@@ -1149,6 +1470,12 @@
     modelSwitchNoneToast: modelSwitchNoneToast,
     modalViewUrl: modalViewUrl,
     createModelSwitchPoller: createModelSwitchPoller,
+    HOLD_MS: HOLD_MS,
+    HOLD_ARM_MS: HOLD_ARM_MS,
+    HOLD_MOVE_CANCEL_PX: HOLD_MOVE_CANCEL_PX,
+    isDestructiveOption: isDestructiveOption,
+    holdTitle: holdTitle,
+    createHoldButton: createHoldButton,
   };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

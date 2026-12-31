@@ -2577,6 +2577,51 @@
   var holdOptionsBuiltFor = null;
   var holdsNote = null;
   var holdsClock = function () { return Date.now(); };
+  /* P132-67 (Collie parity): the yes to a DESTRUCTIVE hold is never a
+   * single tap. An allow option — or the binary Permitir — is a 1.5 s
+   * hold (or a second Enter/Space) while the command the hook would let
+   * run trips the reviewed lexicon (destructive.js) or its own words
+   * name a destructive act / a standing permission. Deny is never held.
+   * The binary button is static markup, so its gate is mounted per card
+   * (resetKey: a new request_id unmounts the old one first) and the
+   * static click listener below yields to it. */
+  var hpAllowHold = null;
+  var holdOptionHolds = [];
+
+  function holdCommandOf(first) {
+    return [first.tool_input, first.summary].filter(function (part) {
+      return typeof part === "string" && part;
+    }).join("\n");
+  }
+
+  function mountHoldAllowGate(first) {
+    unmountHoldAllowGate();
+    if (!window.Dialogs || !window.Dialogs.createHoldButton) return;
+    var verdict = window.Dialogs.isDestructiveOption(
+      { label: t("holdpermission.allow") },
+      { command: holdCommandOf(first), decision: "allow" });
+    if (!verdict) return;
+    hpAllowHold = window.Dialogs.createHoldButton({
+      button: holdAllow,
+      title: window.Dialogs.holdTitle(verdict.reason),
+      onFire: function () { answerHold("allow", t("holdpermission.allow")); },
+    });
+  }
+
+  function unmountHoldAllowGate() {
+    if (hpAllowHold) hpAllowHold.destroy();
+    hpAllowHold = null;
+  }
+
+  function destroyHoldOptionHolds() {
+    for (var i = 0; i < holdOptionHolds.length; i++) holdOptionHolds[i].destroy();
+    holdOptionHolds = [];
+  }
+
+  function setHoldGateEnabled(flag) {
+    if (hpAllowHold) hpAllowHold.setEnabled(flag);
+    for (var i = 0; i < holdOptionHolds.length; i++) holdOptionHolds[i].setEnabled(flag);
+  }
 
   function refreshHolds() {
     readFetch("/hook/permissions")
@@ -2614,8 +2659,10 @@
    * binary Permitir/Denegar row hides only when the decided options
    * cover BOTH decisions — the operator always keeps a way to deny. */
   function renderHoldOptions(first) {
+    destroyHoldOptionHolds();
     while (holdOptions.firstChild) holdOptions.removeChild(holdOptions.firstChild);
     var options = Array.isArray(first.options) ? first.options : [];
+    var command = holdCommandOf(first);
     var sawAllow = false;
     var sawDeny = false;
     var sawUndecided = false;
@@ -2648,7 +2695,19 @@
         btn.setAttribute("data-decision", decision);
         if (decision === "allow") sawAllow = true;
         if (decision === "deny") sawDeny = true;
-        btn.addEventListener("click", function () { answerHold(decision, label); });
+        var verdict = window.Dialogs && window.Dialogs.createHoldButton
+          ? window.Dialogs.isDestructiveOption(opt, { command: command, decision: decision })
+          : null;
+        if (verdict) {
+          /* P132-67: held — no instant listener; the gate answers. */
+          holdOptionHolds.push(window.Dialogs.createHoldButton({
+            button: btn,
+            title: window.Dialogs.holdTitle(verdict.reason),
+            onFire: function () { answerHold(decision, label); },
+          }));
+        } else {
+          btn.addEventListener("click", function () { answerHold(decision, label); });
+        }
       }
       holdOptions.appendChild(btn);
     });
@@ -2657,12 +2716,14 @@
     holdOptionHint.classList.toggle("hidden", !sawUndecided);
   }
 
-  /* Busy disables every button; the undecided ones stay disabled. */
+  /* Busy disables every button; the undecided ones stay disabled, and
+   * P132-67: an answer in flight ends every live hold. */
   function setHoldButtonsDisabled(flag) {
     var buttons = holdBox.querySelectorAll("button");
     for (var i = 0; i < buttons.length; i++) {
       buttons[i].disabled = Boolean(flag) || buttons[i].getAttribute("data-undecided") === "1";
     }
+    setHoldGateEnabled(!Boolean(flag));
   }
 
   function setHoldNote(text, tone) {
@@ -2687,6 +2748,9 @@
         holdShownId = key;
         holdShownAt = holdsClock();
         holdsNote = null;
+        /* P132-67 resetKey: the card changed — the previous gate is gone
+         * and this card's Permitir is held only if its command is. */
+        mountHoldAllowGate(first);
       }
       var where = first.pane_id || first.session_id || "";
       var what = (first.tool_name || "?") + ": " + (first.summary || "");
@@ -2709,6 +2773,9 @@
     } else {
       holdShownId = null;
       holdOptionsBuiltFor = null;
+      /* No card: no gate outlives it. */
+      unmountHoldAllowGate();
+      destroyHoldOptionHolds();
     }
     holdBox.classList.toggle("hidden", !show);
     renderHoldNote();
@@ -2780,6 +2847,9 @@
   }
 
   holdAllow.addEventListener("click", function () {
+    /* P132-67: while Permitir is a hold button its gate answers (this
+     * listener was registered first, so it yields here). */
+    if (hpAllowHold) return;
     answerHold("allow", t("holdpermission.allow"));
   });
   holdDeny.addEventListener("click", function () {
@@ -2950,6 +3020,38 @@
   var dialogBusy = false;
   var lastStructured = null;
   var lastDialogIdentity = null;
+  /* P132-67 (Collie parity): a destructive option — its words name a
+   * destructive act or a standing permission, or the command the dialog
+   * asks about trips the reviewed lexicon — is never a single tap: its
+   * button is a 1.5 s hold (or a second Enter/Space). The widgets live
+   * here so busy can end a live hold and a NEW dialog destroys them
+   * with the card: no timer outlives the dialog it was started on. */
+  var dialogHolds = [];
+
+  function setDialogHoldsEnabled(flag) {
+    for (var i = 0; i < dialogHolds.length; i++) dialogHolds[i].setEnabled(flag);
+  }
+
+  function destroyDialogHolds() {
+    for (var i = 0; i < dialogHolds.length; i++) dialogHolds[i].destroy();
+    dialogHolds = [];
+  }
+
+  /* The gate for one painted option button, or null when the tap stays
+   * instant (checkbox rows, the free-text row and picker rows post
+   * nothing per tap and never earn it). */
+  function mountDialogHold(button, structured, option) {
+    if (!window.Dialogs || !window.Dialogs.createHoldButton) return;
+    var verdict = window.Dialogs.isDestructiveOption(option, {
+      question: structured.question,
+    });
+    if (!verdict) return;
+    dialogHolds.push(window.Dialogs.createHoldButton({
+      button: button,
+      title: window.Dialogs.holdTitle(verdict.reason),
+      onFire: function () { answerDialogButton(button); },
+    }));
+  }
   /* Multiselect only: the LOCAL checkbox selection (dialogs.js's
    * selectionModel). An option tap mutates this and NEVER posts; only
    * the explicit submit button turns it into one POST. */
@@ -2984,6 +3086,9 @@
     if (!dialogButtonsBox) return;
     var buttons = dialogButtonsBox.querySelectorAll("button");
     for (var i = 0; i < buttons.length; i++) buttons[i].disabled = busy;
+    /* P132-67: an answer in flight ends every live hold (a second thumb
+     * may still be holding another option). */
+    setDialogHoldsEnabled(!busy);
   }
 
   function setDialogStatus(text) {
@@ -3156,9 +3261,11 @@
       var identity = paneId + "|" + structured.fingerprint;
       if (identity !== lastDialogIdentity) {
         /* A NEW dialog clears the old outcome line: it belongs to the
-         * render it answered, not to this one. */
+         * render it answered, not to this one. P132-67: it also ends
+         * every hold of the old one before its buttons leave. */
         lastDialogIdentity = identity;
         setDialogStatus("");
+        destroyDialogHolds();
         dialogButtonsBox.textContent = "";
         dialogMultiSelection = window.Dialogs.isMultiselect(structured)
           ? window.Dialogs.selectionModel(structured.options)
@@ -3237,6 +3344,11 @@
             button.setAttribute("aria-current", "true");
           }
           buttonHost.appendChild(button);
+          /* P132-67: a destructive option is held, never tapped. */
+          if (!dialogMultiSelection && !focusedFeedback && !pickerRow &&
+              !(structuredOption && structuredOption.free_text === true)) {
+            mountDialogHold(button, structured, structuredOption);
+          }
         });
         if (pickerRows && pickerRows.length &&
             window.Dialogs.wantsModelCatalog(structured)) {
@@ -3852,6 +3964,9 @@
       }
       var button = node && node.closest ? node.closest("button[data-index]") : null;
       if (!button) return;
+      /* P132-67: a hold button answers only through its gate (the widget
+       * swallows the click; this is the belt). */
+      if (button.getAttribute("data-hold") === "1") return;
       if (window.Dialogs && window.Dialogs.isMultiselect(lastStructured)) {
         toggleDialogChoice(button);
         return;

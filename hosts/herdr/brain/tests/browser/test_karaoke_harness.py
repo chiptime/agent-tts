@@ -221,7 +221,11 @@ EXPECTED_DIGESTS = {
     # and the hook-permission card's <pre>, per-option buttons and note;
     # "/", "/app.js", "/push.js" and both i18n re-pinned; still no new
     # var(--panel-2) occurrence.
-    "/": "991fc143e43b35ae730fe1740d5c6657049670b8377b8e5079d3bc3f30483ad0",
+    # P132-67: Hold-to-Approve for destructive approval options — the
+    # .hold-btn gate CSS, isDestructiveOption/createHoldButton in
+    # dialogs.js, the dialog-card and hook-card wiring in app.js, the
+    # hold.* strings in both i18n; still no new var(--panel-2) occurrence.
+    "/": "223f89a132719676480faf6586331cc307bf9b1242325690484e8581be14416d",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -312,7 +316,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "b1b52acf3ce1f459e7266d6523c72264da21cc11899701aeaefca7ec43e99eac",
+    "/app.js": "0306c6afc150d319bfe4e3859d66883da1327a6eaeed4de6b0663c9476b0c423",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -361,7 +365,7 @@ EXPECTED_DIGESTS = {
     # re-seeded mid-flight cannot blank it, edit(step) refuses an
     # already-sent step, and the chrome gains wizardEditSentNote /
     # wizardSendFailedMessage / wizardAbortMessage.
-    "/dialogs.js": "4dcd69e778f84e81ec8f6b6456e733bdd189fac1fc25898998a844bc61f9fc43",
+    "/dialogs.js": "69fdde9c0e699eebff02591dc3572d438063fadfd58f25958874483b12f463fc",
     "/herd-group.js": "de284c825e3c99aef07db2dd53198484ec8b7ceba94dd97dbbae0303560df399",
     "/toast.js": "cbccb72b22530ff8f83250bebd8d498ca20977db9536aa094aa759bb9632357e",
     "/reader.js": "b99edccdba5adb1c407ebc3064f7045214c0152677a1da2cfa2c388393792989",
@@ -406,8 +410,8 @@ EXPECTED_DIGESTS = {
     # approver's 1-of-3 challenge) in both i18n catalogs.
     # P132-27: files.diff_split / files.diff_split_title (the side-by-side
     # diff toggle) in both i18n catalogs.
-    "/i18n/en.js": "027cb2c460d093f6fe68b1e99fe3521c0ecc591d160518765cb0b14747417f08",
-    "/i18n/es.js": "c77fe547a2fccde4ccc4d79e20794149b5168a5a7811f95b90907882aedc0285",
+    "/i18n/en.js": "0b0c8692824cf21f5aa9c7e116cd2b54e2e43c1e99e29f91d8e20caf0462dd20",
+    "/i18n/es.js": "5497ef17295175bccdb6df71dd45ba626a6c5092dc205c958ea83071b56c3333",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)

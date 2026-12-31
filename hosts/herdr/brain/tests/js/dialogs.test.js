@@ -1248,3 +1248,499 @@ test("wizard: pick/toggle/setText refuse a focused capture", () => {
   assert.equal(wizard.pick(0), false);
   assert.equal(wizard.pickedIndex(), null);
 });
+
+/* ── P132-67: Hold-to-Approve for destructive approval options ──────────
+ *
+ * Two pure pieces live in dialogs.js: `isDestructiveOption` decides
+ * WHICH options need friction (a 1.5 s hold or a second key press), and
+ * `createHoldButton` upgrades an existing <button> into that gate. The
+ * widget is exercised here with a fake element and fake timers, so the
+ * state machine (cancel paths, exactly-once, resetKey, arm/fire) is
+ * proven without a DOM; the real pointer/keyboard/touch behavior is
+ * proven in tests/browser/test_hold_to_approve.py. */
+
+function fakeElement(tag) {
+  const classes = new Set();
+  const el = {
+    tagName: String(tag || "span").toUpperCase(),
+    children: [],
+    parentNode: null,
+    ownerDocument: null,
+    attributes: {},
+    listeners: [],
+    style: {},
+    disabled: false,
+    isConnected: true,
+    offsetWidth: 0,
+    textContent: "",
+    id: "",
+    classList: {
+      add: (...names) => names.forEach((n) => classes.add(n)),
+      remove: (...names) => names.forEach((n) => classes.delete(n)),
+      contains: (name) => classes.has(name),
+      toString: () => Array.from(classes).join(" "),
+    },
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    getAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(this.attributes, name)
+        ? this.attributes[name] : null;
+    },
+    removeAttribute(name) { delete this.attributes[name]; },
+    addEventListener(type, fn) { this.listeners.push([type, fn]); },
+    removeEventListener(type, fn) {
+      this.listeners = this.listeners.filter((l) => l[0] !== type || l[1] !== fn);
+    },
+    /* Dispatches one event to this element's own listeners, in
+     * registration order, and returns the event (so a test can read
+     * defaultPrevented / stopped). */
+    dispatch(type, props) {
+      const ev = Object.assign({
+        type, pointerId: 1, button: 0, detail: 0, clientX: 0, clientY: 0,
+        key: "", repeat: false,
+        defaultPrevented: false, stopped: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this.stopped = true; },
+        stopImmediatePropagation() { this.stopped = true; },
+      }, props || {});
+      for (const entry of this.listeners.slice()) {
+        if (entry[0] === type) entry[1].call(this, ev);
+      }
+      return ev;
+    },
+    appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
+    insertBefore(child, ref) {
+      const at = ref ? this.children.indexOf(ref) : -1;
+      if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
+      child.parentNode = this;
+      return child;
+    },
+    removeChild(child) {
+      this.children = this.children.filter((c) => c !== child);
+      child.parentNode = null;
+      return child;
+    },
+    get firstChild() { return this.children[0] || null; },
+  };
+  return el;
+}
+
+function fakeTimers() {
+  let now = 0;
+  let seq = 0;
+  const pending = new Map();
+  return {
+    setTimeoutFn(fn, ms) {
+      seq += 1;
+      pending.set(seq, { fn, at: now + ms });
+      return seq;
+    },
+    clearTimeoutFn(id) { pending.delete(id); },
+    /* Runs every timer due within `ms` in chronological order. */
+    advance(ms) {
+      const target = now + ms;
+      for (;;) {
+        let next = null;
+        for (const [id, timer] of pending) {
+          if (timer.at <= target && (!next || timer.at < next[1].at)) next = [id, timer];
+        }
+        if (!next) break;
+        pending.delete(next[0]);
+        now = next[1].at;
+        next[1].fn();
+      }
+      now = target;
+    },
+    pendingCount() { return pending.size; },
+  };
+}
+
+/* A fresh hold button under test: a <button> that already carries a
+ * label span (the shape app.js paints), fake timers, a fire counter. */
+function makeHold(opts) {
+  const timers = fakeTimers();
+  const button = fakeElement("button");
+  const label = fakeElement("span");
+  label.textContent = "Sí, ejecutar";
+  button.appendChild(label);
+  const fires = [];
+  const hold = Dialogs.createHoldButton(Object.assign({
+    button,
+    onFire: () => fires.push("fire"),
+    createElement: fakeElement,
+    setTimeoutFn: timers.setTimeoutFn,
+    clearTimeoutFn: timers.clearTimeoutFn,
+  }, opts || {}));
+  return { hold, button, label, timers, fires,
+    hint: button.children[button.children.length - 1],
+    fill: button.children[0],
+    phase: () => button.getAttribute("data-hold-phase") };
+}
+
+const pointer = (button, type, props) =>
+  button.dispatch(type, Object.assign({ pointerId: 7, button: 0 }, props || {}));
+/* A click a pointer made (the hold already judged that press). */
+const pointerClick = (button) => button.dispatch("click", { detail: 1 });
+/* A click no pointer made: Enter, Space or an assistive click. */
+const keyClick = (button) => button.dispatch("click", { detail: 0 });
+
+/* ── isDestructiveOption ──────────────────────────────────────────────── */
+
+test("isDestructiveOption: an explicit destructive flag is honoured", () => {
+  assert.deepEqual(
+    Dialogs.isDestructiveOption({ label: "Sí", destructive: true }),
+    { kind: "flag", reason: "flag" });
+  assert.equal(Dialogs.isDestructiveOption({ label: "Sí", destructive: false }), null);
+  assert.equal(Dialogs.isDestructiveOption({ label: "Sí" }), null);
+});
+
+test("isDestructiveOption: labels that name a destructive act or a standing permission are held", () => {
+  for (const label of [
+    "Yes, and don't ask again", "Always allow", "Allow all edits during this session",
+    "Yes, allow all commands for this project", "Delete the database", "Destroy the stack",
+    "DROP TABLE users", "Truncate the log", "Wipe the device", "Purge history",
+    "Force push to main", "git reset --hard origin/main", "Permitir siempre",
+    "No volver a preguntar", "Eliminar el fichero", "Borrar todo", "Destruir la máquina",
+  ]) {
+    const verdict = Dialogs.isDestructiveOption({ label });
+    assert.equal(verdict && verdict.kind, "phrase", `${label} should be held`);
+  }
+  /* The description counts too: the label alone is a plain yes. */
+  assert.equal(
+    Dialogs.isDestructiveOption({ label: "Sí", description: "Deletes every file" }).kind,
+    "phrase");
+});
+
+test("isDestructiveOption: a destructive command behind the option is held through the reviewed lexicon", () => {
+  const allow = { label: "Sí, ejecutar", decision: "allow" };
+  const rm = Dialogs.isDestructiveOption(allow, { command: "rm -rf build" });
+  assert.equal(rm.kind, "command");
+  assert.equal(rm.reason, "rm -r (borrado recursivo)");
+  assert.equal(
+    Dialogs.isDestructiveOption(allow, { command: "git push --force origin main" }).kind,
+    "command");
+  assert.equal(
+    Dialogs.isDestructiveOption(allow, { command: "sudo apt install x" }).kind, "command");
+  /* The dialog's question carries the command when there is no tool_input. */
+  assert.equal(
+    Dialogs.isDestructiveOption({ label: "Yes" }, { question: "Proceed with rm -r /tmp/x?" }).kind,
+    "command");
+});
+
+test("isDestructiveOption: benign options stay instant (S3)", () => {
+  assert.equal(Dialogs.isDestructiveOption({ label: "Manzana", description: "la roja" }), null);
+  assert.equal(
+    Dialogs.isDestructiveOption({ label: "Sí, ejecutar", decision: "allow" },
+      { command: "ls -la" }), null);
+  assert.equal(
+    Dialogs.isDestructiveOption({ label: "Allow", decision: "allow" },
+      { command: "command: echo hook-probe" }), null);
+  assert.equal(
+    Dialogs.isDestructiveOption({ label: "Pera" }, { question: "¿Qué fruta quieres?" }), null);
+  assert.equal(Dialogs.isDestructiveOption(null, { command: "rm -rf /" }), null);
+  assert.equal(Dialogs.isDestructiveOption(undefined), null);
+  assert.equal(Dialogs.isDestructiveOption("rm -rf /"), null);
+});
+
+test("isDestructiveOption: the brake is never held — deny decisions and refusal labels stay instant", () => {
+  assert.equal(
+    Dialogs.isDestructiveOption({ label: "Sí, ejecutar", decision: "deny" },
+      { command: "rm -rf build" }), null);
+  /* An explicit protocol deny wins even over a contradictory flag. */
+  assert.equal(
+    Dialogs.isDestructiveOption({ label: "Delete", decision: "deny", destructive: true }),
+    null);
+  for (const label of ["No", "No, parar", "Cancel", "Deny", "Reject", "Rechazar", "Cancelar",
+    "Atrás", "Nope"]) {
+    assert.equal(
+      Dialogs.isDestructiveOption({ label }, { command: "rm -rf build" }),
+      null, `${label} must stay instant`);
+  }
+});
+
+test("isDestructiveOption: a non-option never throws and the module exposes its pins", () => {
+  assert.equal(Dialogs.HOLD_MS, 1500);
+  assert.equal(Dialogs.HOLD_ARM_MS, 3000);
+  assert.equal(Dialogs.HOLD_MOVE_CANCEL_PX, 10);
+});
+
+/* ── createHoldButton ─────────────────────────────────────────────────── */
+
+test("createHoldButton: the upgraded button carries the fill, the hint and its markers", () => {
+  const made = makeHold({ title: "Opción destructiva" });
+  assert.ok(made.button.classList.contains("hold-btn"));
+  assert.equal(made.button.getAttribute("data-hold"), "1");
+  assert.equal(made.phase(), "rest");
+  assert.equal(made.button.getAttribute("title"), "Opción destructiva");
+  /* The label the caller painted stays, above the fill. */
+  assert.equal(made.button.children.length, 3);
+  assert.equal(made.fill.className, "hold-fill");
+  assert.equal(made.fill.getAttribute("aria-hidden"), "true");
+  assert.equal(made.button.children[1], made.label);
+  assert.equal(made.hint.className, "hold-hint");
+  assert.equal(made.hint.getAttribute("role"), "status");
+  assert.equal(made.hint.textContent, "Mantén 1,5 s para confirmar");
+  assert.equal(made.button.getAttribute("aria-describedby"), made.hint.id);
+  assert.ok(made.hint.id, "the hint has an id for aria-describedby");
+  assert.equal(made.timers.pendingCount(), 0, "nothing runs at rest");
+});
+
+test("createHoldButton S1: a release before 1500 ms cancels with zero fires", () => {
+  const made = makeHold();
+  pointer(made.button, "pointerdown", { clientX: 10, clientY: 10 });
+  assert.equal(made.phase(), "holding");
+  assert.equal(made.hint.textContent, "Sigue manteniendo…");
+  made.timers.advance(500);
+  pointer(made.button, "pointerup", { clientX: 10, clientY: 10 });
+  assert.equal(made.phase(), "rest");
+  assert.equal(made.hint.textContent, "Mantén 1,5 s para confirmar");
+  made.timers.advance(3000);
+  assert.deepEqual(made.fires, []);
+  assert.equal(made.timers.pendingCount(), 0, "the cancelled hold left no timer");
+});
+
+test("createHoldButton S1: pointercancel, pointerleave and a scroll-past move all cancel", () => {
+  for (const [type, props] of [
+    ["pointercancel", {}],
+    ["pointerleave", {}],
+    ["pointermove", { clientY: 10 + 11 }],
+    ["pointermove", { clientX: 10 + 11 }],
+    ["pointermove", { clientY: 10 - 11 }],
+  ]) {
+    const made = makeHold();
+    pointer(made.button, "pointerdown", { clientX: 10, clientY: 10 });
+    made.timers.advance(300);
+    pointer(made.button, type, props);
+    assert.equal(made.phase(), "rest", `${type} cancels`);
+    made.timers.advance(3000);
+    assert.deepEqual(made.fires, [], `${type} never approves`);
+  }
+  /* A thumb drift of exactly the threshold is still a hold. */
+  const calm = makeHold();
+  pointer(calm.button, "pointerdown", { clientX: 10, clientY: 10 });
+  calm.timers.advance(300);
+  pointer(calm.button, "pointermove", { clientX: 20, clientY: 20 });
+  assert.equal(calm.phase(), "holding");
+  calm.timers.advance(1200);
+  assert.deepEqual(calm.fires, ["fire"]);
+});
+
+test("createHoldButton S2: a full 1500 ms hold fires exactly once — the lift and its click add nothing", () => {
+  const made = makeHold();
+  pointer(made.button, "pointerdown");
+  made.timers.advance(1499);
+  assert.deepEqual(made.fires, [], "not before the full hold");
+  made.timers.advance(1);
+  assert.deepEqual(made.fires, ["fire"]);
+  assert.equal(made.phase(), "done");
+  pointer(made.button, "pointerup");
+  pointerClick(made.button);
+  made.timers.advance(5000);
+  assert.deepEqual(made.fires, ["fire"]);
+  assert.equal(made.timers.pendingCount(), 0);
+});
+
+test("createHoldButton S2: a second finger, a non-primary button and a disabled button start nothing", () => {
+  const made = makeHold();
+  pointer(made.button, "pointerdown", { pointerId: 1 });
+  pointer(made.button, "pointerdown", { pointerId: 2 });
+  assert.equal(made.timers.pendingCount(), 1, "the second finger restarted nothing");
+  made.timers.advance(1500);
+  assert.deepEqual(made.fires, ["fire"]);
+  /* The first finger's lift arrives after the yes: it has nothing left to end. */
+  pointer(made.button, "pointerup", { pointerId: 1 });
+  assert.equal(made.phase(), "done");
+
+  const right = makeHold();
+  pointer(right.button, "pointerdown", { button: 2 });
+  assert.equal(right.phase(), "rest");
+  right.timers.advance(2000);
+  assert.deepEqual(right.fires, []);
+
+  const off = makeHold({ enabled: false });
+  pointer(off.button, "pointerdown");
+  assert.equal(off.phase(), "rest");
+  off.timers.advance(2000);
+  assert.deepEqual(off.fires, []);
+
+  const disabled = makeHold();
+  disabled.button.disabled = true;
+  pointer(disabled.button, "pointerdown");
+  assert.equal(disabled.phase(), "rest");
+  disabled.timers.advance(2000);
+  assert.deepEqual(disabled.fires, []);
+});
+
+test("createHoldButton: a phone's long-press raises no context menu", () => {
+  const made = makeHold();
+  const ev = made.button.dispatch("contextmenu");
+  assert.equal(ev.defaultPrevented, true);
+});
+
+test("createHoldButton S4: a click no pointer made arms, the second one fires exactly once", () => {
+  const made = makeHold();
+  const first = keyClick(made.button);
+  assert.equal(first.defaultPrevented, true, "the click never reaches the page's own handler");
+  assert.equal(first.stopped, true);
+  assert.equal(made.phase(), "armed");
+  assert.equal(made.hint.textContent, "Pulsa de nuevo para confirmar");
+  assert.deepEqual(made.fires, []);
+  const second = keyClick(made.button);
+  assert.equal(second.stopped, true);
+  assert.deepEqual(made.fires, ["fire"]);
+  assert.equal(made.phase(), "done");
+  keyClick(made.button);
+  assert.equal(made.phase(), "armed", "a third press re-arms, never fires");
+  made.timers.advance(5000);
+  assert.deepEqual(made.fires, ["fire"]);
+  assert.equal(made.phase(), "rest", "and that arm times out like any other");
+});
+
+test("createHoldButton S4: the arm times out after 3 s and the next press arms again", () => {
+  const made = makeHold();
+  keyClick(made.button);
+  made.timers.advance(2999);
+  assert.equal(made.phase(), "armed");
+  made.timers.advance(1);
+  assert.equal(made.phase(), "rest");
+  assert.equal(made.hint.textContent, "Mantén 1,5 s para confirmar");
+  keyClick(made.button);
+  assert.deepEqual(made.fires, [], "after the timeout the press is a first press again");
+  assert.equal(made.phase(), "armed");
+});
+
+test("createHoldButton S4: Escape, blur and a hidden page cancel the arm", () => {
+  const escape = makeHold();
+  keyClick(escape.button);
+  escape.button.dispatch("keydown", { key: "Escape" });
+  assert.equal(escape.phase(), "rest");
+  escape.timers.advance(5000);
+  assert.deepEqual(escape.fires, []);
+
+  const blurred = makeHold();
+  keyClick(blurred.button);
+  blurred.button.dispatch("blur");
+  assert.equal(blurred.phase(), "rest");
+  keyClick(blurred.button);
+  assert.deepEqual(blurred.fires, [], "after the blur the press is a first press again");
+
+  /* The window losing focus mid-hold (a lift that never arrives) ends it. */
+  const window = fakeElement("window");
+  const stolen = makeHold({ window });
+  pointer(stolen.button, "pointerdown");
+  window.dispatch("blur");
+  assert.equal(stolen.phase(), "rest");
+  stolen.timers.advance(3000);
+  assert.deepEqual(stolen.fires, []);
+
+  /* So does the page going hidden. */
+  const document = fakeElement("document");
+  document.visibilityState = "hidden";
+  const hidden = makeHold({ document });
+  pointer(hidden.button, "pointerdown");
+  document.dispatch("visibilitychange");
+  assert.equal(hidden.phase(), "rest");
+  hidden.timers.advance(3000);
+  assert.deepEqual(hidden.fires, []);
+});
+
+test("createHoldButton S4: a held key's repeats make no press", () => {
+  const made = makeHold();
+  const ev = made.button.dispatch("keydown", { key: "Enter", repeat: true });
+  assert.equal(ev.defaultPrevented, true, "the repeat never becomes a native click");
+  assert.equal(made.phase(), "rest");
+  /* A first press that is not a repeat is left to the native click. */
+  const plain = made.button.dispatch("keydown", { key: "Enter" });
+  assert.equal(plain.defaultPrevented, false);
+  const space = made.button.dispatch("keydown", { key: " " });
+  assert.equal(space.defaultPrevented, false);
+});
+
+test("createHoldButton resetKey: reset() ends a hold and an arm from an older card", () => {
+  const made = makeHold();
+  pointer(made.button, "pointerdown");
+  made.timers.advance(700);
+  made.hold.reset();
+  assert.equal(made.phase(), "rest");
+  made.timers.advance(3000);
+  assert.deepEqual(made.fires, [], "a stale timer approves nothing");
+
+  keyClick(made.button);
+  assert.equal(made.phase(), "armed");
+  made.hold.reset();
+  assert.equal(made.phase(), "rest");
+  made.timers.advance(3000);
+  keyClick(made.button);
+  assert.deepEqual(made.fires, [], "after the reset the press is a first press again");
+});
+
+test("createHoldButton: setEnabled(false) ends a live hold; re-enabling a live button cancels nothing", () => {
+  const made = makeHold();
+  pointer(made.button, "pointerdown");
+  made.timers.advance(700);
+  made.hold.setEnabled(false);
+  assert.equal(made.phase(), "rest");
+  made.timers.advance(3000);
+  assert.deepEqual(made.fires, []);
+
+  const live = makeHold();
+  pointer(live.button, "pointerdown");
+  live.hold.setEnabled(true);
+  assert.equal(live.phase(), "holding", "a no-op re-enable keeps the hold");
+  live.timers.advance(1500);
+  assert.deepEqual(live.fires, ["fire"]);
+});
+
+test("createHoldButton: destroy() removes every listener and timer and restores the plain button", () => {
+  const window = fakeElement("window");
+  const made = makeHold({ window });
+  assert.ok(made.button.listeners.length >= 8, "the widget binds its handlers");
+  assert.ok(window.listeners.length >= 1, "the widget listens for the window's blur");
+  pointer(made.button, "pointerdown");
+  made.hold.destroy();
+  assert.equal(made.timers.pendingCount(), 0);
+  assert.equal(made.button.listeners.length, 0);
+  assert.equal(window.listeners.length, 0);
+  assert.equal(made.button.classList.contains("hold-btn"), false);
+  assert.equal(made.button.getAttribute("data-hold"), null);
+  assert.equal(made.button.getAttribute("data-hold-phase"), null);
+  assert.equal(made.button.getAttribute("aria-describedby"), null);
+  assert.equal(made.button.getAttribute("title"), null);
+  /* The caller's own label is the only child left. */
+  assert.deepEqual(made.button.children, [made.label]);
+  made.timers.advance(5000);
+  assert.deepEqual(made.fires, []);
+  /* After destroy a click is a plain click again. */
+  const ev = made.button.dispatch("click", { detail: 0 });
+  assert.equal(ev.defaultPrevented, false);
+  assert.equal(ev.stopped, false);
+});
+
+test("createHoldButton: a button that left the page never approves", () => {
+  const made = makeHold();
+  pointer(made.button, "pointerdown");
+  made.button.isConnected = false;
+  made.timers.advance(1500);
+  assert.deepEqual(made.fires, []);
+});
+
+test("createHoldButton: the hints translate through the page language", () => {
+  Dialogs.useTranslator(function (key) {
+    return ({
+      "hold.rest": "Hold for 1.5 s to confirm",
+      "hold.holding": "Keep holding…",
+      "hold.armed": "Press again to confirm",
+    })[key] || key;
+  });
+  const made = makeHold();
+  assert.equal(made.hint.textContent, "Hold for 1.5 s to confirm");
+  pointer(made.button, "pointerdown");
+  assert.equal(made.hint.textContent, "Keep holding…");
+  made.hold.reset();
+  keyClick(made.button);
+  assert.equal(made.hint.textContent, "Press again to confirm");
+  Dialogs.useTranslator(null);
+});
+
+test("createHoldButton: without a button it refuses loudly", () => {
+  assert.throws(() => Dialogs.createHoldButton({}), /button/);
+});
