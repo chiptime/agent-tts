@@ -211,7 +211,7 @@ EXPECTED_DIGESTS = {
     # verified path autolinks in .ht-text/.gt-text/#screen-backlog-text/#mirror-screen.
     # P132-61: «No molestar» (snooze/DND) card CSS in index.html.
     # P132-26b: image/SVG preview CSS and #files-viewer-img-toggle button.
-    "/": "a08771ac92c86f7688e07f43433eef0a1f9a08cddaecb10fa0f8bed8722fb9da",
+    "/": "3a84f65edcfa91e07a34ffe8e80eb310a487252fc90918d666017a7c25349bb3",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -300,7 +300,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "2d8cdf3c4f3f601bee533cf13a64c1f21eb815bc7b3fc454f80bde105d44e0dc",
+    "/app.js": "f543fffdbd6dd68297f9de24a9c637731d86cb857f6311dd14afc3c9ea45ccd0",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -319,7 +319,7 @@ EXPECTED_DIGESTS = {
     "/call-engine.js": "3a4f1b92ed67f3cc3f5fef3083df4e21cd2abbb4abbcaa53aefbca8a09fae3a3",
     "/history.js": "e17664be73ede8e54284373b2aeb824c4ac514513341a71cfaf048cd6798a759",
     # P132-61: server-backed «No molestar» (snooze/DND) card in push.js.
-    "/push.js": "ee007767db21095db1afde086edd2896d1c09c38a3f6569cc73b4a3aa8d7bf54",
+    "/push.js": "8c26a32241cd01242b3234f2494fd7ccc239ba84694e1ad1c8245770b95ac702",
     "/receipts.js": "df01a313d8f6101bd9601d5a2a65eb420df7791c417a09e2d0d8c269a36742b0",
     # dialogs.js re-pinned for the parity-f7d follow-up: MODEL_SWITCH_COMMANDS
     # gains pi (/switch, omp's own box on the same TUI) and opencode +
@@ -387,8 +387,8 @@ EXPECTED_DIGESTS = {
     # abort message; a refusal or drift keeps wizard_changed).
     # P132-61: push.snooze_* keys in both i18n catalogs.
     # P132-26b: files.img_* copy in both i18n catalogs.
-    "/i18n/en.js": "c121ef3ee3c73aa199144eea382f2325c806c99fdb841c554f0fb8487a658a91",
-    "/i18n/es.js": "b6ad7a592c4f78e57b118da655e99d693e6b7305bf5b7204ae13cd27deabe83b",
+    "/i18n/en.js": "314a8670ba31afc76c1518a9e506e96d4a8afb9703ecae10db6d2b8bd5d1545f",
+    "/i18n/es.js": "ffe9b99b3aa4dc72d6d9676720ccccb014a6131326d0ed624466fc856c9f0991",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)

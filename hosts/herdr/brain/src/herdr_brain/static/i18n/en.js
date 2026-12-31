@@ -764,6 +764,17 @@
     "push.snooze_network_error": "no connection",
     "push.snooze_set_failed": "Could not enable Do not disturb: {error}",
     "push.snooze_resume_failed": "Could not resume notifications: {error}",
+    "push.watch_title": "Cache watch",
+    "push.watch_empty": "No panes watched",
+    "push.watch_remove": "Remove",
+    "push.watch_remove_aria": "Stop watching {name}",
+    "push.watch_toggle_title": "Watch this pane's cache",
+    "push.watch_toggle_aria": "Watch this pane's cache",
+    "push.watch_toggle_on_title": "Watching this pane's cache (tap to remove)",
+    "push.watch_toggle_on_aria": "Stop watching this pane's cache",
+    "push.watch_network_error": "no connection",
+    "push.watch_load_failed": "Could not load cache watch: {error}",
+    "push.watch_update_failed": "Could not update cache watch: {error}",
 
     /* ---- status cards (POST-08): AI quotas + host load ---- */
     "quotas.title": "AI quotas",

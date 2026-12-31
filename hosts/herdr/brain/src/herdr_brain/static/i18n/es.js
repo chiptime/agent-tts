@@ -764,6 +764,17 @@
     "push.snooze_network_error": "sin conexión",
     "push.snooze_set_failed": "No se pudo activar «No molestar»: {error}",
     "push.snooze_resume_failed": "No se pudo reanudar los avisos: {error}",
+    "push.watch_title": "Vigilancia de caché",
+    "push.watch_empty": "Ningún pane vigilado",
+    "push.watch_remove": "Quitar",
+    "push.watch_remove_aria": "Dejar de vigilar {name}",
+    "push.watch_toggle_title": "Vigilar caché de este pane",
+    "push.watch_toggle_aria": "Vigilar caché de este pane",
+    "push.watch_toggle_on_title": "Vigilando caché de este pane (toca para quitar)",
+    "push.watch_toggle_on_aria": "Dejar de vigilar caché de este pane",
+    "push.watch_network_error": "sin conexión",
+    "push.watch_load_failed": "No se pudo cargar la vigilancia de caché: {error}",
+    "push.watch_update_failed": "No se pudo actualizar la vigilancia de caché: {error}",
 
     /* ---- status cards (POST-08): cuotas de IA + carga del host ---- */
     "quotas.title": "Cuotas de IA",
