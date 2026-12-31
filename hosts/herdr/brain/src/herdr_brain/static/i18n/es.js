@@ -405,6 +405,8 @@
     "files.img_error": "No se pudo cargar la imagen",
     "files.img_source": "Código fuente",
     "files.img_preview": "Vista previa",
+    "files.diff_split": "Diff en dos columnas",
+    "files.diff_split_title": "Alternar diff en dos columnas",
 
     /* ---- glance ---- */
     "glance.empty": "Sin conversación del agente todavía",

@@ -214,11 +214,16 @@ EXPECTED_DIGESTS = {
     # P132-58: pair-request / pair-approve CSS in index.html (the asker
     # card, the approver's 56px code choices, the caution banner); no new
     # var(--panel-2) occurrence (static-css-pins keeps its count at 9).
-    "/": "0bfb5a53e4d171158e224ce80252e01b29ba33573bfd59458bc5e8656a65cfed",
+    # P132-27/28: #files-diff-split-toggle in the diff head (hidden below
+    # 1280px), the .diff-pair / .diff-half side-by-side grid CSS; still no
+    # new var(--panel-2) occurrence.
+    "/": "7cedd7df00f91b7970897bc908fd6406b0cb895ce57502712a47627993ecd2cf",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
-    "/diff-model.js": "dcc202d78c75cc83f2154e8aef42363e5a4947a95f465203df2f7da6e845d65f",
+    # P132-28: highlightTokens / diffSyntaxLang / overSyntaxCap (the
+    # highlighter's HTML string as {cls, text} pairs for the diff painter).
+    "/diff-model.js": "6927b31d57643526b3fc36289afebd48fc65dda0b41134aeae557e0f866dfcab",
     "/pins.js": "539aa9f8178500f8bf11c9541e766073999b3d56b36db1884acf8d26771b9d27",
     "/pathlinks.js": "fc297beb659c49d17d225c68962356d61ae2a4eb74f9f4ce12a7156d5d1b7825",
     # send-track.js re-pinned for the correction batch (f7g): the
@@ -307,7 +312,10 @@ EXPECTED_DIGESTS = {
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
-    "/cockpit.js": "35decdb9eed72f9a6da3e0d4716229f134b162a50433c03473d6802ec6490c0a",
+    # P132-27/28: the split-diff painter (Cockpit.DiffSplit, the layout
+    # toggle + resize wiring, side-by-side pairs) and the textContent-only
+    # syntax token painting with the 2000-row cap.
+    "/cockpit.js": "aed9d33313faacff0816c3e362ec662af331c778ce8f7b9564627c89755f62f8",
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.
@@ -392,8 +400,10 @@ EXPECTED_DIGESTS = {
     # P132-26b: files.img_* copy in both i18n catalogs.
     # P132-58: pair.ask_* / pair.approve_* copy (the asker card and the
     # approver's 1-of-3 challenge) in both i18n catalogs.
-    "/i18n/en.js": "45280e2555e7d089b8f045013a788f7b9e971bba1b77de30ac34ce1b729bdb02",
-    "/i18n/es.js": "4c371fdc03e1ef5385a2085d20a5c30d061877dabed0630b4b72f50d203d6ee4",
+    # P132-27: files.diff_split / files.diff_split_title (the side-by-side
+    # diff toggle) in both i18n catalogs.
+    "/i18n/en.js": "e4a6edffb25986fc63b003b9d3cc05d6bde04a3e4bcf9d68b6fec33aed407aec",
+    "/i18n/es.js": "82d5328798fdf251f46b4e00e7a190be7b2acf30c2eb9e630edb8e031027ee96",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)

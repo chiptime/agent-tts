@@ -156,6 +156,38 @@
     };
   }
 
+  /* ---------------- P132-27: split diff layout (pure helpers) ---------
+   * The «Cambios» diff renders side by side behind a per-device
+   * preference: only at >= 1280px (the toggle is display:none below,
+   * so a phone always gets one unified block) and only for a diff with
+   * two sides — a new or deleted file has one. The preference lives in
+   * localStorage behind try/catch and never leaves the device. Tested
+   * in tests/js/diff-split-syntax.test.js. */
+
+  var DIFF_SPLIT_STORAGE_KEY = "herdr_brain_diff_split";
+
+  function readDiffSplitPref(storage) {
+    try {
+      return !!(storage && storage.getItem(DIFF_SPLIT_STORAGE_KEY) === "1");
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function writeDiffSplitPref(storage, active) {
+    try {
+      if (storage) storage.setItem(DIFF_SPLIT_STORAGE_KEY, active ? "1" : "0");
+    } catch (_) {}
+  }
+
+  /* "split" only with the preference on, a >= 1280px viewport and a
+   * two-sided diff (`hasTwoSides` is DiffModel.diffHasTwoSides(rows));
+   * anything else is "unified" (collie diffHasTwoSides oracle). */
+  function resolveDiffLayout(splitPref, viewportWidth, hasTwoSides) {
+    return !!splitPref && isSplitViewport(viewportWidth) && !!hasTwoSides
+      ? "split" : "unified";
+  }
+
   function createCockpit(deps) {
     var t = deps.t;
     var readFetch = deps.readFetch;
@@ -406,6 +438,47 @@
   /* P132-24: the query context the aggregate diff was loaded with, so a
    * per-file tap («?path=») re-requests it under the same ref/repo. */
   var filesDiffScope = { ref: null, repo: null };
+  /* P132-27: the split/unified preference (per device, never sent over
+   * the network), the viewport class it applies in, and the diff that is
+   * painted right now — a toggle or a resize crossing 1280px re-renders
+   * it locally without touching the network. */
+  var filesDiffSplitToggle = $("files-diff-split-toggle");
+  var filesDiffSplitPref = readDiffSplitPref(typeof localStorage !== "undefined" ? localStorage : null);
+  var filesDiffWide = isSplitViewport(splitViewportWidth());
+  var filesDiffCurrent = null;
+
+  function syncDiffSplitToggle() {
+    if (!filesDiffSplitToggle) return;
+    filesDiffSplitToggle.classList.toggle("active", filesDiffSplitPref);
+    filesDiffSplitToggle.setAttribute("aria-pressed", filesDiffSplitPref ? "true" : "false");
+  }
+
+  function rerenderCurrentDiff() {
+    if (!filesDiffCurrent) return;
+    renderColoredDiff(filesDiffCurrent.lines, filesDiffCurrent.raw, filesDiffCurrent.path);
+  }
+
+  function toggleDiffSplit() {
+    filesDiffSplitPref = !filesDiffSplitPref;
+    writeDiffSplitPref(typeof localStorage !== "undefined" ? localStorage : null, filesDiffSplitPref);
+    syncDiffSplitToggle();
+    rerenderCurrentDiff();
+  }
+
+  /* Only a resize that crosses 1280px changes the layout, and only the
+   * split preference makes the viewport class matter. */
+  function onDiffSplitResize() {
+    var wide = isSplitViewport(splitViewportWidth());
+    if (wide === filesDiffWide) return;
+    filesDiffWide = wide;
+    if (filesDiffSplitPref) rerenderCurrentDiff();
+  }
+
+  syncDiffSplitToggle();
+  if (filesDiffSplitToggle) filesDiffSplitToggle.addEventListener("click", toggleDiffSplit);
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("resize", onDiffSplitResize);
+  }
 
   var filesFetchSeq = 0;  // stale-response guard: only the newest load paints
   var activeImageUrl = null;
@@ -1033,61 +1106,173 @@
     return res;
   }
 
-  /* ---------------- P132-24: structured diff painter -----------------
+  /* ---------------- P132-24/27/28: structured diff painter ------------
    * The pure plan lives at module scope (Cockpit.DiffRender.plan); this
-   * half builds the real row elements inside #files-diff-content. */
+   * half builds the real row elements inside #files-diff-content —
+   * unified rows, or at >= 1280px with the split preference on, the
+   * side-by-side pairs of P132-27. Code cells carry the vanilla syntax
+   * tokens of P132-28, painted with createElement + textContent ONLY:
+   * untrusted diff text is never HTML, in either layout. */
 
-  function renderStructuredDiff(rawText) {
-    var parsed = window.DiffModel.parseUnifiedDiff(rawText);
-    var plan = diffRenderPlan(parsed);
-    filesDiffContent.style.setProperty("--diff-gutter-ch", plan.gutterCh + "ch");
-    var frag = document.createDocumentFragment();
-    for (var i = 0; i < plan.rows.length; i++) {
-      var row = plan.rows[i];
-      if (row.kind === "hunk" || row.kind === "header") {
-        var line = document.createElement("span");
-        line.className = "diff-line diff-line-" + row.kind;
-        line.textContent = row.text;
-        frag.appendChild(line);
+  /* The diff painter's only text sink. */
+  function resetDiffContent() {
+    filesDiffContent.textContent = "";
+    filesDiffContent.classList.remove("diff-split");
+    filesDiffContent.style.removeProperty("--diff-gutter-ch");
+    filesDiffCurrent = null;
+  }
+
+  /* P132-28: the tokeniser for one diff, or null when its code paints
+   * plain: an unknown language, a diff over the 2000-row cap, or the
+   * vanilla highlighter being absent. */
+  function diffHighlighterFor(path, rowCount) {
+    var files = window.FilesExplorer;
+    var model = window.DiffModel;
+    if (!files || typeof files.highlightLine !== "function") return null;
+    if (!model || typeof model.highlightTokens !== "function" || typeof model.diffSyntaxLang !== "function") return null;
+    if (typeof model.overSyntaxCap === "function" && model.overSyntaxCap(rowCount)) return null;
+    var lang = model.diffSyntaxLang(path, files.detectLanguage);
+    if (!lang) return null;
+    return function (text) { return model.highlightTokens(text, lang, files.highlightLine); };
+  }
+
+  /* One code cell: token spans (whitelisted tok-* classes) over text
+   * nodes, or the plain line. Nothing here reads an HTML string. */
+  function paintDiffCode(code, text, highlight) {
+    if (!highlight) {
+      code.textContent = text;
+      return;
+    }
+    var tokens = highlight(text);
+    for (var i = 0; i < tokens.length; i += 1) {
+      var token = tokens[i];
+      if (!token.cls) {
+        code.appendChild(document.createTextNode(token.text));
+        continue;
+      }
+      var span = document.createElement("span");
+      span.className = token.cls;
+      span.textContent = token.text;
+      code.appendChild(span);
+    }
+  }
+
+  function makeDiffCell(className) {
+    var cell = document.createElement("span");
+    cell.className = className;
+    return cell;
+  }
+
+  /* A unified row, or a hunk/header line across the full width (the
+   * split view uses the same full-width lines between its pairs). */
+  function appendDiffLine(frag, row, highlight) {
+    if (row.kind === "hunk" || row.kind === "header") {
+      var line = document.createElement("span");
+      line.className = "diff-line diff-line-" + row.kind;
+      line.textContent = row.text;
+      frag.appendChild(line);
+      return;
+    }
+    var div = document.createElement("div");
+    div.className = "diff-row diff-line-" + row.kind;
+    if (row.old !== null && row.old !== undefined) {
+      div.setAttribute("data-old", String(row.old));
+    }
+    if (row.new !== null && row.new !== undefined) {
+      div.setAttribute("data-new", String(row.new));
+    }
+    var gOld = makeDiffCell("diff-gutter diff-gutter-old");
+    if (row.old !== null && row.old !== undefined) gOld.textContent = String(row.old);
+    var gNew = makeDiffCell("diff-gutter diff-gutter-new");
+    if (row.new !== null && row.new !== undefined) gNew.textContent = String(row.new);
+    var signCell = makeDiffCell("diff-sign");
+    if (row.sign) signCell.textContent = row.sign;
+    var code = makeDiffCell("diff-code");
+    paintDiffCode(code, row.text, highlight);
+    div.appendChild(gOld);
+    div.appendChild(gNew);
+    div.appendChild(signCell);
+    div.appendChild(code);
+    frag.appendChild(div);
+  }
+
+  /* P132-27: one half of a side-by-side pair — the row's own gutter
+   * number, its sign and its code. A null row is the empty padding cell
+   * that keeps the shorter side of a del/add run aligned. */
+  function buildDiffHalf(side, row, highlight) {
+    var half = document.createElement("div");
+    half.className = "diff-half diff-half-" + side;
+    if (!row) half.classList.add("diff-half-empty");
+    else half.classList.add("diff-line-" + row.kind);
+    var num = row ? (side === "old" ? row.old : row.new) : null;
+    var hasNum = num !== null && num !== undefined;
+    if (hasNum) half.setAttribute("data-" + side, String(num));
+    var gutter = makeDiffCell("diff-gutter diff-gutter-" + side);
+    if (hasNum) gutter.textContent = String(num);
+    var signCell = makeDiffCell("diff-sign");
+    if (row && row.sign) signCell.textContent = row.sign;
+    var code = makeDiffCell("diff-code");
+    if (row) paintDiffCode(code, row.text, highlight);
+    half.appendChild(gutter);
+    half.appendChild(signCell);
+    half.appendChild(code);
+    return half;
+  }
+
+  /* P132-27: side-by-side rows. DiffModel.splitLines pairs a removed
+   * run with the added run that follows it row by row (a context row on
+   * both sides, null padding on the shorter side); hunk and header rows
+   * span the full width like in the unified view. Each pair is one
+   * two-track grid row, so its halves share top and height. */
+  function paintSplitRows(frag, plan, rows, highlight) {
+    var pairs = window.DiffModel.splitLines(rows);
+    for (var i = 0; i < pairs.length; i += 1) {
+      var pair = pairs[i];
+      if (pair.kind === "full") {
+        appendDiffLine(frag, plan.rows[pair.i], highlight);
         continue;
       }
       var div = document.createElement("div");
-      div.className = "diff-row diff-line-" + row.kind;
-      if (row.old !== null && row.old !== undefined) {
-        div.setAttribute("data-old", String(row.old));
-      }
-      if (row.new !== null && row.new !== undefined) {
-        div.setAttribute("data-new", String(row.new));
-      }
-      var gOld = document.createElement("span");
-      gOld.className = "diff-gutter diff-gutter-old";
-      if (row.old !== null && row.old !== undefined) gOld.textContent = String(row.old);
-      var gNew = document.createElement("span");
-      gNew.className = "diff-gutter diff-gutter-new";
-      if (row.new !== null && row.new !== undefined) gNew.textContent = String(row.new);
-      var signCell = document.createElement("span");
-      signCell.className = "diff-sign";
-      if (row.sign) signCell.textContent = row.sign;
-      var code = document.createElement("span");
-      code.className = "diff-code";
-      code.textContent = row.text;
-      div.appendChild(gOld);
-      div.appendChild(gNew);
-      div.appendChild(signCell);
-      div.appendChild(code);
+      div.className = "diff-pair";
+      div.appendChild(buildDiffHalf("old", pair.left === null ? null : plan.rows[pair.left], highlight));
+      div.appendChild(buildDiffHalf("new", pair.right === null ? null : plan.rows[pair.right], highlight));
       frag.appendChild(div);
+    }
+  }
+
+  function renderStructuredDiff(rawText, path) {
+    var parsed = window.DiffModel.parseUnifiedDiff(rawText);
+    var plan = diffRenderPlan(parsed);
+    filesDiffContent.style.setProperty("--diff-gutter-ch", plan.gutterCh + "ch");
+    var highlight = diffHighlighterFor(path, plan.rows.length);
+    var model = window.DiffModel;
+    var splittable = typeof model.diffHasTwoSides === "function" && typeof model.splitLines === "function";
+    var layout = resolveDiffLayout(
+      filesDiffSplitPref,
+      splitViewportWidth(),
+      splittable && model.diffHasTwoSides(parsed.rows)
+    );
+    var split = splittable && layout === "split";
+    filesDiffContent.classList.toggle("diff-split", split);
+    var frag = document.createDocumentFragment();
+    if (split) {
+      paintSplitRows(frag, plan, parsed.rows, highlight);
+    } else {
+      for (var i = 0; i < plan.rows.length; i += 1) {
+        appendDiffLine(frag, plan.rows[i], highlight);
+      }
     }
     filesDiffContent.appendChild(frag);
   }
 
-  function renderColoredDiff(lines, rawBody) {
-    filesDiffContent.textContent = "";
-    filesDiffContent.style.removeProperty("--diff-gutter-ch");
+  function renderColoredDiff(lines, rawBody, path) {
+    resetDiffContent();
+    filesDiffCurrent = { lines: lines || null, raw: rawBody || null, path: path || null };
     if (window.DiffModel && typeof window.DiffModel.parseUnifiedDiff === "function") {
       var raw = (rawBody !== null && rawBody !== undefined) ? rawBody
         : (lines && lines.length ? lines.map(function (l) { return l.text; }).join("\n") : "");
       if (raw && raw.trim()) {
-        renderStructuredDiff(raw);
+        renderStructuredDiff(raw, path);
       }
       return;  // an empty diff paints nothing here; the caller owns the message
     }
@@ -1174,10 +1359,11 @@
     setDiffNotice(body.truncated ? t("files.diff_truncated") : "");
     ensureDiffBackChip();
     if (!body.diff || !body.diff.trim()) {
+      resetDiffContent();
       filesDiffContent.textContent = t("files.no_diff_path");
       return;
     }
-    renderColoredDiff(null, body.diff);
+    renderColoredDiff(null, body.diff, requested);
   }
 
   function paintDiffError(path, message) {
@@ -1187,13 +1373,14 @@
     filesDiff.classList.remove("hidden");
     if (filesDiffTitle) filesDiffTitle.textContent = path;
     setDiffNotice("");
+    resetDiffContent();
     filesDiffContent.textContent = message;
     ensureDiffBackChip();
   }
 
   function paintWorkspaceDiff(body, ok) {
     filesDiffFiles.textContent = "";
-    filesDiffContent.textContent = "";
+    resetDiffContent();
     setDiffNotice("");
     filesDiffScope = { ref: (body && body.ref) || null, repo: null };
     if (filesCommitBar) {
@@ -1291,6 +1478,7 @@
           deletions: fallbackLines.filter(function (l) { return l.kind === "del"; }).length,
         }, true);
       } else {
+        resetDiffContent();
         filesDiffContent.textContent = t("files.no_diff");
       }
     } else {
@@ -1340,7 +1528,7 @@
       openWorkspaceFileDiff(chunk.file);
     });
     filesDiffFiles.appendChild(chip);
-    if (selected) renderColoredDiff(chunk.parsedLines, chunk.body);
+    if (selected) renderColoredDiff(chunk.parsedLines, chunk.body, chunk.file);
   }
 
   filesRefreshBtn.addEventListener("click", refreshWorkspaceFiles);
@@ -2706,7 +2894,7 @@
     };
   }
 
-  var api = { createCockpit: createCockpit, TermFind: { ranges: termFindRanges, plan: termFindPlan }, DiffRender: { plan: diffRenderPlan, scopeQuery: diffScopeQuery, errorDetail: diffErrorDetail }, Split: { MIN_WIDTH: SPLIT_MIN_WIDTH, STORAGE_KEY: SPLIT_STORAGE_KEY, isSplitViewport: isSplitViewport, isSecondaryTab: isSecondaryTab, readPref: readSplitPref, writePref: writeSplitPref, resolvePanels: resolveSplitPanels } };
+  var api = { createCockpit: createCockpit, TermFind: { ranges: termFindRanges, plan: termFindPlan }, DiffRender: { plan: diffRenderPlan, scopeQuery: diffScopeQuery, errorDetail: diffErrorDetail }, Split: { MIN_WIDTH: SPLIT_MIN_WIDTH, STORAGE_KEY: SPLIT_STORAGE_KEY, isSplitViewport: isSplitViewport, isSecondaryTab: isSecondaryTab, readPref: readSplitPref, writePref: writeSplitPref, resolvePanels: resolveSplitPanels }, DiffSplit: { MIN_WIDTH: SPLIT_MIN_WIDTH, STORAGE_KEY: DIFF_SPLIT_STORAGE_KEY, isSplitViewport: isSplitViewport, readPref: readDiffSplitPref, writePref: writeDiffSplitPref, resolve: resolveDiffLayout } };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

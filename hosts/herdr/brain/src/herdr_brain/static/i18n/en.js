@@ -405,6 +405,8 @@
     "files.img_error": "Could not load image",
     "files.img_source": "Source",
     "files.img_preview": "Preview",
+    "files.diff_split": "Side-by-side diff",
+    "files.diff_split_title": "Toggle side-by-side diff",
 
     /* ---- glance ---- */
     "glance.empty": "No agent conversation yet",
