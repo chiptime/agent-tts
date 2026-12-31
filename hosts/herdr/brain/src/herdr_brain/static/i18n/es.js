@@ -354,6 +354,11 @@
     "holdpermission.fail_option": "No se pudo enviar «{option}»: {detail}",
     "holdpermission.fail_locked_option": "No se pudo enviar «{option}»: empareja este dispositivo",
     "holdpermission.fail_offline_option": "No se pudo enviar «{option}»: sin conexión con el brain",
+    /* P132-67: hold-to-approve (opciones destructivas: mantener 1,5 s o doble tecla). */
+    "hold.rest": "Mantén 1,5 s para confirmar",
+    "hold.holding": "Sigue manteniendo…",
+    "hold.armed": "Pulsa de nuevo para confirmar",
+    "hold.title": "Opción destructiva ({reason}): mantén 1,5 s o pulsa dos veces",
 
     /* ---- cockpit tabs ---- */
     "tabs.aria": "Vistas del agente",

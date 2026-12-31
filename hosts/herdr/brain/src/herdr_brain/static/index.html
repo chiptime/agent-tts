@@ -1616,6 +1616,26 @@
     #hook-permission-note { margin-top: 8px; font-size: var(--fs-xs); color: var(--text); }
     #hook-permission-note.hp-note-warn { color: var(--warn); font-weight: 600; }
     #hook-permission-note.hp-note-error { color: var(--danger); }
+    /* P132-67 (Collie parity): Hold-to-Approve. A destructive approval
+     * option is held for 1.5 s (or confirmed with a second Enter/Space):
+     * the fill grows behind the label over the whole hold, the hint
+     * names the phase, and touch-action: pan-y lets a vertical swipe
+     * scroll the card — the browser takes the pan (pointercancel) and
+     * the hold ends with no yes. Defined tokens only — never --panel-2. */
+    .hold-btn {
+      position: relative; overflow: hidden; touch-action: pan-y;
+      user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    }
+    .hold-btn > .hold-fill {
+      position: absolute; top: 0; bottom: 0; left: 0; width: 0;
+      background: var(--danger); opacity: 0.28; pointer-events: none;
+    }
+    .hold-btn[data-hold-phase="holding"] > .hold-fill { width: 100%; transition: width 1.5s linear; }
+    .hold-btn[data-hold-phase="done"] > .hold-fill { width: 100%; }
+    .hold-btn > *:not(.hold-fill) { position: relative; z-index: 1; }
+    .hold-btn > .hold-hint { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
+    .hold-btn[data-hold-phase="armed"] { border-color: var(--danger); box-shadow: 0 0 0 2px var(--danger); }
+    .hold-btn[data-hold-phase="armed"] > .hold-hint { color: var(--danger); font-weight: 600; }
     .dlg-q { font-weight: 700; margin: 2px 0 6px; font-size: 15.5px; white-space: normal; }
     .dlg-detail { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: var(--accent); background: var(--hover); padding: 4px 8px; border-radius: 4px; margin: 4px 0 8px; word-break: break-all; }
     .dlg-opt { margin: 6px 0; padding: 4px 6px; border-radius: 6px; transition: background 0.12s ease; white-space: normal; }

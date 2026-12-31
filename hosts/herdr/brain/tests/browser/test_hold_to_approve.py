@@ -255,7 +255,8 @@ def test_s2_a_full_hold_posts_exactly_once_and_the_lift_adds_nothing(karaoke_app
     _press(page, allow)
     page.wait_for_timeout(1700)  # past the 1500 ms hold, finger still down
     expect(page.locator("#toast")).to_contain_text("Permiso concedido", timeout=8000)
-    assert _phase(allow) == "done"
+    # "done" right after the yes; busy resets it to "rest" on the repaint.
+    assert _phase(allow) in ("done", "rest")
     page.mouse.up()  # the lift and the click it makes add nothing
     page.wait_for_timeout(400)
     state["pending"] = []
@@ -421,25 +422,37 @@ def test_s5_a_still_touch_finger_holds_and_approves_once(karaoke_app):
 # ------------------------------------------------------------------ resetKey
 
 
+def _beat_now(page):
+    """Reconcile the state beat immediately instead of waiting up to 5 s
+    for its next tick: the harness's stream 'errors' and 'reopens' (the
+    poller reads once after a recovery — test_history_view.py's
+    precedent), so the card changes WITHIN the 1500 ms hold under test."""
+    page.evaluate(
+        "() => { const s = __karaokeHarness.eventSources[0]; s.emit('error'); s.emit('open'); }")
+
+
 def test_a_changed_hold_cancels_the_in_flight_hold(karaoke_app):
     harness, page, state = _card(karaoke_app, [_hold(**RM, options=ALLOW_DENY)])
-    other = _hold("hp-second", tool_name="Edit", summary="file: x.py",
-                  tool_input="file: x.py", options=ALLOW_DENY)
+    other = _hold("hp-second", tool_name="Bash", summary="command: rm -rf dist",
+                  tool_input="command: rm -rf dist", options=ALLOW_DENY)
     _answer_route(harness)
     _answer_route(harness, "hp-second")
     allow = _allow(page)
     _press(page, allow)
     expect(allow).to_have_attribute("data-hold-phase", "holding")
-    page.wait_for_timeout(500)
-    state["pending"] = [other]  # the 5 s beat swaps the card under the finger
-    expect(page.locator("#hook-permission-what")).to_contain_text("Edit", timeout=10000)
+    page.wait_for_timeout(300)
+    state["pending"] = [other]  # the card swaps under the finger, mid-hold
+    _beat_now(page)
+    expect(page.locator("#hook-permission-what")).to_contain_text("rm -rf dist", timeout=10000)
+    expect(page.locator("#hook-permission .hp-option[data-hold='1']")).to_have_attribute(
+        "data-hold-phase", "rest")
     page.wait_for_timeout(1700)
     page.mouse.up()
     page.wait_for_timeout(400)
     assert _answer_posts(harness) == [], "the stale hold and its lift post nothing"
     allow = _allow(page)
     assert _phase(allow) == "rest"
-    # The new card's own gate answers the new hold, once.
+    # The new card's own gate answers the new hold, once (past its guard).
     page.wait_for_timeout(450)
     _press(page, allow)
     page.wait_for_timeout(1700)
@@ -589,14 +602,15 @@ def test_a_changed_dialog_cancels_the_in_flight_hold(karaoke_app):
     yes = page.locator("#dialog-buttons button").nth(0)
     _press(page, yes)
     expect(yes).to_have_attribute("data-hold-phase", "holding")
-    page.wait_for_timeout(500)
+    page.wait_for_timeout(300)
     # The screen moves on: the next beat paints a different dialog (new
-    # fingerprint) under the finger.
+    # fingerprint) under the finger, mid-hold.
     other = _structured("¿Proceder con git push --force origin main?", [
         {"label": "Sí", "description": ""}, {"label": "No", "description": ""},
     ], "fp-force-2")
     harness.respond("/view", _view(other), query=("pane_id",))
-    expect(page.locator("#dialog-buttons button").nth(0)).to_have_attribute(
+    _beat_now(page)
+    expect(page.locator("#dialog-buttons button[data-hold='1']")).to_have_attribute(
         "data-hold-phase", "rest", timeout=10000)
     page.wait_for_timeout(1700)
     page.mouse.up()

@@ -1589,9 +1589,10 @@ test("createHoldButton S4: a click no pointer made arms, the second one fires ex
   assert.deepEqual(made.fires, ["fire"]);
   assert.equal(made.phase(), "done");
   keyClick(made.button);
+  assert.equal(made.phase(), "armed", "a third press re-arms, never fires");
   made.timers.advance(5000);
-  assert.deepEqual(made.fires, ["fire"], "a third press re-arms, never fires");
-  assert.equal(made.phase(), "armed");
+  assert.deepEqual(made.fires, ["fire"]);
+  assert.equal(made.phase(), "rest", "and that arm times out like any other");
 });
 
 test("createHoldButton S4: the arm times out after 3 s and the next press arms again", () => {

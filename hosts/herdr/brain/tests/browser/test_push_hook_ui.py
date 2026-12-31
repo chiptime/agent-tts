@@ -396,7 +396,12 @@ def test_s5_guard_note_clears_once_a_real_answer_goes_through(karaoke_app):
 
 
 def test_s6_failed_post_keeps_the_card_reenables_and_shows_the_error(karaoke_app):
-    harness, page, _ = _card(karaoke_app, [_with({"tool_input": "rm -rf build", "options": OPTIONS_BOTH})])
+    # P132-67: a destructive tool_input ("rm -rf build") now earns the
+    # 1.5 s hold gate; this test is about the S6 error note, so it uses a
+    # benign command. The destructive path (hold -> failed POST -> the
+    # gated button re-enabled and retryable) lives in
+    # test_hold_to_approve.py.
+    harness, page, _ = _card(karaoke_app, [_with({"tool_input": "make build", "options": OPTIONS_BOTH})])
     _answer_route(harness, body={"detail": "brain says no"}, status=500)
     page.wait_for_timeout(450)
     buttons = page.locator("#hook-permission .hp-option")
