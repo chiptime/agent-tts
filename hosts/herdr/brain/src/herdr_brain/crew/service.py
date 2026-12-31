@@ -23,6 +23,10 @@ naming both versions, before any route — enrolment included:
     GET  /crew/v1/load?hours=
     GET  /crew/v1/view?pane_id=
     GET  /crew/v1/history?pane_id=&…
+    GET  /crew/v1/workspace/tree?pane_id=&path=&depth=
+    GET  /crew/v1/workspace/file?pane_id=&path=
+    GET  /crew/v1/workspace/changes?pane_id=&ref=&repo=&path=&view=&depth=&nested=
+    GET  /crew/v1/workspace/image?pane_id=&path=
     GET  /crew/v1/pane/{pane_id}/mirror?…
     POST /crew/v1/pane/{pane_id}/reply        {"text"[, "steer": true]}
     POST /crew/v1/pane/{pane_id}/keys         {"keys"}
@@ -53,6 +57,10 @@ HANDLER_KEYS = (
     "load",
     "view",
     "history",
+    "workspace_tree",
+    "workspace_file",
+    "workspace_changes",
+    "workspace_image",
     "mirror",
     "reply",
     "keys",
@@ -123,6 +131,10 @@ def _routes() -> dict:
         ("GET", "/crew/v1/load"): ("load", "query"),
         ("GET", "/crew/v1/view"): ("view", "pane_query"),
         ("GET", "/crew/v1/history"): ("history", "pane_query_rest"),
+        ("GET", "/crew/v1/workspace/tree"): ("workspace_tree", "pane_query_rest"),
+        ("GET", "/crew/v1/workspace/file"): ("workspace_file", "pane_query_rest"),
+        ("GET", "/crew/v1/workspace/changes"): ("workspace_changes", "pane_query_rest"),
+        ("GET", "/crew/v1/workspace/image"): ("workspace_image", "pane_query_rest"),
         ("GET", "/crew/v1/pane/{pane}/mirror"): ("mirror", "pane_path_rest"),
         ("POST", "/crew/v1/pane/{pane}/reply"): ("reply", "pane_path_body"),
         ("POST", "/crew/v1/pane/{pane}/keys"): ("keys", "pane_path_body"),

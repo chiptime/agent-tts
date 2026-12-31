@@ -341,6 +341,56 @@ class CrewClient:
         segment = _quote_path_segment(pane_id)
         return self._call("GET", f"/crew/v1/pane/{segment}/mirror", query=query or None)
 
+    def workspace_tree(
+        self,
+        pane_id: str,
+        *,
+        path: str = "",
+        depth: Optional[int] = None,
+    ) -> object:
+        query: dict = {"pane_id": pane_id, "path": path}
+        if depth is not None:
+            query["depth"] = depth
+        return self._call("GET", "/crew/v1/workspace/tree", query=query)
+
+    def workspace_file(self, pane_id: str, path: str = "") -> object:
+        return self._call(
+            "GET",
+            "/crew/v1/workspace/file",
+            query={"pane_id": pane_id, "path": path},
+        )
+
+    def workspace_changes(
+        self,
+        pane_id: str,
+        *,
+        ref: Optional[str] = None,
+        repo: Optional[str] = None,
+        path: Optional[str] = None,
+        view: Optional[str] = None,
+        depth: Optional[int] = None,
+        nested: Optional[bool] = None,
+    ) -> object:
+        query: dict = {"pane_id": pane_id}
+        for key, value in (
+            ("ref", ref),
+            ("repo", repo),
+            ("path", path),
+            ("view", view),
+            ("depth", depth),
+            ("nested", nested),
+        ):
+            if value is not None:
+                query[key] = value
+        return self._call("GET", "/crew/v1/workspace/changes", query=query)
+
+    def workspace_image(self, pane_id: str, path: str) -> object:
+        return self._call(
+            "GET",
+            "/crew/v1/workspace/image",
+            query={"pane_id": pane_id, "path": path},
+        )
+
     # -- proxied writes ────────────────────────────────────────────────────
 
     def reply(self, pane_id: str, text: str, steer: bool = False) -> object:
