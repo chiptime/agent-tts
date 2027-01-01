@@ -1143,7 +1143,42 @@
     "toolcards.status.ok": "ok",
     "toolcards.status.failed": "falló",
     "toolcards.status.denied": "denegado",
-    "toolcards.more_lines": "… y {n} líneas más"
+    "toolcards.more_lines": "… y {n} líneas más",
+    /* P132-49: SubagentSheet — the sheet a task card opens on its subagent.
+     * status.* is the server's running / finished / stale; step.* badges a
+     * tool step (ok = its result arrived); steps_truncated says how many of
+     * the newest steps the server served. */
+    "subagents.aria": "Subagente",
+    "subagents.title": "Subagente",
+    "subagents.list_title": "Subagentes",
+    "subagents.open": "Ver subagente",
+    "subagents.close": "Cerrar",
+    "subagents.prompt": "Prompt",
+    "subagents.steps": "Pasos",
+    "subagents.report": "Reporte",
+    "subagents.no_report": "Todavía no hay reporte.",
+    "subagents.status.running": "en curso",
+    "subagents.status.finished": "terminó",
+    "subagents.status.stale": "sin actividad",
+    "subagents.kind.tool": "Herramienta",
+    "subagents.kind.thinking": "Pensando",
+    "subagents.kind.text": "Texto",
+    "subagents.kind.user": "Usuario",
+    "subagents.step.ok": "ok",
+    "subagents.step.failed": "falló",
+    "subagents.step.pending": "pendiente",
+    "subagents.truncated": "… recortado por el servidor",
+    "subagents.steps_truncated": "Mostrando los últimos {n} pasos.",
+    "subagents.loading": "Cargando…",
+    "subagents.empty": "Este panel no tiene subagentes.",
+    "subagents.not_found": "El subagente ya no está disponible.",
+    "subagents.error": "No se pudo leer el subagente.",
+    "subagents.no_pane": "El panel no tiene una sesión identificada.",
+    "subagents.retry": "Reintentar",
+    "subagents.back": "← Volver",
+    "subagents.input": "Entrada",
+    "subagents.result": "Resultado",
+    "subagents.result_missing": "sin resultado todavía"
   };
 
   if (typeof module !== "undefined" && module.exports) {

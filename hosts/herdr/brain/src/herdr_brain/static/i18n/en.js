@@ -1142,7 +1142,42 @@
     "toolcards.status.ok": "ok",
     "toolcards.status.failed": "failed",
     "toolcards.status.denied": "denied",
-    "toolcards.more_lines": "… and {n} more lines"
+    "toolcards.more_lines": "… and {n} more lines",
+    /* P132-49: SubagentSheet — the sheet a task card opens on its subagent.
+     * status.* is the server's running / finished / stale; step.* badges a
+     * tool step (ok = its result arrived); steps_truncated says how many of
+     * the newest steps the server served. */
+    "subagents.aria": "Subagent",
+    "subagents.title": "Subagent",
+    "subagents.list_title": "Subagents",
+    "subagents.open": "Open subagent",
+    "subagents.close": "Close",
+    "subagents.prompt": "Prompt",
+    "subagents.steps": "Steps",
+    "subagents.report": "Report",
+    "subagents.no_report": "No report yet.",
+    "subagents.status.running": "running",
+    "subagents.status.finished": "finished",
+    "subagents.status.stale": "stale",
+    "subagents.kind.tool": "Tool",
+    "subagents.kind.thinking": "Thinking",
+    "subagents.kind.text": "Text",
+    "subagents.kind.user": "User",
+    "subagents.step.ok": "ok",
+    "subagents.step.failed": "failed",
+    "subagents.step.pending": "pending",
+    "subagents.truncated": "… clipped by the server",
+    "subagents.steps_truncated": "Showing the last {n} steps.",
+    "subagents.loading": "Loading…",
+    "subagents.empty": "This pane has no subagents.",
+    "subagents.not_found": "That subagent is no longer available.",
+    "subagents.error": "Could not read the subagent.",
+    "subagents.no_pane": "This pane has no identified session.",
+    "subagents.retry": "Retry",
+    "subagents.back": "← Back",
+    "subagents.input": "Input",
+    "subagents.result": "Result",
+    "subagents.result_missing": "no result yet"
   };
 
   if (typeof module !== "undefined" && module.exports) {

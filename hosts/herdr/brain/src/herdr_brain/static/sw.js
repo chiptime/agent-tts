@@ -63,7 +63,7 @@ var SHELL_ASSETS = [
   "/cockpit.js", "/herd-sheet.js", "/call-engine.js",
   "/stream-uplink.js", "/stream-worklet.js", "/confirm.js", "/walky.js",
   "/sent.js", "/attachments.js", "/pins.js", "/crew.js", "/pane-actions.js",
-  "/pathlinks.js", "/sparkline.js", "/idle.js", "/toolcards.js",
+  "/pathlinks.js", "/sparkline.js", "/idle.js", "/toolcards.js", "/subagents.js",
   "/sw.js", "/manifest.webmanifest", "/icon.svg",
 ];
 var SHELL_ASSET_SET = {};

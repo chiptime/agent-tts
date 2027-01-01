@@ -19,6 +19,7 @@ import json
 from typing import List, Optional, Tuple
 
 from .secrets_mask import mask_runs, mask_text
+from .subagents import is_valid_agent_id
 from .transcript_readers.base import (
     MAX_PARTS_PER_TURN,
     PART_MAX_CHARS,
@@ -126,7 +127,8 @@ def _turn_dict(turn: Turn) -> dict:
 # ── structured parts at the serving edge (P132-42) ──────────────────────
 
 #: The only part keys a served payload may carry; anything else a store
-#: put on a part is dropped, never echoed out.
+#: put on a part is dropped, never echoed out. (``agent_id`` is the one
+#: conditional extra: a validated subagent id on a tool part, P132-49.)
 _PART_STRING_KEYS = ("name", "summary", "path")
 
 #: The only ``kind`` values the schema defines; anything else is not a
@@ -204,6 +206,14 @@ def _parts_payload(parts) -> Optional[Tuple[dict, ...]]:
         status = raw.get("status")
         if status in _PART_STATUSES:
             part["status"] = str(status)
+        # P132-49: the subagent a task card opens in the SubagentSheet. Only
+        # a tool part may name one, and only in the subagent id shape
+        # subagents.py validates (the gate that guards its file paths too),
+        # so nothing else a store puts there is echoed out.
+        if kind == "tool":
+            agent_id = raw.get("agent_id")
+            if is_valid_agent_id(agent_id):
+                part["agent_id"] = agent_id
         for key in ("added", "removed"):
             value = raw.get(key)
             if isinstance(value, int) and not isinstance(value, bool):
