@@ -48,6 +48,7 @@ PWA_STATIC_NAMES = (
     "idle.js",          # P132-65: IdleLock polling-pause state machine (ADR 0007)
     "toolcards.js",     # P132-43: pure V2 tool/thinking cards for #history-turns
     "subagents.js",     # P132-49: SubagentSheet — task-card entry, conditional poll, textContent paint
+    "zoom.js",          # P132-45: OutputZoom — read-only pinch/pan/double-tap terminal overlay
 )
 
 

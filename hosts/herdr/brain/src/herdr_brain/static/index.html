@@ -3069,6 +3069,103 @@
     #terminal-find-count { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
     #terminal-panel mark.term-match { color: #211b09; background: #ffe299; }
     #terminal-panel mark.term-match.active { background: #ffbd52; outline: 2px solid currentColor; }
+    /* P132-45: OutputZoom — a read-only full-screen zoom over the live
+     * terminal mirror. The viewport is the scroll container: panning is
+     * the browser's own (touch-action: pan-x pan-y) and its overscroll
+     * never chains to the page (no pull-to-refresh, no parent sheet
+     * drag). The box never wraps (white-space: pre) and is scaled by a
+     * transform, so its line count cannot change under the fingers; the
+     * sizer behind it is sized natural * scale by static/zoom.js, which
+     * is what gives panning its bounds. z-index 102: above the modals
+     * (101), under the Idle Lock cover (900). */
+    #output-zoom {
+      position: fixed;
+      inset: 0;
+      z-index: 102;
+      display: flex;
+      flex-direction: column;
+      background: #0c1017;
+    }
+    .output-zoom-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+      padding: 6px 8px;
+      padding-top: max(6px, env(safe-area-inset-top, 6px));
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+    }
+    .output-zoom-spacer { flex: 1 1 auto; min-width: 0; }
+    .output-zoom-btn {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 2px 10px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--panel);
+      color: var(--text);
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .output-zoom-btn:hover { border-color: var(--text); }
+    .output-zoom-btn:active { background: var(--chip-bg); }
+    #terminal-zoom-scale {
+      min-width: 44px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: var(--fs-sm);
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .output-zoom-viewport {
+      flex: 1 1 auto;
+      min-height: 0;
+      position: relative;
+      overflow: auto;
+      touch-action: pan-x pan-y;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+    #terminal-zoom-sizer { position: relative; }
+    .output-zoom-box {
+      white-space: pre;
+      width: max-content;
+      min-width: 100vw;
+      transform-origin: 0 0;
+      transform: scale(1);
+      padding: 10px 12px;
+      color: #d1d7e0;
+      font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: var(--fs-xs);
+      line-height: 1.42;
+      letter-spacing: -0.2px;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      /* Gestures must not pop text-selection handles on the phone. */
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #terminal-zoom-empty {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      color: var(--muted);
+      font-size: var(--fs-sm);
+      text-align: center;
+    }
+    #terminal-zoom-empty.hidden { display: none !important; }
     /* P132-41: verified inline file-path buttons (never inside .reader-content). */
     button.path-link {
       display: inline;
@@ -6925,6 +7022,8 @@
         <span class="terminal-tools">
           <button id="terminal-scrollback" type="button" class="term-tool-btn" title="Cargar el scrollback de la pantalla" aria-label="Cargar el scrollback de la pantalla" data-i18n="terminal.scrollback" data-i18n-title="terminal.scrollback_title" data-i18n-aria-label="terminal.scrollback_title">↑ scrollback</button>
           <button id="terminal-find-toggle" type="button" class="term-tool-btn" title="Buscar en la terminal" aria-label="Buscar en la terminal" data-i18n-title="terminal.find" data-i18n-aria-label="terminal.find">⌕</button>
+          <!-- P132-45: opens the read-only OutputZoom overlay (#output-zoom). -->
+          <button id="terminal-zoom-btn" type="button" class="term-tool-btn" title="Ampliar la terminal (solo lectura)" aria-label="Ampliar la terminal (solo lectura)" data-i18n="terminal.zoom" data-i18n-title="terminal.zoom_title" data-i18n-aria-label="terminal.zoom_title">⤢ zoom</button>
         </span>
       </div>
       <!-- P132-44: the terminal FindBar (same shape as the history bar):
@@ -7515,6 +7614,30 @@
     <pre id="support-report-text" class="support-report-text"></pre>
   </section>
 
+  <!-- P132-45: OutputZoom — Collie's read-only terminal zoom. The toolbar's
+       #terminal-zoom-btn opens this full-screen dialog; its viewport pans
+       natively while static/zoom.js scales the pre-formatted box by a
+       transform (zero reflow) on pinch, double-tap and the + − 100%
+       controls. Browser Back closes it through its own history entry.
+       Nothing here can send a key: the content is the mirror's safe run
+       paint, repainted by refreshMirror while the overlay is open. -->
+  <div id="output-zoom" class="hidden" role="dialog" aria-modal="true" aria-label="Zoom de la terminal (solo lectura)" data-i18n-aria-label="terminal.zoom_dialog">
+    <div class="output-zoom-header">
+      <button id="terminal-zoom-close" type="button" class="output-zoom-btn" aria-label="Cerrar zoom" data-i18n-aria-label="terminal.zoom_close">✕</button>
+      <span class="output-zoom-spacer" aria-hidden="true"></span>
+      <button id="terminal-zoom-out" type="button" class="output-zoom-btn" aria-label="Reducir zoom" data-i18n-aria-label="terminal.zoom_out">−</button>
+      <span id="terminal-zoom-scale" role="status" aria-atomic="true">100%</span>
+      <button id="terminal-zoom-reset" type="button" class="output-zoom-btn" aria-label="Restablecer zoom al 100 %" data-i18n-aria-label="terminal.zoom_reset">100%</button>
+      <button id="terminal-zoom-in" type="button" class="output-zoom-btn" aria-label="Aumentar zoom" data-i18n-aria-label="terminal.zoom_in">+</button>
+    </div>
+    <div id="terminal-zoom-viewport" class="output-zoom-viewport" tabindex="0">
+      <div id="terminal-zoom-sizer">
+        <div id="terminal-zoom-box" class="output-zoom-box"></div>
+      </div>
+      <div id="terminal-zoom-empty" class="hidden" data-i18n="panel.terminal_empty">Sin terminal que mostrar todavía</div>
+    </div>
+  </div>
+
   <!-- P132-65 (ADR 0007): Idle Lock is a polling PAUSE cover, never a
        security gate. After 30 visible minutes without an interaction the
        5 s beat stops and this translucent glass cover goes up; the
@@ -7574,6 +7697,7 @@
     <script src="/walky.js"></script>
     <script src="/sent.js"></script>
     <script src="/idle.js"></script>
+    <script src="/zoom.js"></script>
     <script src="/attachments.js"></script>
     <script src="/app.js"></script>
 </body>

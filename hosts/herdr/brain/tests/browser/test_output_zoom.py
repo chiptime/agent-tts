@@ -63,10 +63,10 @@ def _harness(karaoke_app, runs=None):
     return harness.load()
 
 
-def _open_terminal(page):
+def _open_terminal(page, text="ERROR wide"):
     page.locator("#tab-terminal").click()
     expect(page.locator("#terminal-panel")).to_be_visible()
-    expect(page.locator("#mirror-screen")).to_contain_text("ERROR wide")
+    expect(page.locator("#mirror-screen")).to_contain_text(text)
 
 
 def _open_zoom(page):
@@ -371,8 +371,8 @@ def test_header_controls_and_keyboard_at_phone_size(karaoke_app):
     assert scale() == 1.25
     page.keyboard.press("Shift+-")
     assert scale() == 1
-    page.keyboard.press("Add")
-    page.keyboard.press("Subtract")
+    page.keyboard.press("NumpadAdd")
+    page.keyboard.press("NumpadSubtract")
     assert scale() == 1
     page.keyboard.press("Control+=")
     page.keyboard.press("Control+-")
@@ -544,7 +544,7 @@ def test_s5_no_key_or_reply_post_can_originate_and_hostile_runs_stay_text(karaok
     harness = _harness(karaoke_app, [[{"t": hostile}], [{"t": "plain line"}]])
     page = harness.page
     page.set_viewport_size(PHONE)
-    _open_terminal(page)
+    _open_terminal(page, "plain line")
     _open_zoom(page)
     send = _touch(page)
 

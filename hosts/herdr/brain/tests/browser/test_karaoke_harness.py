@@ -229,7 +229,7 @@ EXPECTED_DIGESTS = {
     # #history-turns .hturn-cards / .tcard stylesheet (still 9 usages).
     # P132-49: "/" re-pinned for the /subagents.js script tag, the
     # #subagents-* sheet markup and its stylesheet (still 9 usages).
-    "/": "de7923143defe99d7339204a79f9be758fa643857b7baa2a1f84943cb3107ccc",
+    "/": "387be492c943385a3a49281074d2474e6762a8953f8bbe307356e0e7e2b6ad00",
 
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
@@ -333,7 +333,7 @@ EXPECTED_DIGESTS = {
     # P132-49: createSubagentSheet, the task-card entry button mount
     # (SubagentSheet.decorate in buildHistoryTurn) and the
     # historyPaneChanged hook that closes the sheet on a pane switch.
-    "/cockpit.js": "9c54898a12f8bc56680a10b6dfc37eb6aaadbe8524cc6e87b97dd31f9546945d",
+    "/cockpit.js": "a753f129846d5c8c43ffb3025a2d5b178773913f761ce0fc4f548332052edba2",
 
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
@@ -425,9 +425,9 @@ EXPECTED_DIGESTS = {
     # running / ok / failed / denied badges and the clipped-diff note).
     # P132-49: the subagents.* keys (sheet title, prompt/steps/report
     # labels, running / finished / stale badges, list and error states).
-    "/i18n/en.js": "25b43a384b207b6d8d6800367f3148d9e936945b89657bd09643babc0087633e",
+    "/i18n/en.js": "dc28a878f29d1005d2a46dfaac9617975bb358b796de7e2d8ec0c57f56011225",
 
-    "/i18n/es.js": "5bf900771c5baed697445d69e9038040eaf5b44d40568def33dcc4fd6c7560bc",
+    "/i18n/es.js": "513cb205bcf9a4922e2bc5b8ec82449ad9e00b29fe8b1b165c86147d9e356f74",
 
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
@@ -504,6 +504,13 @@ EXPECTED_DIGESTS = {
     # tag, sheet markup + stylesheet, wiring and the subagents.* keys).
     # sw.js gained the SHELL_ASSETS entry but is not served here.
     "/subagents.js": "cd4f4fefe8808b55ce188043e5ae3f43aa5c12d5202913825c975a603869ef7a",
+    # P132-45: OutputZoom — the read-only pinch / pan / double-tap
+    # overlay over the live terminal mirror. "/", /cockpit.js and both i18n
+    # re-pinned in place (script tag, overlay markup + stylesheet, the
+    # #terminal-zoom-btn entry, the refreshMirror repaint hook and the
+    # terminal.zoom.* keys). sw.js gained the SHELL_ASSETS entry but is
+    # not served here.
+    "/zoom.js": "7dffc39383a12ab8d0d7a25752075fac1382f348420c9eac1638b8715ec39b86",
 }
 
 

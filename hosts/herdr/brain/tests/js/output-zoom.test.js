@@ -101,14 +101,16 @@ test("anchorOffset: the gesture point as a viewport-relative offset, clamped ins
 
 test("anchoredScroll: the content under the anchor stays under it after scaling", () => {
   // scroll 50 + offset 100 = content 150; x2 -> 300; minus the offset -> 200.
-  assert.equal(Zoom.anchoredScroll(50, 100, 2, 400, 800, 390), 200);
-  assert.equal(Zoom.anchoredScroll(120, 0, 0.5, 800, 400, 390), 60);
+  assert.equal(Zoom.anchoredScroll(50, 100, 2, 800, 390), 200);
+  assert.equal(Zoom.anchoredScroll(120, 0, 2, 800, 390), 240);
+  assert.equal(Zoom.anchoredScroll(300, 50, 0.5, 400, 200), 125);
 });
 
 test("anchoredScroll: clamped to the new scroll range, never negative", () => {
-  assert.equal(Zoom.anchoredScroll(0, 200, 2, 390, 780, 390), 390);
-  assert.equal(Zoom.anchoredScroll(10, 300, 0.5, 800, 400, 390), 10);
-  assert.equal(Zoom.anchoredScroll(10, 300, 0.5, 800, 400, 600), 0);
+  // (300 + 100) * 2 - 100 = 700, past the 780 - 390 scroll range -> 390.
+  assert.equal(Zoom.anchoredScroll(300, 100, 2, 780, 390), 390);
+  assert.equal(Zoom.anchoredScroll(10, 300, 0.5, 400, 390), 0);
+  assert.equal(Zoom.anchoredScroll(120, 0, 0.5, 400, 390), 10);
 });
 
 test("sizerExtent: the wrapper is natural * scale and never smaller than the viewport", () => {
