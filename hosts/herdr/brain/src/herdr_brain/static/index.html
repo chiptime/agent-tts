@@ -2022,6 +2022,112 @@
     #history-turns .hturn.has-rendered > .ht-text.revealed,
     #history-turns .hturn.run-covered > .ht-text.revealed { display: block; }
     #history-turns .reader-content { margin-top: 2px; }
+    /* P132-43: V2 tool / thinking cards — a SIBLING of .ht-text inside
+     * .hturn (never inside the formatted reader card, and never a
+     * descendant rule on #conversation .turn), built from structured
+     * parts with textContent by toolcards.js. Collapsed by default: the
+     * body is [hidden] until the toggle flips aria-expanded. */
+    #history-turns .hturn-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 4px 0 6px;
+    }
+    #history-turns .tcard {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+      overflow: hidden;
+    }
+    #history-turns .tcard-toggle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      min-height: 44px;
+      padding: 6px 10px;
+      border: 0;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    #history-turns .tcard-toggle:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+    #history-turns .tcard-name {
+      flex: 0 0 auto;
+      font-weight: 700;
+    }
+    #history-turns .tcard-summary {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--muted);
+    }
+    #history-turns .tcard-counts {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    #history-turns .tcard-add { color: var(--oc-green); }
+    #history-turns .tcard-del { color: var(--danger); }
+    #history-turns .tcard-status {
+      flex: 0 0 auto;
+      padding: 1px 7px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      font-size: var(--fs-xs);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    #history-turns .tcard-status[data-status="running"] { color: var(--accent); border-color: currentColor; }
+    #history-turns .tcard-status[data-status="ok"] { color: var(--oc-green); border-color: currentColor; }
+    #history-turns .tcard-status[data-status="failed"] { color: var(--danger); border-color: currentColor; }
+    #history-turns .tcard-status[data-status="denied"] { color: var(--warn); border-color: currentColor; }
+    #history-turns .tcard-body {
+      padding: 6px 10px 8px;
+      border-top: 1px solid var(--line);
+    }
+    #history-turns .tcard-body[hidden] { display: none; }
+    /* Diff rows: the sign travels in the text, the tint only reinforces it. */
+    #history-turns .tcard-diff > span {
+      display: block;
+      padding: 0 6px;
+      border-left: 2px solid transparent;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: var(--fs-xs);
+      line-height: 1.45;
+    }
+    #history-turns .diff-add {
+      color: var(--oc-green);
+      background: color-mix(in srgb, var(--oc-green) 12%, transparent);
+      border-left-color: var(--oc-green);
+    }
+    #history-turns .diff-del {
+      color: var(--danger);
+      background: color-mix(in srgb, var(--danger) 12%, transparent);
+      border-left-color: var(--danger);
+    }
+    #history-turns .diff-ctx { color: var(--muted); }
+    #history-turns .tcard-text,
+    #history-turns .tcard-truncated {
+      display: block;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      color: var(--muted);
+    }
+    #history-turns .tcard-truncated {
+      margin-top: 4px;
+      font-size: var(--fs-xs);
+      font-style: italic;
+    }
     #history-more {
       flex: 0 0 auto;
       width: 100%;
@@ -7166,6 +7272,7 @@
     <script src="/diff-model.js"></script>
     <script src="/pins.js"></script>
     <script src="/pathlinks.js"></script>
+    <script src="/toolcards.js"></script>
     <script src="/cockpit.js"></script>
     <script src="/pane-actions.js"></script>
     <script src="/herd-sheet.js"></script>

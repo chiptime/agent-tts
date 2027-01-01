@@ -225,7 +225,9 @@ EXPECTED_DIGESTS = {
     # .hold-btn gate CSS, isDestructiveOption/createHoldButton in
     # dialogs.js, the dialog-card and hook-card wiring in app.js, the
     # hold.* strings in both i18n; still no new var(--panel-2) occurrence.
-    "/": "2c0435855f41a5967d615697c1c48934fed41f0e7a398f9fbe89b58538a0129b",
+    # P132-43: "/" re-pinned for the /toolcards.js script tag and the
+    # #history-turns .hturn-cards / .tcard stylesheet (still 9 usages).
+    "/": "b65617f5af078dc25ca0490aab72d5beaef89aaa5a6c9d91fb3cd91a8e7c2269",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -323,7 +325,9 @@ EXPECTED_DIGESTS = {
     # P132-27/28: the split-diff painter (Cockpit.DiffSplit, the layout
     # toggle + resize wiring, side-by-side pairs) and the textContent-only
     # syntax token painting with the 2000-row cap.
-    "/cockpit.js": "aed9d33313faacff0816c3e362ec662af331c778ce8f7b9564627c89755f62f8",
+    # P132-43: buildHistoryTurn mounts a turn's structured parts as
+    # .hturn-cards sibling cards (outside the formatted reader card).
+    "/cockpit.js": "2d74aa7c65df3dba7ce2f238ea9ecced8887a2faf933da9b10d719e9a824c2e4",
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.
@@ -410,8 +414,10 @@ EXPECTED_DIGESTS = {
     # approver's 1-of-3 challenge) in both i18n catalogs.
     # P132-27: files.diff_split / files.diff_split_title (the side-by-side
     # diff toggle) in both i18n catalogs.
-    "/i18n/en.js": "eaf877a45c4e81b6a4d52e96c9b4703b5d9dba4990e7c4d480e0a1f0a0c9eb22",
-    "/i18n/es.js": "17308cbb2ea2af83776fdbfaea0f5ca38489bbc8387d4fb2357e80314b4bc48d",
+    # P132-43: the toolcards.* keys (tool / task / thinking labels, the
+    # running / ok / failed / denied badges and the clipped-diff note).
+    "/i18n/en.js": "c6e7744afa789923e0fe3e1d148c66b1f88bac8dc21b34ba1d6f5a9966927a16",
+    "/i18n/es.js": "137544860ae4faff89678209103ff90570f9b30892f2a75de566d2fcbc945d9c",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
@@ -472,6 +478,14 @@ EXPECTED_DIGESTS = {
     # gate in refreshState, three keys per locale). sw.js gained the
     # SHELL_ASSETS entry but is not served in this harness.
     "/idle.js": "9ad855cfeca964ca5cbe6e123c7e9327ae81423204e7099c024014867b760d78",
+    # P132-43: ToolCards V2 — collapsible Edit/diff cards (+N/−M counters,
+    # status badge, sign-tinted rows) and thinking disclosures mounted as
+    # .hturn-cards siblings of .ht-text in #history-turns. "/", /cockpit.js
+    # and both i18n re-pinned in place (script tag, the card stylesheet, the
+    # buildHistoryTurn mount and the toolcards.* keys). sw.js gained the
+    # SHELL_ASSETS entry but is not served in this harness. Re-pinned for
+    # the verifier correction (own-key task lookup).
+    "/toolcards.js": "ad7b341c3691e4a71c9c6b0afd6054a1c39f3e0d4a834d1710a74312828977a1",
 }
 
 

@@ -1899,6 +1899,13 @@
     paintPathLinksInTextEl(textEl, rawText);
     el.appendChild(roleEl);
     el.appendChild(textEl);
+    /* P132-43: the turn's structured parts (P132-42) mount as sibling
+     * cards — a direct child of .hturn, OUTSIDE the formatted reader card,
+     * so the raw .ht-text stays the only search surface and a replay never
+     * visits a card. A turn without renderable parts adds NO node (its
+     * row stays byte-identical); a missing module degrades to raw text. */
+    var cards = window.ToolCards ? ToolCards.renderCards(turn.parts, { t: t }) : null;
+    if (cards) el.appendChild(cards);
     return el;
   }
 

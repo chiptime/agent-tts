@@ -46,6 +46,7 @@ PWA_STATIC_NAMES = (
     "pane-actions.js",  # P132-32: capability-gated pane/tab actions sheet
     "sparkline.js",     # P132-12: pure SVG sparklines + on-demand load views
     "idle.js",          # P132-65: IdleLock polling-pause state machine (ADR 0007)
+    "toolcards.js",     # P132-43: pure V2 tool/thinking cards for #history-turns
 )
 
 

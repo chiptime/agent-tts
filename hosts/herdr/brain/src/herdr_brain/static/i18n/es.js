@@ -1131,7 +1131,19 @@
      * access control, so the copy says "pausa" and nothing else. */
     "idle.title": "En pausa — toca para continuar",
     "idle.note": "Las actualizaciones automáticas están en pausa. El contenido de abajo sigue visible.",
-    "idle.resume": "Reanudar"
+    "idle.resume": "Reanudar",
+    /* P132-43: V2 tool / thinking cards in the Historial tab. The badge
+     * vocabulary is running / ok / failed / denied (the server's `done`
+     * reads as ok); more_lines says how many diff rows the server left
+     * out of a clipped card. */
+    "toolcards.tool": "Herramienta",
+    "toolcards.task": "Subagente",
+    "toolcards.thinking": "Pensando",
+    "toolcards.status.running": "en curso",
+    "toolcards.status.ok": "ok",
+    "toolcards.status.failed": "falló",
+    "toolcards.status.denied": "denegado",
+    "toolcards.more_lines": "… y {n} líneas más"
   };
 
   if (typeof module !== "undefined" && module.exports) {
