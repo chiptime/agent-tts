@@ -14,6 +14,7 @@ step. Exit 0 all passed, 1 a step failed, 2 refused to start.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import http.client
 import json
@@ -39,6 +40,7 @@ HOST = "rehearsal.tailnet-fake.ts.net"
 PANE = "w1:p1"
 LIVE_STATE = (".local/state/herdr-brain", ".local/share/herdr-tts", ".config/herdr-tts")
 PREFIX = "rr-"
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 FAKE_TAILSCALE = '''\
 import json, os, sys
@@ -133,6 +135,37 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+def _ignore_signals() -> None:
+    for signum in SIGNALS:
+        signal.signal(signum, signal.SIG_IGN)
+
+
+def _interrupt(_signum, _frame):
+    """The first signal interrupts the run; later ones are ignored, so
+    none can cut the teardown short."""
+    _ignore_signals()
+    raise KeyboardInterrupt
+
+
+@contextlib.contextmanager
+def deferred_signals():
+    """Holds a signal until the block ends: a resource created inside is
+    already owned when the interrupt arrives. Handlers, not a signal
+    mask, so a child process inherits nothing."""
+    arrived = []
+    previous = {
+        signum: signal.signal(signum, lambda signum, _frame: arrived.append(signum))
+        for signum in SIGNALS
+    }
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        if arrived:
+            _interrupt(arrived[0], None)
+
+
 class Reference:
     """The reference panel: a loopback server that says who it is."""
 
@@ -172,6 +205,7 @@ class Rehearsal:
     def __init__(self, sandbox: Path, python: str, inject: str | None):
         self.sandbox = sandbox
         self.python = python
+        self.inject = inject
         self.failed = 0
         self.brain = None
         self.reference = Reference()
@@ -314,7 +348,7 @@ class Rehearsal:
 
     def start_brain(self) -> None:
         log = (self.sandbox / "brain.log").open("wb")
-        with log:
+        with log, deferred_signals():
             self.brain = subprocess.Popen(
                 [self.python, "-m", "herdr_brain.server"], env=self.env,
                 cwd=self.sandbox, stdout=log, stderr=subprocess.STDOUT,
@@ -331,7 +365,7 @@ class Rehearsal:
         raise RuntimeError(f"the brain did not answer /health: {tail}")
 
     def stop(self) -> None:
-        self.reference.stop()
+        """The brain first: it is the one that would outlive this process."""
         if self.brain is not None:
             try:
                 os.killpg(self.brain.pid, signal.SIGTERM)
@@ -342,6 +376,7 @@ class Rehearsal:
                 except ProcessLookupError:
                     pass
                 self.brain.wait(timeout=10)
+        self.reference.stop()
 
     # ── observation ────────────────────────────────────────────────────
 
@@ -445,6 +480,9 @@ class Rehearsal:
     def refusal(self, status: str, reason: str):
         proc = self.ops("unserve", "--root", "--serve-status", status)
         output = proc.stdout + proc.stderr
+        if self.inject == "damage-on-refusal":
+            with (self.state_dir / "push-subscriptions.json").open("a") as store:
+                store.write(" ")
         ok = (proc.returncode != 0 and reason in proc.stderr
               and "--https=443 off" not in output)
         return ok, f"exit={proc.returncode}, no off command, {proc.stderr.strip()}"
@@ -490,12 +528,15 @@ class Rehearsal:
                   lambda: self.ownership("reference", "brain"))
         self.step("coexistence-front-door",
                   lambda: self.front_door(8443, False, commands["serve-8443"]))
+        # Baseline: taken before the refusals, which must damage nothing.
+        before = self.brain_files()
         self.step("refuse-foreign-root",
                   lambda: self.refusal(self.status_file(), "refusing to retire"))
         garbage = self.sandbox / "unreadable-status"
         garbage.write_text("not json {", encoding="utf-8")
         self.step("refuse-unreadable-status",
                   lambda: self.refusal(str(garbage), "ownership cannot be proven"))
+        refused = self.brain_files()
 
         # Cutover: the brain takes the root and the reference is retired.
         applied("serve-root", "serve", "--root", "--serve-status", self.status_file())
@@ -514,7 +555,7 @@ class Rehearsal:
         self.step("cutover-open-web", cutover_open_web)
 
         # Rollback.
-        before = self.brain_files()
+        cutover = self.brain_files()
 
         def unserve_root():
             command = self.apply("unserve", "--root", "--serve-status",
@@ -542,18 +583,25 @@ class Rehearsal:
 
         def state_unchanged():
             after = self.brain_files()
-            # The brain's own re-`serve` rewrites its record; nothing else may.
+
+            def differs(old, new, rewritten=()):
+                return {name for name in old
+                        if name not in rewritten and new.get(name) != old[name]}
+
+            # `serve` rewrites its record by design (cutover, final
+            # re-serve); across those two it is the only exception.
+            record = ("front-door.json",)
             changed = sorted(
-                {name for name in before if untouched.get(name) != before[name]}
-                | {name for name in before
-                   if name != "front-door.json" and after.get(name) != before[name]}
+                differs(before, refused)
+                | differs(cutover, untouched)
+                | differs(before, after, record)
             )
             seeded = {"push-subscriptions.json", "paired-devices.json",
                       "front-door.json"}
             return (not changed and seeded <= set(before),
                     f"{len(before)} files ({', '.join(before)}); changed: "
                     f"{', '.join(changed) or 'none'} (front-door.json compared "
-                    "before the final re-serve)")
+                    "only where no `serve` ran)")
 
         self.step("rollback-state-unchanged", state_unchanged)
         self.step("rollback-ownership",
@@ -562,8 +610,18 @@ class Rehearsal:
                   lambda: self.front_door(8443, False, commands["serve-8443-again"]))
 
 
-def _interrupt(_signum, _frame):
-    raise KeyboardInterrupt
+def teardown(rehearsal, sandbox: Path, root: Path, keep: bool) -> None:
+    """Stops the processes, then removes the sandbox — never while the
+    brain is still alive."""
+    try:
+        if rehearsal is not None:
+            rehearsal.stop()
+    finally:
+        brain = rehearsal.brain if rehearsal is not None else None
+        if keep or (brain is not None and brain.poll() is None):
+            print(f"sandbox kept: {sandbox}")
+        else:
+            remove_sandbox(sandbox, root)
 
 
 def main(argv=None) -> int:
@@ -572,7 +630,7 @@ def main(argv=None) -> int:
                         help="keep the sandbox and print its path")
     parser.add_argument("--python", help="interpreter that imports herdr_brain "
                         "(default: .venv/bin/python, else this one)")
-    parser.add_argument("--inject", choices=["ignore-off"],
+    parser.add_argument("--inject", choices=["ignore-off", "damage-on-refusal"],
                         help="break a fake on purpose: the run must FAIL")
     parser.add_argument("--live-home", help="an extra home whose live state is "
                         "refused (the real home always is)")
@@ -584,24 +642,29 @@ def main(argv=None) -> int:
         return 2
     venv = BRAIN / ".venv" / "bin" / "python"
     python = args.python or (str(venv) if venv.is_file() else sys.executable)
-    signal.signal(signal.SIGTERM, _interrupt)
-    sandbox = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
-    rehearsal = None
+    for signum in SIGNALS:
+        signal.signal(signum, _interrupt)
+    sandbox = rehearsal = None
     try:
-        rehearsal = Rehearsal(sandbox, python, args.inject)
-        rehearsal.play()
+        try:
+            with deferred_signals():
+                sandbox = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
+            rehearsal = Rehearsal(sandbox, python, args.inject)
+            rehearsal.play()
+        finally:
+            # A signal landing before this takes effect raises once, and
+            # the `finally` below still tears everything down.
+            try:
+                _ignore_signals()
+            finally:
+                if sandbox is not None:
+                    teardown(rehearsal, sandbox, root, args.keep)
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
     except Exception as exc:  # noqa: BLE001 — a broken run is a FAIL
         print(f"FAIL rehearsal: {type(exc).__name__}: {exc}", flush=True)
         return 1
-    finally:
-        try:
-            if rehearsal is not None:
-                rehearsal.stop()
-        finally:
-            if args.keep:
-                print(f"sandbox kept: {sandbox}")
-            else:
-                remove_sandbox(sandbox, root)
     print(f"{'FAILED' if rehearsal.failed else 'PASSED'}: "
           f"{rehearsal.failed} step(s) failed")
     return 1 if rehearsal.failed else 0
