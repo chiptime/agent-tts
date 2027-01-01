@@ -219,12 +219,12 @@ def test_text_size_walks_three_css_steps(karaoke_harness):
         page.locator("#font-btn").click()
         scales.append(
             page.evaluate(
-                "() => document.documentElement.style.getPropertyValue('--font-scale')"
+                "() => document.documentElement.style.getPropertyValue('--font-scale-chat')"
             )
         )
     assert scales == ["1.15", "0.9", "1"]
     assert page.evaluate(
-        "() => getComputedStyle(document.documentElement).getPropertyValue('--font-scale').trim()"
+        "() => getComputedStyle(document.documentElement).getPropertyValue('--font-scale-chat').trim()"
     ) == "1"
 
 
