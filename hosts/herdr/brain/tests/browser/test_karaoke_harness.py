@@ -236,7 +236,7 @@ EXPECTED_DIGESTS = {
     # #keys-queue block + stylesheet (44px chips, destructive tint, armed
     # send, cockpit-fullscreen hide) and the /keys-queue.js script tag
     # right after /hold-queue.js.
-    "/": "9a8c184a2533660d15db09b90fbf0b5c02a94d1f6c798731fdcb11ba5adabc52",
+    "/": "c99279686c0949d988c340fc72882cdb9cef65869b655cbc1564bf1b3b428cb5",
 
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here

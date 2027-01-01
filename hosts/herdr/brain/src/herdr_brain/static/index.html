@@ -12,13 +12,14 @@
       --sp-1: 4px; --sp-2: 8px; --sp-3: 16px; --sp-4: 24px;
       /* P132-55 text sizes: three independent scales, 3 steps each,
          per-device (Ajustes → Texto del chat / de la terminal / del
-         composer). The --fs-* type scale is the CHAT zone (glance,
-         history, reader); the terminal mirror and the composer textarea
-         carry their own step below. The single global --font-scale is
-         gone (settings.js migrates the stored preference). */
+         composer). The :root --fs-* steps are FIXED: each zone re-derives
+         its own step from its variable (the turn containers, the terminal
+         mirror, the composer textarea — see the P132-55 rules below), so
+         the shell (header, sheets, toasts, call-drawer chrome) never
+         scales. The single global --font-scale is gone (settings.js
+         migrates the stored preference). */
       --font-scale-chat: 1; --font-scale-term: 1; --font-scale-composer: 1;
-      --fs-lg: calc(22px * var(--font-scale-chat)); --fs-md: calc(16px * var(--font-scale-chat));
-      --fs-sm: calc(14px * var(--font-scale-chat)); --fs-xs: calc(12px * var(--font-scale-chat));
+      --fs-lg: 22px; --fs-md: 16px; --fs-sm: 14px; --fs-xs: 12px;
       --fs-term: calc(12px * var(--font-scale-term));
       --fs-composer: calc(16px * var(--font-scale-composer));
       /* Light-theme markdown uses deeper shades of the TUI's semantic
@@ -70,6 +71,17 @@
       --warn-wash: #3b2f11;
       --user-wash: rgba(127, 216, 143, 0.14);
       --user-line: rgba(127, 216, 143, 0.40);
+    }
+    /* P132-55 chat text size: the --fs-* steps are re-derived from
+       --font-scale-chat ONLY inside the three turn containers (every
+       rendered .reader-content lives in one of them), so header, sheets,
+       toasts, the call-drawer chrome, the terminal and the composer keep
+       the fixed :root steps. The containers set no size of their own
+       (they inherited body's), so they pin --fs-md explicitly. */
+    #conversation, #glance-turns, #history-turns {
+      --fs-lg: calc(22px * var(--font-scale-chat)); --fs-md: calc(16px * var(--font-scale-chat));
+      --fs-sm: calc(14px * var(--font-scale-chat)); --fs-xs: calc(12px * var(--font-scale-chat));
+      font-size: var(--fs-md);
     }
     * { box-sizing: border-box; }
     html, body { height: 100%; }
@@ -4098,8 +4110,7 @@
       border-radius: 10px;
       color: #d1d7e0;
       font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      /* P132-55: the terminal zone rides ITS OWN scale, never the chat's */
-      font-size: var(--fs-term);
+      font-size: var(--fs-xs);
       line-height: 1.42;
       letter-spacing: -0.2px;
       -webkit-font-smoothing: antialiased;
@@ -4113,6 +4124,11 @@
       overscroll-behavior: contain;
       box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4);
     }
+    /* P132-55 terminal text size: the mirror + scrollback ride THEIR OWN
+       scale, never the chat's. Scoped to #terminal-panel because
+       .view-screen is also the Files panel's code surface, which keeps
+       the fixed --fs-xs step. */
+    #terminal-panel .view-screen { font-size: var(--fs-term); }
     .view-screen.nowrap {
       white-space: pre !important;
       word-break: normal !important;

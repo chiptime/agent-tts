@@ -170,9 +170,10 @@ FONT_SIZES_JS = """(selectors) => Object.fromEntries(
   selectors.map((sel) => [sel, getComputedStyle(document.querySelector(sel)).fontSize])
 )"""
 
-# Computed font-size of every element OUTSIDE ``scope``, keyed by a
-# structural path (tag#id or tag:nth-of-type among same-tag siblings).
-OUTSIDE_SIZES_JS = """(scope) => {
+# Computed font-size of every element OUTSIDE ``scope`` (and outside the
+# ``ignore`` boxes), keyed by a structural path (tag#id or tag:nth-of-type
+# among same-tag siblings).
+OUTSIDE_SIZES_JS = """({ scope, ignore }) => {
   const path = (el) => {
     const parts = [];
     for (let node = el; node && node.nodeType === 1 && node !== document.documentElement; node = node.parentElement) {
@@ -188,7 +189,7 @@ OUTSIDE_SIZES_JS = """(scope) => {
   };
   const out = {};
   for (const el of document.querySelectorAll('*')) {
-    if (!el.closest(scope)) out[path(el)] = getComputedStyle(el).fontSize;
+    if (!el.closest(scope) && !el.closest(ignore)) out[path(el)] = getComputedStyle(el).fontSize;
   }
   return out;
 }"""
@@ -199,6 +200,11 @@ ZONE_SCOPES = {
     "composer": "#pane-reply-input",
 }
 
+# The sheet's status cards render asynchronously once it opens (their own
+# fetches), so their structure may change between two snapshots; the sheet
+# itself and its preference rows stay in the snapshot.
+ASYNC_CARDS = "#quotas-box, #load-box, #themes-box, #crew-box, #push-box, #pairing-box"
+
 CHAT_MUST_NOT_MOVE = (
     "header", "#settings-sheet", "#call-drawer",
     "#files-viewer-content", "#mirror-screen", "#pane-reply-input",
@@ -207,14 +213,13 @@ TERMINAL_MUST_NOT_MOVE = ("#files-viewer-content", "#files-diff-content")
 
 
 def _outside(page, zone):
-    return page.evaluate(OUTSIDE_SIZES_JS, ZONE_SCOPES[zone])
+    return page.evaluate(OUTSIDE_SIZES_JS, {"scope": ZONE_SCOPES[zone], "ignore": ASYNC_CARDS})
 
 
 def _assert_nothing_outside_moved(before, after, zone):
     """Whole-DOM check: no element outside the zone's scope changes size.
-    Only paths present in both snapshots are compared — the open sheet may
-    finish rendering a card in between — and the snapshot must be the page,
-    not a stub."""
+    Only paths present in both snapshots are compared, and the snapshot
+    must be the page, not a stub."""
     common = before.keys() & after.keys()
     assert len(common) > 100, (zone, len(common))
     moved = {path: (before[path], after[path]) for path in common if before[path] != after[path]}
