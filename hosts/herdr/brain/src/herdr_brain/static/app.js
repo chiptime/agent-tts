@@ -148,6 +148,7 @@
   var callNewBtn = $("call-new");
   var settingsSheet = $("settings-sheet");
   var settingsBtn = $("settings-btn");
+  var actionsPaletteBtn = $("actions-palette-btn");
   var settingsCloseBtn = $("settings-close");
   var convSheet = $("conv-sheet");
   var convBackdrop = $("conv-backdrop");
@@ -672,6 +673,10 @@
      * closes first. If no sheet is open and zen mode is active, escape
      * exits zen. */
     if (event.key !== "Escape") return;
+    /* P132-52: the global actions palette is the topmost surface while
+     * it is open (its own field stops propagation when focused there);
+     * with the focus outside it, this Escape closes the palette alone. */
+    if (actionsPaletteUI && actionsPaletteUI.isOpen()) { actionsPaletteUI.close(); return; }
     /* P132-13 S3: the expanded composer is the topmost surface. The «/»
      * palette, when open, owns this Escape (it ran on the textarea first
      * and prevented the default): that closes the palette alone. A focus
@@ -8289,6 +8294,8 @@
       /* P132-03: the walky sheet re-paints its state words and times. */
       if (walkyUI) walkyUI.repaint();
       if (sentUI) sentUI.repaint();
+      /* P132-52: an open actions palette re-renders its chrome in the new locale. */
+      if (actionsPaletteUI && actionsPaletteUI.isOpen()) actionsPaletteUI.refresh();
       refreshState();
       /* Boot registration runs before statusCards exists; the guard
        * covers the initial subscribe call, later switches repaint. */
@@ -8638,6 +8645,150 @@
     });
     if (cmdPaletteBackdrop) {
       cmdPaletteBackdrop.addEventListener("click", function () { closePalette(); });
+    }
+  }
+
+  /* P132-52 — the global actions palette: one door (Ctrl+K / Cmd+K on a
+   * keyboard, the header button everywhere) to the panes waiting for
+   * the operator, the recent ones, every pane, the cached spaces, the
+   * views/sheets and the dock's OWN model. ZERO requests on open: the
+   * rows come from the polled herd (HerdSheetUI.lastHerdGet), the
+   * /session/roots cache a sheet already filled (HerdSheetUI.lastSpacesGet,
+   * else the New sheet's own offer) and operatorDock.model() through
+   * CommandPalette.paletteEntries — never a second source, never a
+   * fetch. Every pick dispatches through the path its own button already
+   * uses: selectAgent for a pane (the conv-sheet row's path), ONE POST
+   * /workspace/focus for a space (the Espacios chip's route), the
+   * verified openers for the views, the dock's activate for its rows
+   * (destructive guard and confirm/danger cards included). Closing
+   * (Escape / backdrop) dispatches nothing. The «/» palette above is
+   * untouched. */
+  var actionsPaletteUI = null;
+  function actionsPaletteViews() {
+    var views = [];
+    /* The pane views exist only while a pane is being shown. */
+    if (!agentView.classList.contains("hidden")) views.push("files", "terminal", "history");
+    views.push("new", "calls", "pending", "settings");
+    /* Consult is display-only (an SSE report): offered while the report
+     * is on screen, and then it only brings that report into view. */
+    if (consultPanel && !consultPanel.classList.contains("hidden")) views.push("consult");
+    return views;
+  }
+  function actionsPaletteSpaces() {
+    var rows = HerdSheetUI.lastSpacesGet ? HerdSheetUI.lastSpacesGet() : [];
+    if (rows && rows.length) return rows;
+    return Array.isArray(newLastOffer.spaces) ? newLastOffer.spaces : [];
+  }
+  function actionsPaletteFocusSpace(entry) {
+    /* The Espacios chip's verified route, with its own toasts; the same
+     * refresh set a chip tap triggers once the focus landed. */
+    fetch("/workspace/focus", withDeviceAuth({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workspace_id: entry.id }),
+    }))
+      .then(function (resp) {
+        if (resp.status === 200) return resp.json();
+        maybeOfferPairing(resp);
+        return resp.json().then(function () { return null; }, function () { return null; });
+      })
+      .then(function (body) {
+        if (!body || !body.ok) {
+          showToast(t("spaces.focus_failed"), 4000);
+          return;
+        }
+        showToast(t("spaces.focused", { name: entry.label }), 4000);
+        refreshState();
+      })
+      .catch(function () { showToast(t("spaces.focus_failed"), 4000); });
+  }
+  var ACTION_VIEW_OPENERS = {
+    files: function () { CockpitUI.selectAgentTab("files"); },
+    terminal: function () { CockpitUI.selectAgentTab("terminal"); },
+    history: function () { CockpitUI.openHistoryTab(); },
+    new: function () { openNewSheet(); },
+    calls: function () { openCallsSheet(); },
+    pending: function () { openPendingSheet(); },
+    settings: function () { openSettings(); },
+    consult: function () {
+      if (consultPanel && typeof consultPanel.scrollIntoView === "function") {
+        consultPanel.scrollIntoView({ block: "start" });
+      }
+    },
+  };
+  function toggleActionsPalette(focusInput) {
+    if (!actionsPaletteUI) return;
+    if (actionsPaletteUI.isOpen()) actionsPaletteUI.close();
+    else actionsPaletteUI.open({ focusInput: !!focusInput });
+  }
+  if (window.ActionsPalette && window.CommandPalette && $("actions-palette")) {
+    actionsPaletteUI = ActionsPalette.createActionsPalette({
+      doc: document,
+      host: $("actions-palette"),
+      backdrop: $("actions-palette-backdrop"),
+      input: $("actions-palette-input"),
+      list: $("actions-palette-list"),
+      button: actionsPaletteBtn,
+      t: t,
+      foldSearchText: CommandPalette.foldSearchText,
+      filterEntries: CommandPalette.filterEntries,
+      paletteEntries: CommandPalette.paletteEntries,
+      recentWindowS: window.HerdGroup && typeof HerdGroup.RECENT_WINDOW_S === "number"
+        ? HerdGroup.RECENT_WINDOW_S : 30 * 60,
+      paneId: function (row) { return HerdSheetUI.paneRowId(row); },
+      paneName: function (row) { return HerdSheetUI.agentDisplayName(row); },
+      paneSub: function (row) { return HerdSheetUI.agentWorkspaceSub(row); },
+      paneStatus: function (row) { return HerdSheetUI.displayStatus(row); },
+      sources: function () {
+        var viewing = !agentView.classList.contains("hidden");
+        return {
+          herd: HerdSheetUI.lastHerdGet(),
+          selectedPane: lastEffectivePane || selectedPane,
+          spaces: actionsPaletteSpaces(),
+          views: actionsPaletteViews(),
+          /* The dock belongs to the pane being viewed: its rows are
+           * offered (and dispatched) only while one is on screen. */
+          dockModel: viewing ? operatorDock.model() : null,
+        };
+      },
+      onPick: function (entry) {
+        if (entry.kind === "pane") { selectAgent(entry.id); return; }
+        if (entry.kind === "space") { actionsPaletteFocusSpace(entry); return; }
+        if (entry.kind === "view") {
+          if (ACTION_VIEW_OPENERS[entry.id]) ACTION_VIEW_OPENERS[entry.id]();
+          return;
+        }
+        /* Dock rows (quick replies, commands, key presets, launchers):
+         * the dock re-finds the row from its own model — the SAME
+         * verified path the «/» palette and the dock buttons use. */
+        operatorDock.activate(entry.kind, entry.id);
+      },
+    });
+    /* Ctrl+K / Cmd+K from any view. The herd-sheet's text-field guard,
+     * verbatim: inside a field the chord may belong to the app, so it
+     * is left alone — except the palette's OWN query field, where the
+     * chord means "close" (it has no other meaning there). A held key
+     * (repeat) never toggles repeatedly. */
+    document.addEventListener("keydown", function (event) {
+      if (event.defaultPrevented) return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.repeat) return;
+      var key = event.key || "";
+      if (key !== "k" && key !== "K") return;
+      var target = event.target;
+      var own = $("actions-palette-input");
+      if (target !== own && target && target.closest && target.closest("input, textarea, select, [contenteditable]")) return;
+      event.preventDefault();
+      toggleActionsPalette(true);
+    });
+    /* The header button: a fine pointer focuses the query (type right
+     * away); a coarse one keeps the phone's keyboard down so the
+     * pre-typed list stays readable — the operator taps the field to
+     * type. */
+    if (actionsPaletteBtn) {
+      actionsPaletteBtn.addEventListener("click", function () {
+        var coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+        toggleActionsPalette(!coarse);
+      });
     }
   }
 

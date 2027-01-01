@@ -6137,6 +6137,39 @@
       color: var(--muted);
       background: transparent;
     }
+    /* P132-52 global actions palette: the same entry language as the «/»
+     * palette above, in a top-anchored sheet — the phone's virtual
+     * keyboard owns the bottom half — at most 560px wide and centered,
+     * over every sheet (the fixed backdrops band) with its own scroll. */
+    #actions-palette-backdrop {
+      position: fixed; inset: 0; z-index: 40;
+      background: rgba(9, 12, 18, 0.5); border: 0; padding: 0;
+    }
+    #actions-palette-backdrop.hidden { display: none; }
+    #actions-palette {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 41;
+      width: 100%; max-width: 560px; margin: 0 auto;
+      max-height: 60dvh; display: flex; flex-direction: column;
+      border: 1px solid var(--line); border-top: 0;
+      border-radius: 0 0 14px 14px;
+      background: var(--panel);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      overflow: hidden;
+    }
+    #actions-palette.hidden { display: none; }
+    #actions-palette-input {
+      flex: 0 0 auto; margin: 10px 10px 6px; padding: 10px 12px; min-height: 44px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--chip-bg); color: var(--text);
+      font-size: var(--fs-sm); box-sizing: border-box;
+    }
+    #actions-palette-list {
+      flex: 1 1 auto; min-height: 0;
+      display: flex; flex-direction: column; gap: 2px;
+      padding: 0 6px 8px;
+      overflow-y: auto; overscroll-behavior: contain;
+    }
+    #actions-palette .palette-item { flex: 0 0 auto; }
 
     /* ── WALKY SHEET (P132-03) ──────────────────────────
      * Header ✉ + count badge, and the message sheet on the same band as
@@ -7340,6 +7373,12 @@
     <button id="walky-btn" class="head-btn hidden" type="button" aria-haspopup="dialog" title="Mensajes con el agente" aria-label="Mensajes con el agente" data-i18n-title="walky.btn_title" data-i18n-aria-label="walky.btn_aria"><span aria-hidden="true">✉</span><span id="walky-badge" class="hidden"></span></button>
     <!-- P132-64: per-pane cache watch toggle; shown ONLY when a live pane is viewed. -->
     <button id="cache-watch-btn" class="head-btn hidden" type="button" aria-pressed="false" title="Vigilar caché de este pane" aria-label="Vigilar caché de este pane" data-i18n-title="push.watch_toggle_title" data-i18n-aria-label="push.watch_toggle_aria"><span aria-hidden="true">👁</span></button>
+    <!-- P132-52: the global actions palette — one door to the waiting
+         panes, the recent ones, every pane, the spaces, the views and
+         the dock's commands (Ctrl+K / Cmd+K on a keyboard). Zero
+         requests on open: actions-palette.js reads what the page already
+         holds and keeps aria-expanded honest. -->
+    <button id="actions-palette-btn" class="head-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="actions-palette" title="Acciones y navegación (Ctrl+K)" data-i18n-title="actions.btn_title" aria-label="Abrir la paleta de acciones" data-i18n-aria-label="actions.btn_aria"><span aria-hidden="true">✦</span></button>
     <button id="settings-btn" class="head-btn" title="Ajustes" data-i18n-title="header.settings_title">⚙</button>
   </header>
   <button id="zen-exit-btn" type="button" title="Salir del Modo Zen" data-i18n="settings.zen_exit" data-i18n-title="settings.zen_exit_title">✕ Salir Zen</button>
@@ -7850,6 +7889,18 @@
 
   </section>
 
+  <!-- Global actions palette (P132-52): a top-anchored sheet (the phone's
+       virtual keyboard owns the bottom half) at most 560px wide, over
+       every sheet. actions-palette.js paints text-node entries from
+       state already in memory — zero requests on open — and every pick
+       dispatches through the path its own button already uses; Escape and
+       the backdrop dismiss with zero dispatches. -->
+  <div id="actions-palette-backdrop" class="hidden" aria-hidden="true"></div>
+  <div id="actions-palette" class="hidden" role="dialog" aria-modal="true" aria-label="Paleta de acciones" data-i18n-aria-label="actions.aria">
+    <input id="actions-palette-input" type="text" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="actions-palette-list" aria-autocomplete="list" placeholder="Buscar pane, espacio, vista o comando…" data-i18n-placeholder="actions.placeholder" aria-label="Buscar pane, espacio, vista o comando…" data-i18n-aria-label="actions.placeholder">
+    <div id="actions-palette-list" role="listbox" tabindex="-1"></div>
+  </div>
+
   <div id="conv-backdrop" aria-hidden="true"></div>
   <section id="conv-sheet" role="dialog" aria-modal="true" aria-label="Conversaciones" data-i18n-aria-label="conv.aria" inert>
     <div class="cs-head">
@@ -8315,6 +8366,7 @@
     <script src="/at-complete.js"></script>
     <script src="/hold-queue.js"></script>
     <script src="/keys-queue.js"></script>
+    <script src="/actions-palette.js"></script>
     <script src="/pins.js"></script>
     <script src="/pathlinks.js"></script>
     <script src="/toolcards.js"></script>

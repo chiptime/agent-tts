@@ -54,6 +54,7 @@ PWA_STATIC_NAMES = (
     "at-complete.js",  # P132-16: composer «@» path autocomplete (body-level listbox, injected read)
     "hold-queue.js",  # P132-19: local held composer queue (sessionStorage store + text-node strip)
     "keys-queue.js",  # P132-20: key-sequence staging strip over the pane-keys allowlist (text-node chips)
+    "actions-palette.js",  # P132-52: global Actions Palette (Ctrl+K / header button) over in-memory state
 )
 
 
