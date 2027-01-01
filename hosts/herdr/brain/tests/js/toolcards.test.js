@@ -340,6 +340,20 @@ test("S2: task cards expose the P132-49 hook — data-part-kind=task, data-agent
   assert.equal(mountCard({ kind: "task", name: "Task", text: "x" }).card.getAttribute("data-part-kind"), "task");
 });
 
+test("S2: inherited object keys are ordinary tool names, never tasks (verifier regression)", () => {
+  // A plain-object lookup table must not let Object.prototype members through.
+  for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "Tasker", "task-2", ""]) {
+    assert.equal(ToolCards.isTaskPart({ kind: "tool", name }), false, JSON.stringify(name));
+    const { card } = mountCard({ kind: "tool", name, summary: "x", status: "done" });
+    assert.equal(card.getAttribute("data-part-kind"), "tool", JSON.stringify(name));
+    assert.equal(card.getAttribute("data-agent-id"), null);
+    assert.equal(text(card, "tcard-name"), name || "Tool", JSON.stringify(name));
+  }
+  for (const name of ["Task", "Agent", " task ", "AGENT"]) {
+    assert.equal(ToolCards.isTaskPart({ kind: "tool", name }), true, JSON.stringify(name));
+  }
+});
+
 test("S2: one container holds every card in part order and skips text parts", () => {
   const { cards } = mount([{ kind: "text", text: "a" }, THINKING, EDIT, { kind: "text", text: "b" }]);
   assert.deepEqual(cards.children.map((c) => c.getAttribute("data-part-kind")), ["thinking", "tool"]);

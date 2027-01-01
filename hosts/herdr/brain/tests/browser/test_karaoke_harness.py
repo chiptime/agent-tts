@@ -483,8 +483,9 @@ EXPECTED_DIGESTS = {
     # .hturn-cards siblings of .ht-text in #history-turns. "/", /cockpit.js
     # and both i18n re-pinned in place (script tag, the card stylesheet, the
     # buildHistoryTurn mount and the toolcards.* keys). sw.js gained the
-    # SHELL_ASSETS entry but is not served in this harness.
-    "/toolcards.js": "f700e3d5daab09e6f54d8526985e6159aa22ba074e4003af773907c45b93dc3b",
+    # SHELL_ASSETS entry but is not served in this harness. Re-pinned for
+    # the verifier correction (own-key task lookup).
+    "/toolcards.js": "ad7b341c3691e4a71c9c6b0afd6054a1c39f3e0d4a834d1710a74312828977a1",
 }
 
 

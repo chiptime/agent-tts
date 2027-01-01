@@ -74,7 +74,10 @@
     if (!part || typeof part !== "object") return false;
     if (part.kind === "task") return true;
     if (part.kind !== "tool") return false;
-    return !!TASK_TOOL_NAMES[text(part.name).trim().toLowerCase()];
+    /* Own keys only: a tool may be called "constructor" or "__proto__",
+     * which must never resolve through Object.prototype. */
+    var key = text(part.name).trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(TASK_TOOL_NAMES, key);
   }
 
   /* The badge vocabulary: the server's `done` reads as `ok`; anything the
