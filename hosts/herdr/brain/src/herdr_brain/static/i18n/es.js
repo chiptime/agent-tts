@@ -1103,6 +1103,7 @@
     "palette.section_project": "Comandos del proyecto",
     "palette.scope_project": "proyecto",
     "palette.scope_user": "usuario",
+    "at.aria": "Rutas del espacio de trabajo que coinciden",
 
     /* ---- calls history (T5) ---- */
     "calls.title": "Llamadas",

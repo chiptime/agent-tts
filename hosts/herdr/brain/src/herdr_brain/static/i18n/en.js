@@ -1102,6 +1102,7 @@
     "palette.section_project": "Project commands",
     "palette.scope_project": "project",
     "palette.scope_user": "user",
+    "at.aria": "Matching workspace paths",
 
     /* ---- calls history (T5) ---- */
     "calls.title": "Calls",

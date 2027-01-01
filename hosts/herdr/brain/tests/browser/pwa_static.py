@@ -51,6 +51,7 @@ PWA_STATIC_NAMES = (
     "zoom.js",          # P132-45: OutputZoom — read-only pinch/pan/double-tap terminal overlay
     "diff-comments.js",  # P132-25: per-pane diff comment basket (sessionStorage) + quote formatting
     "composer-expanded.js",  # P132-13: fullscreen expanded composer layer (moves the one draft node)
+    "at-complete.js",  # P132-16: composer «@» path autocomplete (body-level listbox, injected read)
 )
 
 

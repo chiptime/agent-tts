@@ -50,8 +50,8 @@ function fakeElement(doc, tag, rect) {
     getAttribute(name) { return name in this.attributes ? this.attributes[name] : null; },
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
     dispatchEvent(event) {
-      event.target = event.target || this;
-      event.currentTarget = this;
+      try { event.target = event.target || this; event.currentTarget = this; }
+      catch (err) { /* a real Event carries its own target accessors */ }
       let prevented = event.defaultPrevented === true;
       Object.defineProperty(event, "defaultPrevented", {
         get: () => prevented, configurable: true, enumerable: true,
@@ -186,7 +186,7 @@ test("detectToken: «@» after a space or a newline opens a token; the range is 
   assert.deepStrictEqual(AtComplete.detectToken("mira @src/main.py", 17), { start: 5, end: 17, query: "src/main.py" });
   assert.deepStrictEqual(AtComplete.detectToken("línea uno\n@srv", 14), { start: 10, end: 14, query: "srv" });
   // The caret inside the token still addresses the whole token.
-  assert.deepStrictEqual(AtComplete.detectToken("@src/main.py", 6), { start: 0, end: 11, query: "src/main.py" });
+  assert.deepStrictEqual(AtComplete.detectToken("@src/main.py", 6), { start: 0, end: 12, query: "src/main.py" });
   assert.deepStrictEqual(AtComplete.detectToken("a @b c", 4), { start: 2, end: 4, query: "b" });
 });
 
@@ -254,11 +254,11 @@ test("quotePath: double-quotes only a path with whitespace (inner quotes escaped
 test("applyInsertion: the «@token» range becomes the relative path, one space follows, caret after it", () => {
   assert.deepStrictEqual(AtComplete.applyInsertion("@sr", { start: 0, end: 3 }, "src/app.js"),
     { text: "src/app.js ", caret: 11 });
+  // A whitespace already following the token is the one space: none is added.
   assert.deepStrictEqual(AtComplete.applyInsertion("mira @sr aquí", { start: 5, end: 8 }, "src/app.js"),
-    { text: "mira src/app.js aquí", caret: 16 });
+    { text: "mira src/app.js aquí", caret: 15 });
   assert.deepStrictEqual(AtComplete.applyInsertion("@sr", { start: 0, end: 3 }, "docs/str guide.md"),
     { text: '"docs/str guide.md" ', caret: 20 });
-  // Whitespace already following the token is the one space: none is added (a newline survives).
   assert.deepStrictEqual(AtComplete.applyInsertion("@sr aquí", { start: 0, end: 3 }, "src/app.js"),
     { text: "src/app.js aquí", caret: 10 });
   assert.deepStrictEqual(AtComplete.applyInsertion("@sr\nsegundo", { start: 0, end: 3 }, "src/app.js"),
@@ -360,19 +360,39 @@ test("S1: a custom debounce is honoured", () => {
   assert.strictEqual(r.clock.fire(), 10);
 });
 
-test("S1: placement — inline the list hangs above the box; expanded it sits over the box's lower end", async () => {
+test("S1: placement — above a low short box, below a high short box, over a tall box's lower end", async () => {
   const inline = rig();
   await openWith(inline);
   assert.strictEqual(inline.host.style.bottom, "90px"); // 844 - (760 - 6)
   assert.strictEqual(inline.host.style.top, "auto");
   assert.strictEqual(inline.host.style.left, "12px");
   assert.strictEqual(inline.host.style.width, "366px");
+  assert.strictEqual(inline.host.style.maxHeight, "337.6px"); // 40dvh
+
+  // The phone composer sits on TOP of the screen (69px of room above):
+  // the list hangs below the box instead of leaving the viewport.
+  const high = rig({ rect: { left: 16, top: 69, right: 163.27, bottom: 113, width: 147.27, height: 44 } });
+  await openWith(high);
+  assert.strictEqual(high.host.style.top, "119px"); // 113 + 6
+  assert.strictEqual(high.host.style.bottom, "auto");
+  assert.strictEqual(high.host.style.left, "16px");
+  assert.strictEqual(high.host.style.width, "280px", "wider than the narrow box, clamped to the viewport");
+  assert.strictEqual(high.host.style.maxHeight, "337.6px");
 
   const expanded = rig({ rect: EXPANDED_RECT });
   await openWith(expanded);
   assert.strictEqual(expanded.host.style.bottom, "78px"); // 844 - (772 - 6)
   assert.strictEqual(expanded.host.style.top, "auto");
   assert.strictEqual(expanded.host.style.width, "366px");
+  assert.strictEqual(expanded.host.style.maxHeight, "337.6px");
+
+  // A grown box (300px) in the lower half with less than the cap above
+  // it: the cap follows the room, so the list never leaves the viewport.
+  const cramped = rig({ rect: { left: 12, top: 280, right: 378, bottom: 580, width: 366, height: 300 } });
+  await openWith(cramped);
+  assert.strictEqual(cramped.host.style.bottom, "570px"); // 844 - (280 - 6)
+  assert.strictEqual(cramped.host.style.top, "auto");
+  assert.strictEqual(cramped.host.style.maxHeight, "274px"); // 280 - 6
 });
 
 /* ---- controller: S3 (zero requests, cancelled timers, stale discarded) -- */
@@ -511,7 +531,7 @@ test("S4: a failure of a STALE request never touches the live one", async () => 
   r.clock.fire();
   r.type("@sr");
   r.clock.fire();
-  r.http.calls[1].reply(BODY);
+  r.http.reply(BODY); // the live «sr» answer (the last call)
   await settle();
   assert.strictEqual(r.ui.isOpen(), true);
   r.http.calls[0].reject(new TypeError("Failed to fetch"));
@@ -560,7 +580,7 @@ test("S2: Tab picks the highlighted row; a row click picks its own row", async (
   await openWith(r);
   r.host.children[2].dispatchEvent(new Event("click"));
   assert.strictEqual(r.input.value, "src/herdr_brain/static/app.js ");
-  assert.strictEqual(r.input.selectionStart, 28);
+  assert.strictEqual(r.input.selectionStart, 30);
   assert.strictEqual(r.ui.isOpen(), false);
 
   const t = rig();

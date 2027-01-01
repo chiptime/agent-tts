@@ -232,7 +232,7 @@ EXPECTED_DIGESTS = {
     # P132-13: "/" re-pinned for the multiline composer — the <textarea
     # rows="1"> box, the expanded-layer markup + stylesheet, the ⤢ trigger
     # in #sent-bar and the /composer-expanded.js script tag (still 9).
-    "/": "abe3c88e8689294e58787b56c33d31702b0c4331e22cd67411e3ba0ddad3e89c",
+    "/": "01ba742a23b8f8f723b816b6a78b0a215a7c3dae2bf8169dfc2362cb08f15793",
 
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
@@ -327,7 +327,7 @@ EXPECTED_DIGESTS = {
     # P132-13: re-pinned for the multiline composer (autogrow, Enter
     # semantics, per-pane drafts, the ComposerExpanded layer and the shared
     # Escape chain).
-    "/app.js": "7b1e70486ed7f77d440e8d2715e0f1766cee9131775bf17b8d642e02d13f5c08",
+    "/app.js": "42536492673ca3a67cdcecbd0376552f00030c2cf27d36cfcfa5bc2f870b93ba",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -433,9 +433,9 @@ EXPECTED_DIGESTS = {
     # labels, running / finished / stale badges, list and error states).
     # P132-13: both re-pinned for the reply.expand / reply.collapse /
     # reply.expanded_* keys of the expanded composer.
-    "/i18n/en.js": "24f1c3a5068165d93c69c96c015c66e2de3223f2dd87405f7f16e102f0288cd5",
+    "/i18n/en.js": "9278fddad2f5e319c22386793502ff3c5e3ba1e3b5cf84aadc2580c8dfbf1613",
 
-    "/i18n/es.js": "8958f31fe07946be6a0fd791a16ac0a739aa79a2058cd1f0d4407136a72447f9",
+    "/i18n/es.js": "b57ded1b7ad6eebbe3855fe0767c208f99711d84f3b56d07ac3d8445aa8daa23",
 
 
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
@@ -533,6 +533,13 @@ EXPECTED_DIGESTS = {
     # reply.expand* keys). sw.js gained the SHELL_ASSETS entry but is not
     # served here.
     "/composer-expanded.js": "0407e029865da9e9763df8f6a2319cf45f39f478e6ae67809e8e60a4aef463c4",
+    # P132-16 AtComplete: the composer's «@» file-path autocomplete over the
+    # existing GET /workspace/search. "/", /app.js and both i18n re-pinned
+    # in place (the body-level #at-complete listbox + stylesheet, the
+    # createAtComplete wiring with readFetch and the pane-change close, the
+    # at.aria key). sw.js gained the SHELL_ASSETS entry but is not served
+    # here.
+    "/at-complete.js": "931a5242e0cc43b67ac809529615b14e7a3440f63eb60e57bdc36ed361797d3a",
 }
 
 

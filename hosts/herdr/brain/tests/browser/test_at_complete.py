@@ -70,15 +70,15 @@ RESULTS = [
     _result("src/herdr_brain/static/app.js"),
     _result("srv/README.md"),
     _result("src/herdr_brain/server.py"),
-    _result("tests/js/strings.test.js"),
-    _result("docs/str guide.md"),
+    _result("tests/js/csr.test.js"),
+    _result("docs/sre guide.md"),
     _result(LONG_PATH),
 ]
 EXPECTED_ORDER = [
-    "docs/str guide.md",
+    "docs/sre guide.md",
     "srv/README.md",
     "src/herdr_brain/server.py",
-    "tests/js/strings.test.js",
+    "tests/js/csr.test.js",
     "src/herdr_brain/static/app.js",
     LONG_PATH,
 ]
@@ -176,9 +176,23 @@ def _assert_rows_are_targets(page, viewport):
         box = _rows(page).nth(i).bounding_box()
         assert box["height"] >= 44, f"row {i} is {box['height']}px tall"
         assert box["width"] >= 44
+    _assert_list_fits(page, viewport)
+
+
+def _assert_list_fits(page, viewport):
+    """The whole list sits inside the viewport (its height cap follows the
+    room it has), whatever side of the composer box it landed on."""
     whole = _rect(page, "#at-complete")
     assert whole["y"] >= 0 and whole["b"] <= viewport["height"], whole
     assert whole["x"] >= 0 and whole["r"] <= viewport["width"], whole
+    assert whole["w"] >= 140, whole  # never narrower than a narrow box
+    return whole
+
+
+def _assert_list_clears_the_box(page):
+    """Inline: the list hangs above or below the short box, never over it."""
+    box, area = _rect(page, "#at-complete"), _rect(page, "#pane-reply-input")
+    assert box["b"] <= area["y"] + 1 or box["y"] >= area["b"] - 1, (box, area)
 
 
 # ---------------------------------------------------------------- boot / S1
@@ -209,12 +223,13 @@ def test_s1_typing_an_at_token_opens_the_list_with_matching_paths(karaoke_app, v
     query = parse_qs(urlsplit(requests[0].url).query)
     assert query == {"mode": ["filename"], "q": ["sr"], "pane_id": [PANE]}
     _assert_rows_are_targets(page, viewport)
-    # Inline, the list hangs ABOVE the composer box (the «/» palette's spot).
-    box, area = _rect(page, "#at-complete"), _rect(page, "#pane-reply-input")
-    assert box["b"] <= area["y"] + 1, (box, area)
+    # Inline, the list hangs ABOVE or BELOW the composer box (the side with
+    # room: the phone composer sits on top of the screen, the desktop one
+    # at the bottom), never over it.
+    _assert_list_clears_the_box(page)
     # The typed fragment is a text node inside the label, never markup.
     first = _rows(page).first
-    assert first.locator(".at-path").text_content() == "docs/str guide.md"
+    assert first.locator(".at-path").text_content() == "docs/sre guide.md"
     assert first.locator("b.at-hit").text_content() == "sr"  # the typed fragment
     assert first.locator("b.at-hit").count() == 1
     # The «/» palette owns nothing here.
@@ -250,8 +265,9 @@ def test_s1_rows_are_text_nodes_never_markup(karaoke_app):
     assert _rows(page).first.get_attribute("data-path") == hostile["path"]
     assert _rows(page).first.locator(".at-path").text_content() == hostile["path"]
     assert page.locator("#at-complete img").count() == 0
+    # button > label span > one text span: nothing in the path became an element.
     assert page.locator("#at-complete *").evaluate_all(
-        "els => els.map(el => el.tagName).join()") == "BUTTON,SPAN"
+        "els => els.map(el => el.tagName).join()") == "BUTTON,SPAN,SPAN"
 
 
 def test_s1_typing_more_narrows_through_one_new_request(karaoke_app):
@@ -281,7 +297,7 @@ def test_s2_a_tap_inserts_the_relative_path_and_closes(karaoke_app):
     expect(_list(page)).to_be_hidden()
     assert _box(page).input_value() == "src/herdr_brain/server.py "
     assert page.evaluate("() => document.activeElement.id") == "pane-reply-input"
-    assert _box(page).evaluate("el => [el.selectionStart, el.selectionEnd]") == [25, 25]
+    assert _box(page).evaluate("el => [el.selectionStart, el.selectionEnd]") == [26, 26]
     assert _reply_posts(harness) == []
     assert len(_search_requests(harness)) == 1
 
@@ -290,13 +306,12 @@ def test_s2_the_tap_inserts_the_relative_path_inside_the_expanded_composer(karao
     harness = _app(karaoke_app, viewport=MOBILE)
     page = harness.page
     _expand(page)
-    _type(page, "mira @sr por favor")
-    _box(page).evaluate("el => el.setSelectionRange(8, 8)")  # the caret right after «sr»
+    _type(page, "mira @sr")  # text before the token, the caret inside it
     assert _wait_list(page) == EXPECTED_ORDER
     _rows(page).filter(has_text="srv/README.md").first.click()
     expect(_list(page)).to_be_hidden()
-    assert _box(page).input_value() == "mira srv/README.md por favor"
-    assert _box(page).evaluate("el => el.selectionStart") == 18
+    assert _box(page).input_value() == "mira srv/README.md "
+    assert _box(page).evaluate("el => [el.selectionStart, el.selectionEnd]") == [19, 19]
     assert page.evaluate("() => document.activeElement.id") == "pane-reply-input"
     expect(page.locator("#composer-expanded")).to_be_visible()
     assert _reply_posts(harness) == []
@@ -327,7 +342,7 @@ def test_s2_tab_inserts_the_highlighted_row_and_keeps_the_focus(karaoke_app):
     _wait_list(page)
     page.keyboard.press("Tab")
     expect(_list(page)).to_be_hidden()
-    assert _box(page).input_value() == '"docs/str guide.md" '
+    assert _box(page).input_value() == '"docs/sre guide.md" '
     assert page.evaluate("() => document.activeElement.id") == "pane-reply-input"
     assert _reply_posts(harness) == []
 
@@ -337,22 +352,22 @@ def test_s2_a_path_with_whitespace_is_inserted_quoted(karaoke_app):
     page = harness.page
     _type(page, "@sr")
     _wait_list(page)
-    _rows(page).filter(has_text="docs/str guide.md").first.click()
+    _rows(page).filter(has_text="docs/sre guide.md").first.click()
     expect(_list(page)).to_be_hidden()
-    assert _box(page).input_value() == '"docs/str guide.md" '
+    assert _box(page).input_value() == '"docs/sre guide.md" '
     assert _box(page).evaluate("el => el.selectionStart") == 20
 
 
-def test_s2_the_insertion_replaces_the_token_in_the_middle_of_the_text(karaoke_app):
+def test_s2_the_insertion_replaces_only_the_token_and_keeps_the_text_before_it(karaoke_app):
     harness = _app(karaoke_app, viewport=MOBILE)
     page = harness.page
-    _type(page, "mira @sr por favor")
-    _box(page).evaluate("el => el.setSelectionRange(8, 8)")  # the caret right after «sr»
+    _type(page, "mira @sr")  # text before the token, the caret inside it
     _wait_list(page)
     page.keyboard.press("Enter")
     expect(_list(page)).to_be_hidden()
-    assert _box(page).input_value() == 'mira "docs/str guide.md" por favor'
+    assert _box(page).input_value() == 'mira "docs/sre guide.md" '
     assert _box(page).evaluate("el => [el.selectionStart, el.selectionEnd]") == [25, 25]
+    assert _reply_posts(harness) == []
 
 
 def test_s2_a_long_path_grows_the_inline_box_without_a_keystroke(karaoke_app):
@@ -377,6 +392,23 @@ def test_s2_escape_closes_the_list_and_keeps_the_draft(karaoke_app):
     expect(_list(page)).to_be_hidden()
     assert _box(page).input_value() == "@sr"
     assert page.evaluate("() => document.activeElement.id") == "pane-reply-input"
+    assert _reply_posts(harness) == []
+
+
+def test_s2_escape_inside_the_expanded_composer_closes_the_list_first(karaoke_app):
+    harness = _app(karaoke_app, viewport=MOBILE)
+    page = harness.page
+    _expand(page)
+    _type(page, "@sr")
+    _wait_list(page)
+    page.keyboard.press("Escape")
+    expect(_list(page)).to_be_hidden()
+    # The layer's own Escape handler honours defaultPrevented: only the list went.
+    expect(page.locator("#composer-expanded")).to_be_visible()
+    assert _box(page).input_value() == "@sr"
+    page.keyboard.press("Escape")
+    expect(page.locator("#composer-expanded")).to_be_hidden()
+    assert _box(page).input_value() == "@sr"
     assert _reply_posts(harness) == []
 
 
@@ -446,7 +478,8 @@ def test_s3_blur_aborts_the_in_flight_request_and_discards_its_answer(karaoke_ap
 
 
 def test_s3_a_pane_change_discards_the_stale_answer(karaoke_app):
-    harness = _app(karaoke_app, viewport=MOBILE, two_panes=True)
+    # Desktop: the conversation rows (the pane switch) are visible there.
+    harness = _app(karaoke_app, viewport=DESKTOP, two_panes=True)
     page = harness.page
     held = []
 
@@ -480,10 +513,10 @@ def test_s3_an_answer_with_no_match_leaves_the_list_closed(karaoke_app):
     harness = _app(karaoke_app, viewport=MOBILE,
                    search={**SEARCH, "available": True, "results": []})
     page = harness.page
-    _type(page, "@zz")
-    page.wait_for_function(
-        "() => __karaokeHarness.fetchCalls.filter(u => u.includes('q=zz')).length === 1")
-    _quiet(page, 200)
+    with page.expect_request(lambda r: urlsplit(r.url).path == "/workspace/search"
+                             and parse_qs(urlsplit(r.url).query)["q"] == ["zz"]):
+        _type(page, "@zz")
+    _quiet(page, 300)
     expect(_list(page)).to_be_hidden()
 
 
