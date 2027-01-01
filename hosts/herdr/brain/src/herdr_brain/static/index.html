@@ -10,11 +10,17 @@
   <style>
     :root {
       --sp-1: 4px; --sp-2: 8px; --sp-3: 16px; --sp-4: 24px;
-      /* S4 text size: the whole type scale rides --font-scale
-         (Ajustes → Tamaño del texto, 3 steps, per-device). */
-      --font-scale: 1;
-      --fs-lg: calc(22px * var(--font-scale)); --fs-md: calc(16px * var(--font-scale));
-      --fs-sm: calc(14px * var(--font-scale)); --fs-xs: calc(12px * var(--font-scale));
+      /* P132-55 text sizes: three independent scales, 3 steps each,
+         per-device (Ajustes → Texto del chat / de la terminal / del
+         composer). The --fs-* type scale is the CHAT zone (glance,
+         history, reader); the terminal mirror and the composer textarea
+         carry their own step below. The single global --font-scale is
+         gone (settings.js migrates the stored preference). */
+      --font-scale-chat: 1; --font-scale-term: 1; --font-scale-composer: 1;
+      --fs-lg: calc(22px * var(--font-scale-chat)); --fs-md: calc(16px * var(--font-scale-chat));
+      --fs-sm: calc(14px * var(--font-scale-chat)); --fs-xs: calc(12px * var(--font-scale-chat));
+      --fs-term: calc(12px * var(--font-scale-term));
+      --fs-composer: calc(16px * var(--font-scale-composer));
       /* Light-theme markdown uses deeper shades of the TUI's semantic
        * colours. Pastel terminal colours lose contrast on white. */
       --oc-purple: #6d28a5;
@@ -1221,11 +1227,13 @@
      * through scrollHeight up to ~6 lines; past the cap it scrolls inside
      * (app.js flips overflow-y to auto). No resize handle: the height is
      * ours. The line-height (1.4, not the page's 1.5) makes six lines fit
-     * the ~150px cap. */
+     * the ~150px cap. P132-55: the textarea rides the COMPOSER's own
+     * text-size scale (Ajustes → Texto del composer), never the chat's. */
     #pane-reply textarea {
       flex: 1;
       min-width: 0;
       font: inherit;
+      font-size: var(--fs-composer);
       line-height: 1.4;
       min-height: 44px;
       padding: var(--sp-2) var(--sp-3);
@@ -4090,7 +4098,8 @@
       border-radius: 10px;
       color: #d1d7e0;
       font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: var(--fs-xs);
+      /* P132-55: the terminal zone rides ITS OWN scale, never the chat's */
+      font-size: var(--fs-term);
       line-height: 1.42;
       letter-spacing: -0.2px;
       -webkit-font-smoothing: antialiased;
@@ -5307,6 +5316,10 @@
        haptics row hides ENTIRELY where the device cannot buzz. */
     .s-row[hidden] { display: none !important; }
     .s-label { font-size: 14px; }
+    /* P132-55: the three text-size rows are >=44px tap targets (proven
+       with a rendered boundingClientRect at 390x844); the sheet's other
+       rows keep their own metrics. */
+    #font-btn, #font-terminal-btn, #font-composer-btn { min-height: 44px; }
     .s-hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
     /* PN-01 S4: the section titles give the sheet its identity-first
      * order without any new nesting the row wiring would have to know
@@ -7177,6 +7190,7 @@
       overflow-y: auto !important;
       resize: none;
       font: inherit;
+      font-size: var(--fs-composer);  /* P132-55: same composer scale, expanded */
       line-height: 1.5;
       padding: var(--sp-2) var(--sp-3);
       border-radius: 10px;
@@ -7753,9 +7767,21 @@
         <span class="s-label" data-i18n="settings.language">Idioma</span>
         <button id="language-btn" type="button">Idioma: Español</button>
       </div>
-      <div class="s-row">
-        <span class="s-label" data-i18n="settings.font">Tamaño del texto</span>
-        <button id="font-btn" type="button">Texto: Normal</button>
+      <!-- P132-55: three INDEPENDENT text sizes (chat / terminal /
+           composer), each cycling small → normal → large over its own
+           CSS variable; settings.js wires the rows and migrates the
+           legacy single `font` preference into the chat row. -->
+      <div class="s-row" data-settings-keywords="tamaño texto chat">
+        <span class="s-label" data-i18n="settings.font_chat">Texto del chat</span>
+        <button id="font-btn" type="button">Chat: Normal</button>
+      </div>
+      <div class="s-row" data-settings-keywords="tamaño texto">
+        <span class="s-label" data-i18n="settings.font_terminal">Texto de la terminal</span>
+        <button id="font-terminal-btn" type="button">Terminal: Normal</button>
+      </div>
+      <div class="s-row" data-settings-keywords="tamaño texto">
+        <span class="s-label" data-i18n="settings.font_composer">Texto del composer</span>
+        <button id="font-composer-btn" type="button">Composer: Normal</button>
       </div>
       <div class="s-row">
         <span class="s-label" data-i18n="settings.zen">Modo Zen</span>

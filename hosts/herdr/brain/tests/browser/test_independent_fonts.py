@@ -185,6 +185,8 @@ def test_every_zone_persists_across_reload(karaoke_app):
     _row_for(page, "terminal").click()   # small
     _row_for(page, "composer").click()   # large
     page.reload(wait_until="load")
+    # the sheet's open state is not persisted (same sync as test_settings_ia)
+    page.locator("#settings-btn").click()
     expect(page.locator("#settings-sheet")).to_have_class("open")
     state = page.evaluate(ZONES_JS)
     assert state["vars"] == {"chat": "1.15", "terminal": "0.9", "composer": "1.15"}, state
