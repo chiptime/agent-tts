@@ -15,7 +15,7 @@ today; running them gives no new information until the gap is fixed.
 
 | Gap | Effect | Row |
 |---|---|---|
-| The crew listener reads the client certificate from `scope["ssl_object"]` (`crew_runtime.py`, `peer_cert_der`), which uvicorn does not set. Enrolment works; every other crew route answers 401 | No remote pane, gate, event or write works between two real brains. Do not set up two machines until this is fixed | EXT-2 rows 2 to 8 and 11 |
+| The crew listener reads the client certificate from `scope["ssl_object"]` (`crew_runtime.py`, `peer_cert_der`), which uvicorn does not set. Enrolment works; every other crew route answers 401 | No remote pane, gate, event or write works between two real brains. Do not set up two machines until this is fixed | EXT-2 rows 2 to 8; row 11 would pass without proving anything |
 | `POST /pane/stop` has no crew proxy: a `<host>:<pane>` id goes to the local lookup, and the crew service has no stop route | Stop on a remote pane answers 404 | EXT-2 row 7 |
 | The service worker drops every push while the PWA is visible and focused, including the `cleared` one that retracts a notice | If you attend from the open PWA, the old "blocked" notice stays in the tray | EXT-1 row 7 |
 | Steer is refused for pi by design (PN-04, D15) until a live probe accredits it | Steer from the PWA answers 422 for pi | EXT-2 row 9 probes pi directly |
