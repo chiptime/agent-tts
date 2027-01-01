@@ -981,7 +981,15 @@ class TestLaunchdDeploy:
         assert started.stdout == "fake-key.for-test|8741|-m herdr_brain.server"
 
     @pytest.mark.parametrize(
-        "content", ["HERDR_BRAIN_PORT=8741\n", "GLM_API_KEY=\n", "#GLM_API_KEY=x\n"]
+        "content",
+        [
+            "HERDR_BRAIN_PORT=8741\n",
+            "GLM_API_KEY=\n",
+            "#GLM_API_KEY=x\n",
+            'GLM_API_KEY=""\n',
+            "GLM_API_KEY=''\n",
+            "GLM_API_KEY=\r\n",
+        ],
     )
     def test_install_script_warns_when_the_env_file_has_no_model_key(
         self, tmp_path, content

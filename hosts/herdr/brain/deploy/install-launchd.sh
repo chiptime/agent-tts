@@ -64,7 +64,7 @@ mkdir -p "$HOME/Library/LaunchAgents" "$PLIST_DEST"
 if [[ -f "$ENV_FILE" ]]; then
   chmod 600 "$ENV_FILE"
   # Presence only: the value is never read into this shell nor printed.
-  grep -qE '^[[:space:]]*(export[[:space:]]+)?GLM_API_KEY=.' "$ENV_FILE" \
+  grep -qE '^[[:space:]]*(export[[:space:]]+)?GLM_API_KEY=["'\'']?[^"'\''[:space:]]' "$ENV_FILE" \
     || echo "WARNING: no GLM_API_KEY in $ENV_FILE: /ask will answer 503" \
             "until you add it there." >&2
 else
