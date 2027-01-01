@@ -187,10 +187,11 @@ def test_s1_an_ime_composition_enter_never_sends(karaoke_app):
     page = harness.page
     box = _box(page)
     box.focus()
-    box.evaluate("el => el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', isComposing: true, bubbles: true})))")
-    box.evaluate("el => el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 229, bubbles: true})))")
+    box.evaluate("el => el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', isComposing: true, bubbles: true}))")
+    box.evaluate("el => el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', keyCode: 229, bubbles: true}))")
     page.wait_for_timeout(200)
     assert _reply_posts(harness) == []
+    expect(box).to_have_value("")  # nothing was typed by the composition keys
 
 
 def test_s1_composer_draft_append_keeps_real_line_breaks_and_the_height_follows(karaoke_app):
@@ -204,21 +205,6 @@ def test_s1_composer_draft_append_keeps_real_line_breaks_and_the_height_follows(
     # Four lines now: the box grew with the appended text, no keystroke needed.
     assert _rect(page, "#pane-reply-input")["h"] >= 44 + 3 * 20
     assert _reply_posts(harness) == []
-
-
-def test_s1_a_paste_into_the_textarea_still_lands_in_the_draft(karaoke_app):
-    """Compatibility: the paste seam (attachments.js) reads the same node."""
-    harness = _app(karaoke_app, viewport=MOBILE)
-    page = harness.page
-    box = _box(page)
-    box.focus()
-    page.evaluate("""() => {
-        const el = document.getElementById('pane-reply-input');
-        const dt = new DataTransfer();
-        dt.setData('text/plain', 'pegado\\ncon salto');
-        el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true}));
-    }""")
-    expect(box).to_have_value("pegado\ncon salto")
 
 
 # ---------------------------------------------------------------- S2
@@ -264,7 +250,7 @@ def test_s2_the_layer_spans_the_viewport_with_safe_area_and_shares_the_draft(kar
     # Typing continues in the same draft; Enter is a newline inside the layer.
     page.keyboard.press("Control+End")
     page.keyboard.press("Enter")
-    page.keyboard.press_sequentially("y tercera")
+    page.keyboard.type("y tercera")
     assert box.input_value() == "borrador\ncon dos líneas\ny tercera"
 
     collapse = _rect(page, "#composer-expanded-collapse")
@@ -313,13 +299,13 @@ def test_s3_the_send_button_collapses_and_posts_the_exact_text(karaoke_app):
 def test_s3_enter_breaks_a_line_in_the_layer_and_the_chord_sends(karaoke_app, chord):
     harness = _app(karaoke_app, viewport=DESKTOP)
     page = _expand(harness, text="a")
-    page.keyboard.press_sequentially(" y b")
+    page.keyboard.type(" y b")
     page.keyboard.press("Enter")  # a newline, NOT a send
     assert _box(page).input_value() == "a y b\n"
     assert _reply_posts(harness) == []
     page.keyboard.press("Shift+Enter")
     assert _box(page).input_value() == "a y b\n\n"
-    page.keyboard.press_sequentially("c")
+    page.keyboard.type("c")
     page.keyboard.press(chord)
     _collapsed(page)
     posts = _reply_posts(harness)

@@ -80,6 +80,11 @@
   var replyForm = $("pane-reply");
   var replyInput = $("pane-reply-input");
   var replySend = $("pane-reply-send");
+  /* P132-13 S4: the composer's per-pane drafts (pane id → text) and the
+   * pane whose text sits in the box. Declared here, with the elements, so
+   * no render can run before they exist. */
+  var replyDrafts = {};
+  var replyDraftPane = null;
   var replyKeys = $("pane-reply-keys");
   var keysPad = $("pane-keys");
   var keysHint = $("pane-keys-hint");
@@ -667,6 +672,16 @@
      * closes first. If no sheet is open and zen mode is active, escape
      * exits zen. */
     if (event.key !== "Escape") return;
+    /* P132-13 S3: the expanded composer is the topmost surface. The «/»
+     * palette, when open, owns this Escape (it ran on the textarea first
+     * and prevented the default): that closes the palette alone. A focus
+     * inside the layer never reaches this line — the layer's own handler
+     * collapses it and stops propagation — so this is the desktop case of
+     * a tap next to the column having moved the focus out. */
+    if (composerExpandedUI && composerExpandedUI.isOpen() && !event.defaultPrevented) {
+      composerExpandedUI.close("escape");
+      return;
+    }
     if (paneActionsUI && paneActionsUI.isOpen()) { paneActionsUI.close(); return; }
     if (walkyUI && walkyUI.isBroadcastOpen && walkyUI.isBroadcastOpen()) { walkyUI.closeBroadcast(); return; }
     if (walkyUI && walkyUI.isOpen()) { walkyUI.close(); return; }
@@ -1681,9 +1696,12 @@
      * would land in its Search box), so the held card gets the blocked
      * shape: keypad instead of the composer. */
     var replyTarget = viewed && !viewedBlocked && !modalHeld ? viewed : null;
-    if (replyTarget && replyForm.getAttribute("data-pane") !== replyTarget) {
-      replyInput.value = "";
-    }
+    /* P132-13 S4: the expanded composer follows the composer's pane. It
+     * collapses FIRST — the shared draft node is back in the form before
+     * the per-pane swap below touches its value — and that swap stashes
+     * the outgoing pane's text instead of wiping it (no silent wipe). */
+    if (replyTarget !== lastReplyTarget && composerExpandedUI) composerExpandedUI.close("pane");
+    if (replyTarget && replyDraftPane !== replyTarget) swapReplyDraft(replyTarget);
     if (replyTarget) replyForm.setAttribute("data-pane", replyTarget);
     else replyForm.removeAttribute("data-pane");
     replyForm.classList.toggle("hidden", !replyTarget);
@@ -1706,6 +1724,9 @@
       var staleCard = confirmCardFor();
       if (staleCard) staleCard.closePendingWhere("composer:");
       lastReplyTarget = replyTarget;
+      /* P132-13: the composer (re)appeared or retargeted — a restored
+       * draft is measured now that the box has layout. */
+      resizeReplyInput();
     }
     if (paneStopBtn) {
       paneStopBtn.classList.toggle("hidden", !replyTarget);
@@ -1783,6 +1804,12 @@
    * took the text (typed_not_submitted): the phone keeps the receipt
    * card with Submit/Discard instead of pretending it was sent. */
   function sendComposerReply(steer) {
+    /* P132-13 S3: whatever sends — the Send button, Enter, Ctrl/Cmd+Enter,
+     * a palette pick, the dock or the Steer hold — leaves the expanded
+     * layer first, so the guard's card and the receipt paint over the
+     * INLINE composer. The draft node is back in the form before the text
+     * is read below. */
+    if (composerExpandedUI && composerExpandedUI.isOpen()) composerExpandedUI.close("send");
     var paneId = replyForm.getAttribute("data-pane");
     /* P132-15: the FINAL text — every ready attachment marker swapped for
      * the path the server returned. The guard below reads this exact text. */
@@ -1835,8 +1862,11 @@
           return resp.json().then(function (body) {
             /* The text left the phone either way: a surviving draft
              * lives in the pane's input line now, and re-sending the
-             * composer text would duplicate it. */
+             * composer text would duplicate it. (P132-13: the literal
+             * clear stays — attachments.test.js pins it ahead of the chip
+             * release — and the box's height follows it.) */
             replyInput.value = "";
+            resizeReplyInput();
             /* P132-15: the markers left with the text; THIS send's chips and
              * their objectURLs go with them. A chip added while the send was
              * in flight stays, marker restored. */
@@ -2333,7 +2363,7 @@
         return !settingsPanel || settingsPanel.get().sentSuggest !== false;
       },
       fill: function (text) {
-        replyInput.value = text;
+        setReplyDraft(text);
         try { replyInput.focus(); } catch (err) { /* detached */ }
       }
     })
@@ -2361,33 +2391,121 @@
     })
     : null;
 
-  /* Composer draft seam (P132-25 S3): a module hands the pane's composer
-   * a ready text — today the diff comments' quote blocks. It is APPENDED
-   * after whatever the operator is typing (a blank line between), the
-   * conversation tab is shown and the input focused; it NEVER sends —
-   * sending stays the composer's verified path. Today's composer is a
-   * single-line <input>, which drops "\n" on assignment: there the line
-   * breaks collapse to one space (a readable one-liner); a textarea keeps
-   * the exact text. When A132-02 lands the persistent multiline draft,
-   * this seam writes THAT store and the callers do not change. When the
-   * composer is showing another pane it touches nothing and returns
-   * false, so a basket never lands on the wrong agent. */
+  /* Composer draft seam (P132-25 S3, P132-13 S1): a module hands the pane's
+   * composer a ready text — today the diff comments' quote blocks. It is
+   * APPENDED after whatever the operator is typing (a blank line between),
+   * the conversation tab is shown and the input focused; it NEVER sends —
+   * sending stays the composer's verified path. Since P132-13 the composer
+   * is a multiline <textarea>, so the text keeps its real line breaks (the
+   * old one-line box collapsed them to a space). When the composer is
+   * showing another pane it touches nothing and returns false, so a basket
+   * never lands on the wrong agent. */
   window.ComposerDraft = {
     append: function (paneId, text) {
       var value = String(text == null ? "" : text);
       if (!value.trim()) return false;
       var composerPane = replyForm ? (replyForm.getAttribute("data-pane") || "") : "";
       if (paneId && composerPane && String(paneId) !== composerPane) return false;
-      var singleLine = replyInput.tagName === "INPUT";
-      if (singleLine) value = value.replace(/\s*\n\s*/g, " ");
       var current = replyInput.value;
-      replyInput.value = current.trim() ? current + (singleLine ? " " : "\n\n") + value : value;
+      setReplyDraft(current.trim() ? current + "\n\n" + value : value);
       var agentTab = document.getElementById("tab-agent");
       if (agentTab && agentTab.getAttribute("aria-selected") !== "true") agentTab.click();
       try { replyInput.focus(); } catch (err) { /* detached */ }
       return true;
     }
   };
+
+  /* ---------------- multiline composer (P132-13 S1, S4) ----------------
+   * Every programmatic write to the box goes through setReplyDraft so the
+   * inline height always follows the text; typing and paste already fire
+   * `input`, which resizes too (attachments.js fires it after each marker). */
+  function setReplyDraft(text) {
+    replyInput.value = text == null ? "" : String(text);
+    resizeReplyInput();
+  }
+
+  /* Grow through scrollHeight up to REPLY_INPUT_MAX_PX (~6 lines at the
+   * default text size: 6 × 22.4px + padding, see the #pane-reply textarea
+   * rule), then scroll inside. scrollHeight leaves the border out, so it
+   * is added back (the box is border-box). While the expanded layer is
+   * open the node lives in #composer-expanded-slot, whose own CSS uncaps
+   * it: nothing to measure here. */
+  var REPLY_INPUT_MAX_PX = 152;
+  function resizeReplyInput() {
+    if (!replyInput || (composerExpandedUI && composerExpandedUI.isOpen())) return;
+    /* A hidden composer has no layout (scrollHeight reads 0): it is
+     * measured when renderPending shows it, never now. */
+    if (!replyInput.offsetWidth) return;
+    if (!replyInput.value) {
+      /* Empty: the box is its CSS minimum, the single-line row. Nothing is
+       * measured here because Chromium counts the PLACEHOLDER's wrapped
+       * lines in scrollHeight — the narrow 390px row would grow to two. */
+      replyInput.style.height = "";
+      replyInput.style.overflowY = "hidden";
+      return;
+    }
+    replyInput.style.height = "auto";
+    var cs = window.getComputedStyle ? window.getComputedStyle(replyInput) : null;
+    var border = cs ? (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0) : 0;
+    var wanted = replyInput.scrollHeight + border;
+    var capped = wanted > REPLY_INPUT_MAX_PX;
+    replyInput.style.height = Math.min(wanted, REPLY_INPUT_MAX_PX) + "px";
+    replyInput.style.overflowY = capped ? "auto" : "hidden";
+  }
+
+  /* One draft per pane, in memory for this page's life. The composer used
+   * to wipe its text whenever it retargeted; S4 forbids that silent wipe.
+   * P132-15's edge is kept: a draft that still carries attachments drops
+   * together with its chips (they are revoked on this same pane change),
+   * so a restored draft never shows a marker with no image behind it. */
+  function swapReplyDraft(nextPane) {
+    if (replyDraftPane) {
+      var carriesAttachments = attachmentsUI && attachmentsUI.ids().length > 0;
+      replyDrafts[replyDraftPane] = carriesAttachments ? "" : replyInput.value;
+    }
+    setReplyDraft(nextPane && typeof replyDrafts[nextPane] === "string" ? replyDrafts[nextPane] : "");
+    replyDraftPane = nextPane;
+  }
+  replyInput.addEventListener("input", resizeReplyInput);
+  if (window.addEventListener) {
+    var replyResizeFrame = 0;
+    window.addEventListener("resize", function () {
+      if (replyResizeFrame) return;
+      replyResizeFrame = window.requestAnimationFrame
+        ? window.requestAnimationFrame(function () { replyResizeFrame = 0; resizeReplyInput(); })
+        : setTimeout(function () { replyResizeFrame = 0; resizeReplyInput(); }, 50);
+    });
+  }
+
+  /* The form's own submit handler (above) is THE send path; Enter rides it
+   * through a cancelable submit event — there is no second send code. */
+  function submitReplyForm() {
+    var event = document.createEvent("Event");
+    event.initEvent("submit", true, true);
+    replyForm.dispatchEvent(event);
+  }
+
+  /* ---- the expanded layer (P132-13 S2) ----
+   * window.ComposerExpanded moves the ONE draft node into
+   * #composer-expanded while the layer is open (nothing to sync). Created
+   * only when the module and its markup are both here: without either the
+   * composer simply stays inline. Its Send is the composer's verified path
+   * (guard included); collapsing re-measures the inline height. */
+  var composerExpandedUI = window.ComposerExpanded && $("composer-expanded")
+    ? ComposerExpanded.create({
+      doc: document,
+      overlay: $("composer-expanded"),
+      slot: $("composer-expanded-slot"),
+      input: replyInput,
+      home: replyForm,
+      homeBefore: $("pane-stop"),
+      expandBtn: $("reply-expand"),
+      collapseBtn: $("composer-expanded-collapse"),
+      sendBtn: $("composer-expanded-send"),
+      send: function () { sendComposerReply(false); },
+      onToggle: function (isOpen, reason) { if (!isOpen) resizeReplyInput(); }
+    })
+    : null;
 
   /* Approval dialog (opencode): a blocked agent cannot be reached with a
    * prompt — herdr refuses it before writing any input — so the answer goes
@@ -8087,11 +8205,11 @@
       t: t,
       toast: function (text) { showToast(text, 5000); },
       sendReply: function (text) {
-        replyInput.value = text;
+        setReplyDraft(text);
         sendComposerReply(false);
       },
       fillComposer: function (text) {
-        replyInput.value = text;
+        setReplyDraft(text);
         try { replyInput.focus(); } catch (err) { /* detached */ }
       },
       post: function (url, body) {
@@ -8218,7 +8336,7 @@
           var cmdText = "/" + id;
           var hint = row && typeof row.argumentHint === "string" ? row.argumentHint.trim() : "";
           if (hint) {
-            replyInput.value = cmdText + " ";
+            setReplyDraft(cmdText + " ");
             try {
               replyInput.focus();
               var end = replyInput.value.length;
@@ -8228,7 +8346,7 @@
             } catch (err) { /* detached */ }
             return;
           }
-          replyInput.value = cmdText;
+          setReplyDraft(cmdText);
           sendComposerReply(false);
           return;
         }
@@ -8290,6 +8408,23 @@
       cmdPaletteBackdrop.addEventListener("click", function () { closePalette(); });
     }
   }
+
+  /* P132-13 S1/S3: the textarea's Enter. Collapsed, Enter sends — the
+   * single-line contract — and Shift+Enter breaks a line. Expanded, Enter
+   * IS the line break and Ctrl/Cmd+Enter sends. Registered AFTER the
+   * palette's own keydown handler above, so a palette-owned Enter
+   * (defaultPrevented) is left alone; an IME composition's Enter commits
+   * a candidate and never sends. */
+  replyInput.addEventListener("keydown", function (event) {
+    if (event.key !== "Enter" || event.defaultPrevented) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    var expanded = composerExpandedUI && composerExpandedUI.isOpen();
+    var sendKey = event.ctrlKey || event.metaKey;
+    if (expanded ? !sendKey : event.shiftKey) return;
+    event.preventDefault();
+    if (expanded) composerExpandedUI.send();
+    else submitReplyForm();
+  });
 
   if ("serviceWorker" in navigator) {
     /* A notification tap on an ALREADY-OPEN window: the worker focuses

@@ -229,7 +229,10 @@ EXPECTED_DIGESTS = {
     # #history-turns .hturn-cards / .tcard stylesheet (still 9 usages).
     # P132-49: "/" re-pinned for the /subagents.js script tag, the
     # #subagents-* sheet markup and its stylesheet (still 9 usages).
-    "/": "7c28b0c684cea77c5b77414e85abe26eea03a185dbf1ac06df6176bbd96bc67e",
+    # P132-13: "/" re-pinned for the multiline composer — the <textarea
+    # rows="1"> box, the expanded-layer markup + stylesheet, the ⤢ trigger
+    # in #sent-bar and the /composer-expanded.js script tag (still 9).
+    "/": "abe3c88e8689294e58787b56c33d31702b0c4331e22cd67411e3ba0ddad3e89c",
 
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
@@ -321,7 +324,10 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "b66029a5aeef9639c5ff6c82d25ae66c0290d6bad2f61286a2b806f1fd7392d8",
+    # P132-13: re-pinned for the multiline composer (autogrow, Enter
+    # semantics, per-pane drafts, the ComposerExpanded layer and the shared
+    # Escape chain).
+    "/app.js": "7b1e70486ed7f77d440e8d2715e0f1766cee9131775bf17b8d642e02d13f5c08",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -425,9 +431,12 @@ EXPECTED_DIGESTS = {
     # running / ok / failed / denied badges and the clipped-diff note).
     # P132-49: the subagents.* keys (sheet title, prompt/steps/report
     # labels, running / finished / stale badges, list and error states).
-    "/i18n/en.js": "644a055d76e6eccaf5b8ce10c9fc2a19e42cd5cb48f233f62671de21a5c9a882",
+    # P132-13: both re-pinned for the reply.expand / reply.collapse /
+    # reply.expanded_* keys of the expanded composer.
+    "/i18n/en.js": "24f1c3a5068165d93c69c96c015c66e2de3223f2dd87405f7f16e102f0288cd5",
 
-    "/i18n/es.js": "0780266230a1ea793e74466d2ce4009c096d77d3c59409085b62daadf6945bfd",
+    "/i18n/es.js": "8958f31fe07946be6a0fd791a16ac0a739aa79a2058cd1f0d4407136a72447f9",
+
 
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
@@ -517,6 +526,13 @@ EXPECTED_DIGESTS = {
     # ComposerDraft seam, the pairing wipe hook and the files.cmt_*
     # keys). sw.js gained the SHELL_ASSETS entry but is not served here.
     "/diff-comments.js": "3c51e9cfc8b5313014681cdb830325d0a03b616cdfea61c9275426c4e4455249",
+    # P132-13 ComposerExpanded: the fullscreen composer layer that moves
+    # the ONE draft node under document.body. "/", /app.js and both i18n
+    # re-pinned in place (the <textarea rows="1"> box, the layer markup +
+    # stylesheet, the ⤢ trigger, the autogrow/Enter/draft wiring and the
+    # reply.expand* keys). sw.js gained the SHELL_ASSETS entry but is not
+    # served here.
+    "/composer-expanded.js": "0407e029865da9e9763df8f6a2319cf45f39f478e6ae67809e8e60a4aef463c4",
 }
 
 

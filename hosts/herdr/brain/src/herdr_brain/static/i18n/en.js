@@ -93,6 +93,11 @@
     "reply.steering": "Injecting into the running turn…",
     "reply.steered": "Steered: injected into the running turn",
     "reply.steer_hint": "Hold Send to steer the running turn",
+    /* P132-13: the multiline composer's expanded layer. */
+    "reply.expand": "Expand the editor",
+    "reply.collapse": "Collapse the editor",
+    "reply.expanded_title": "Expanded editor",
+    "reply.expanded_hint": "Ctrl/⌘+Enter sends · Shift+Enter adds a line",
     "reply.destructive_confirm": "This send looks destructive: {match}.\n\n{text}\n\nSend anyway?",
     "confirm.title": "⚠️ Confirm send",
     "confirm.matched": "⚠️ Looks destructive: {match}",
