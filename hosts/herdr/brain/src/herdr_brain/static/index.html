@@ -273,7 +273,7 @@
      * cockpit (tablet portrait, foldable open, PC). ONLY geometry
      * changes here — the .open class / inert / history semantics stay
      * owned by app.js (test_resume_sheet_safety pins them at 1280×720).
-     * body.rail-collapsed (the ✕ / Ctrl+B / two-finger-tap state)
+     * body.rail-collapsed (the ✕ / Ctrl+B b / two-finger-tap state)
      * restores the legacy single-column sheet exactly: below the fold
      * NOTHING changes. */
     :root { --rail-w: 280px; }
@@ -6171,6 +6171,51 @@
     }
     #actions-palette .palette-item { flex: 0 0 auto; }
 
+    /* ── CTRL+B PREFIX HINTS (P132-53) ──────────────────
+     * #shortcuts-hints is a fixed overlay shortcuts.js fills while the
+     * prefix is armed: one .shortcut-hint badge per visible control
+     * carrying data-hint, pinned by the module at the control's top-right
+     * corner (live rects, rebuilt on scroll/resize), plus the prefix pill.
+     * Band 22: above the sheets (20), below the toast (25) and the
+     * actions palette (40). Never takes the pointer; empty = hidden. */
+    #shortcuts-hints { position: fixed; inset: 0; z-index: 22; pointer-events: none; }
+    #shortcuts-hints[hidden] { display: none; }
+    .shortcut-hint {
+      position: absolute;
+      transform: translate(-100%, 0);
+      display: inline-flex; gap: 2px;
+      padding: 2px 3px;
+      border-radius: 7px;
+      background: var(--panel);
+      border: 1px solid var(--accent);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+    }
+    .shortcut-key {
+      display: inline-block;
+      min-width: 20px;
+      padding: 0 4px;
+      border-radius: 4px;
+      background: var(--accent);
+      color: #ffffff;
+      font: 700 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-align: center;
+    }
+    .shortcut-prefix {
+      position: absolute;
+      left: 50%; top: 10px;
+      transform: translateX(-50%);
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px 4px 6px;
+      border-radius: 999px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--accent);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    body.prefix-armed [data-hint] { outline: 2px solid var(--accent); outline-offset: 1px; }
+
     /* ── WALKY SHEET (P132-03) ──────────────────────────
      * Header ✉ + count badge, and the message sheet on the same band as
      * the other sheets (backdrop 19 / sheet 20, toast above). Full height
@@ -7365,7 +7410,7 @@
 <body>
   <header>
     <span id="status-chip" class="chip">…</span>
-    <button id="pane-picker" type="button" aria-haspopup="dialog" aria-expanded="false" title="Cambiar de conversación" data-i18n-title="header.pane_picker_title"><span class="pp-caret" aria-hidden="true">▾</span><span id="pane-picker-label" data-i18n="header.connecting">conectando…</span><span id="pane-picker-sub" class="hidden"></span></button>
+    <button id="pane-picker" type="button" aria-haspopup="dialog" aria-expanded="false" title="Cambiar de conversación" data-i18n-title="header.pane_picker_title" data-hint="q b"><span class="pp-caret" aria-hidden="true">▾</span><span id="pane-picker-label" data-i18n="header.connecting">conectando…</span><span id="pane-picker-sub" class="hidden"></span></button>
     <!-- Walky (P132-03): messages with the viewed agent. Shown only while
          the viewed pane has a live agent session; the badge counts the
          held + queued messages once the sheet has read the log (never
@@ -7378,8 +7423,8 @@
          the dock's commands (Ctrl+K / Cmd+K on a keyboard). Zero
          requests on open: actions-palette.js reads what the page already
          holds and keeps aria-expanded honest. -->
-    <button id="actions-palette-btn" class="head-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="actions-palette" title="Acciones y navegación (Ctrl+K)" data-i18n-title="actions.btn_title" aria-label="Abrir la paleta de acciones" data-i18n-aria-label="actions.btn_aria"><span aria-hidden="true">✦</span></button>
-    <button id="settings-btn" class="head-btn" title="Ajustes" data-i18n-title="header.settings_title">⚙</button>
+    <button id="actions-palette-btn" class="head-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="actions-palette" title="Acciones y navegación (Ctrl+K)" data-i18n-title="actions.btn_title" aria-label="Abrir la paleta de acciones" data-i18n-aria-label="actions.btn_aria" data-hint="g"><span aria-hidden="true">✦</span></button>
+    <button id="settings-btn" class="head-btn" title="Ajustes" data-i18n-title="header.settings_title" data-hint="s">⚙</button>
   </header>
   <button id="zen-exit-btn" type="button" title="Salir del Modo Zen" data-i18n="settings.zen_exit" data-i18n-title="settings.zen_exit_title">✕ Salir Zen</button>
   <div id="toast" class="hidden"></div>
@@ -7440,7 +7485,7 @@
            sends and Shift+Enter breaks a line (app.js); it grows to ~6 lines
            and the SAME element moves into #composer-expanded while that
            layer is open — one draft, nothing to sync. -->
-      <textarea id="pane-reply-input" rows="1" placeholder="Responde al agente…" autocomplete="off" aria-label="Respuesta al agente" data-i18n-placeholder="reply.placeholder" data-i18n-aria-label="reply.aria"></textarea>
+      <textarea id="pane-reply-input" rows="1" placeholder="Responde al agente…" autocomplete="off" aria-label="Respuesta al agente" data-i18n-placeholder="reply.placeholder" data-i18n-aria-label="reply.aria" data-hint="i"></textarea>
       <!-- Stop (S12): interrupt the running turn. Contextual in composer. Double-tap arming:
            the first tap arms for ~3 s, the second sends POST /pane/stop. -->
       <button id="pane-stop" class="hidden" type="button" data-i18n="call.stop">■ Detener</button>
@@ -7571,7 +7616,7 @@
       <button id="tab-files" class="agent-tab" type="button" role="tab" aria-selected="false" aria-controls="files-panel" tabindex="-1" data-i18n="tabs.files">Ficheros</button>
       <div class="tab-actions">
         <span id="tab-model-tag" class="tab-model-tag hidden" title="Modelo del agente activo" data-i18n-title="tabs.model_tag_title"></span>
-        <button id="history-find-toggle" type="button" class="tab-tool-btn tab-search-btn" title="Buscar en la conversación" aria-label="Buscar en la conversación" data-i18n-title="history.find" data-i18n-aria-label="history.find">🔍</button>
+        <button id="history-find-toggle" type="button" class="tab-tool-btn tab-search-btn" title="Buscar en la conversación" aria-label="Buscar en la conversación" data-i18n-title="history.find" data-i18n-aria-label="history.find" data-hint="/">🔍</button>
         <button id="cockpit-split-toggle" type="button" class="tab-tool-btn" aria-pressed="false" title="Alternar vista dividida" aria-label="Vista dividida" data-i18n-title="tabs.split_title" data-i18n-aria-label="tabs.split">◫</button>
         <button id="pins-open" type="button" class="tab-tool-btn" aria-haspopup="dialog" aria-expanded="false" title="Mensajes fijados" aria-label="Mensajes fijados" data-i18n-title="pins.open_title" data-i18n-aria-label="pins.open_title">🔖</button>
         <button id="cockpit-fullscreen-toggle" type="button" class="tab-tool-btn tab-fullscreen-btn" title="Pantalla completa" aria-label="Pantalla completa" data-i18n-title="tabs.fullscreen" data-i18n-aria-label="tabs.fullscreen">⛶</button>
@@ -7840,7 +7885,7 @@
       </div>
       <div class="s-row">
         <span class="s-label" data-i18n="settings.zen">Modo Zen</span>
-        <button id="zen-btn" type="button">Modo Zen: No</button>
+        <button id="zen-btn" type="button" data-hint="z">Modo Zen: No</button>
       </div>
       <div class="s-row" id="haptics-row">
         <span class="s-label" data-i18n="settings.haptics">Háptica</span>
@@ -7900,6 +7945,13 @@
     <input id="actions-palette-input" type="text" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="actions-palette-list" aria-autocomplete="list" placeholder="Buscar pane, espacio, vista o comando…" data-i18n-placeholder="actions.placeholder" aria-label="Buscar pane, espacio, vista o comando…" data-i18n-aria-label="actions.placeholder">
     <div id="actions-palette-list" role="listbox" tabindex="-1"></div>
   </div>
+
+  <!-- P132-53: the Ctrl+B prefix hint overlay. shortcuts.js fills it ONLY
+       while the prefix is armed (one keycap badge per visible control
+       carrying data-hint, plus the prefix pill) and empties it when the
+       prefix fires or times out. aria-hidden: a sighted keyboard aid; the
+       controls' own names never change. pointer-events: none. -->
+  <div id="shortcuts-hints" aria-hidden="true" hidden></div>
 
   <div id="conv-backdrop" aria-hidden="true"></div>
   <section id="conv-sheet" role="dialog" aria-modal="true" aria-label="Conversaciones" data-i18n-aria-label="conv.aria" inert>
@@ -8367,6 +8419,7 @@
     <script src="/hold-queue.js"></script>
     <script src="/keys-queue.js"></script>
     <script src="/actions-palette.js"></script>
+    <script src="/shortcuts.js"></script>
     <script src="/pins.js"></script>
     <script src="/pathlinks.js"></script>
     <script src="/toolcards.js"></script>

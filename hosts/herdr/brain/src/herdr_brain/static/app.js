@@ -8792,6 +8792,52 @@
     }
   }
 
+  /* P132-53 — the Ctrl+B prefix shortcuts (shortcuts.js). One prefix, one
+   * key, ONE action, each through the SAME verified opener its visible
+   * control uses: the palette through the Ctrl+K path, settings through
+   * its button's toggle, the conversation sheet through its own
+   * open/close semantics, find through openHistoryTab (which reveals and
+   * focuses the bar), the composer through focus (its tab first when
+   * another reading view is on screen), zen through the settings model
+   * and — Q1 — the rail through herd-sheet's toggleRail, the path the
+   * old bare Ctrl+B listener ran. The module owns the text-field guard
+   * (S2), the browser-reserved rejection (S3) and the call guard (S5):
+   * during a call, or while #call-drawer is open or focused, nothing arms
+   * and nothing fires, so no chord ever steals the drawer's focus or
+   * opens/closes it. ZERO boot traffic: the overlay is built from the
+   * table and the DOM already on screen. */
+  if (window.Shortcuts) {
+    Shortcuts.createShortcuts({
+      doc: document,
+      storage: localStorage,
+      t: t,
+      hintsHost: $("shortcuts-hints"),
+      drawer: $("call-drawer"),
+      isCallActive: function () { return CallEngineUI.isInCallGet(); },
+      showToast: function (text, ms) { showToast(text, ms); },
+      actions: {
+        open_palette: function () { toggleActionsPalette(true); },
+        settings: function () { if (settingsOpen) closeSettings(); else openSettings(); },
+        conv_sheet: function () {
+          if (HerdSheetUI.convSheetOpenGet()) closeConvSheet();
+          else HerdSheetUI.openConvSheet();
+        },
+        find_history: function () { CockpitUI.openHistoryTab(); },
+        /* The composer is shared by every reading view (it sits above the
+         * tab panels), so a plain focus is the whole opener. */
+        focus_composer: function () {
+          var el = $("pane-reply-input");
+          if (el) el.focus();
+        },
+        zen: function () {
+          if (settingsPanel && settingsPanel.get) settingsPanel.setZen(!settingsPanel.get().zen);
+        },
+        rail_toggle: function () { HerdSheetUI.toggleRail(); },
+        new_session: function () { openNewSheet(); },
+      },
+    });
+  }
+
   /* P132-16 — the composer's «@» path autocomplete (at-complete.js). ZERO
    * boot traffic: a request leaves only while the draft is focused and a
    * non-empty «@token» sits at the caret, debounced, epoch/pane-guarded.

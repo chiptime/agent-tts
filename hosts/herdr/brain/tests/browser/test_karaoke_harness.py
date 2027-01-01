@@ -244,7 +244,7 @@ EXPECTED_DIGESTS = {
     # the verified dispatch paths) and the first-Escape close in app.js;
     # the read-only lastSpacesGet() seam in herd-sheet.js; the actions.*
     # keys in both locales.
-    "/": "53ba0330a972a4500e2165f31fc17d1d84ce63ebcd288d30fbd85c52af24771e",
+    "/": "bc02cfe59d2f9bce2e5fe612579232f736faf2e54a877971b9b3033eb15373da",
 
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
@@ -343,7 +343,7 @@ EXPECTED_DIGESTS = {
     # click branches on staging before the untouched sendKey, the
     # createKeysQueue wiring with the setTarget seam in renderPending and
     # the send / onSent seams (ONE POST /pane/keys, refreshState repaint).
-    "/app.js": "38c5b0eb93ffc0564d89ed60c64c9a00ae55741699b8e5508dfa1bb69743b448",
+    "/app.js": "ee9ce191ca9c2da65c3a74b0e494e01b98b9b8704adb0c823ed25c6e9add5de3",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -360,7 +360,7 @@ EXPECTED_DIGESTS = {
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.
-    "/herd-sheet.js": "73a4c0434cec4e1f3c8122c51d5d268605906495a87825cf31327f61b1224908",
+    "/herd-sheet.js": "3157ee63d93b3792cce97c03ee7fe119301339970d958f65d7011146b1d74ed6",
     # PN-22 phase 1: the call engine module itself (call state machine,
     # pill/strip render, drawer, audio queue + karaoke, voice engines,
     # barge-in, ask pipeline, voice diag), extracted verbatim; the
@@ -451,9 +451,9 @@ EXPECTED_DIGESTS = {
     # reply.expanded_* keys of the expanded composer.
     # P132-20: both re-pinned for the keys.seq_* / keys.ctrl_* /
     # keys.remove_chip keys of the key-sequence staging strip.
-    "/i18n/en.js": "cd4372bf32e33c2e84ebe9d0fe06da527bce78dd0c5da79670f1f0d82f9a7010",
+    "/i18n/en.js": "25139250a1873b2f9f51d4b5b3aa728e423fd53416a13d8aacacbe102375a952",
 
-    "/i18n/es.js": "d541bd475ba69b0b33973fba486efd565f40a08f03a921819f36641ea18f865a",
+    "/i18n/es.js": "ffc00f8d255a8f1139ceb3c5b7433b62ed7fa07cc3bcc6f1df700557fa208f31",
 
 
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
@@ -580,6 +580,12 @@ EXPECTED_DIGESTS = {
     # destructive rows never first-safe, textContent-only panel). sw.js
     # gained the SHELL_ASSETS entry but is not served here.
     "/actions-palette.js": "4dca8233cef3224aa7bfaf1b53f7db48b23c54bd2f5e3e678663d8ffe16e624a",
+    # P132-53 Ctrl+B prefix shortcuts: the action table + prefix state
+    # machine + hint overlay module. Re-pinned with it: "/" (data-hint,
+    # #shortcuts-hints, CSS, script tag), /app.js (wiring + call guard),
+    # /herd-sheet.js (Q1: bare Ctrl+B listener -> toggleRail) and both
+    # i18n (shortcuts.* keys). sw.js gained the SHELL_ASSETS entry.
+    "/shortcuts.js": "52b6c5e4ccc56a05d59c3b99e48e1c936508a9010d683001f8d11238b7fee6a9",
 }
 
 

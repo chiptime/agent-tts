@@ -1156,6 +1156,18 @@
     "actions.view_consult": "Consulta",
     "actions.current": "actual",
 
+    /* ---- Ctrl+B prefix shortcuts (P132-53) ---- */
+    "shortcuts.open_palette": "Acciones y navegación",
+    "shortcuts.settings": "Ajustes",
+    "shortcuts.conv_sheet": "Conversaciones",
+    "shortcuts.find_history": "Buscar en la conversación",
+    "shortcuts.focus_composer": "Escribir al agente",
+    "shortcuts.zen": "Modo zen",
+    "shortcuts.rail_toggle": "Alternar el rail de conversaciones",
+    "shortcuts.new_session": "Nueva sesión",
+    "shortcuts.then_key": "y luego una tecla…",
+    "shortcuts.teach": "Ctrl+B es ahora un prefijo: pulsa Ctrl+B y luego una tecla (g acciones, s ajustes, q conversaciones). El rail es Ctrl+B b.",
+
     /* ---- held composer queue (P132-19) ---- */
     "hold.retain": "Retener",
     "hold.aria": "Mensajes retenidos",
