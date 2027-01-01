@@ -7116,6 +7116,40 @@
       background: var(--bg);
       color: var(--text);
     }
+    /* P132-16: the composer's «@» path list (at-complete.js). Body-level
+     * and fixed, because the ONE draft <textarea> moves into
+     * #composer-expanded while that layer is open: the list follows the
+     * node's own bounding rect at every paint — inline it hangs above the
+     * short box, expanded it sits over the box's lower end. z-index 24:
+     * above the expanded layer (23), under the toasts (25). Rows are
+     * >=44px targets, proven with a rendered boundingClientRect in
+     * tests/browser; every label is a text node (a path is data). */
+    #at-complete {
+      position: fixed;
+      top: auto;
+      display: flex; flex-direction: column; gap: 2px;
+      max-height: 40dvh; overflow-y: auto;
+      padding: 6px;
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--panel);
+      color: var(--text);
+      z-index: 24;
+    }
+    #at-complete.hidden { display: none; }
+    .at-item {
+      display: flex; align-items: center; gap: 8px;
+      min-height: 44px; width: 100%;
+      padding: 8px 12px; border-radius: 8px;
+      border: 1px solid transparent;
+      background: var(--chip-bg); color: var(--text);
+      font-size: var(--fs-sm); text-align: left;
+    }
+    .at-item.at-current { border-color: var(--accent); }
+    .at-item .at-path {
+      flex: 1 1 auto; min-width: 0;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .at-item .at-path .at-hit { font-weight: 700; color: var(--accent); }
     /* The expand trigger, in the strip that exists while the composer has
      * the focus (same 44px target as 🕘 and 📷 beside it). */
     #sent-bar #reply-expand {
@@ -8014,6 +8048,14 @@
     </div>
   </div>
 
+  <!-- P132-16: the composer's «@» path list (static/at-complete.js). A
+       body-level listbox because the ONE draft <textarea> moves into
+       #composer-expanded while that layer is open: the module positions
+       the box from the node's own bounding rect at every paint. Every
+       row is a button whose label is a text node (a path is data, never
+       markup); nothing is requested at boot. Hidden through .hidden. -->
+  <div id="at-complete" class="hidden" role="listbox" data-i18n-aria-label="at.aria"></div>
+
   <!-- P132-65 (ADR 0007): Idle Lock is a polling PAUSE cover, never a
        security gate. After 30 visible minutes without an interaction the
        5 s beat stops and this translucent glass cover goes up; the
@@ -8064,6 +8106,7 @@
     <script src="/diff-model.js"></script>
     <script src="/diff-comments.js"></script>
     <script src="/composer-expanded.js"></script>
+    <script src="/at-complete.js"></script>
     <script src="/pins.js"></script>
     <script src="/pathlinks.js"></script>
     <script src="/toolcards.js"></script>

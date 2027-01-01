@@ -8271,6 +8271,10 @@
   }
   function resetProjectCommandsOnPaneChange() {
     closePalette();
+    /* P132-16 S3: a pane change closes the «@» list and discards whatever
+     * it was still waiting for (the stale answer must never land in the
+     * next pane's draft). */
+    if (atCompleteUI) atCompleteUI.close("pane");
     if (typeof projectCmdState !== "undefined" && projectCmdState) {
       projectCmdState.rows = [];
       projectCmdState.paneId = null;
@@ -8408,6 +8412,25 @@
       cmdPaletteBackdrop.addEventListener("click", function () { closePalette(); });
     }
   }
+
+  /* P132-16 — the composer's «@» path autocomplete (at-complete.js). ZERO
+   * boot traffic: a request leaves only while the draft is focused and a
+   * non-empty «@token» sits at the caret, debounced, epoch/pane-guarded.
+   * The module owns the list and its keyboard; its keydown registers
+   * BEFORE the Enter handler below, so a list-owned Enter (defaultPrevented)
+   * never sends. app.js injects the bearer-carrying readFetch and the
+   * active pane; a pane change closes it (resetProjectCommandsOnPaneChange).
+   * Created only when the module and its markup are both here. */
+  var atCompleteUI = window.AtComplete && $("at-complete")
+    ? AtComplete.createAtComplete({
+      doc: document,
+      host: $("at-complete"),
+      input: replyInput,
+      readFetch: readFetch,
+      paneId: function () { return activePalettePane(); },
+      win: window,
+    })
+    : null;
 
   /* P132-13 S1/S3: the textarea's Enter. Collapsed, Enter sends — the
    * single-line contract — and Shift+Enter breaks a line. Expanded, Enter
