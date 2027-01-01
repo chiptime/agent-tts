@@ -7,7 +7,12 @@
  * tap from auto flips the system resolution — the toggle contract the
  * browser suite has pinned since before "auto" existed).
  *
- * Text size is three steps over a --font-scale CSS variable on :root;
+ * Text size (P132-55) is three independent zones — chat, terminal and
+ * composer — each three steps over its own --font-scale-<zone> CSS
+ * variable on :root; the legacy single `font` preference migrates
+ * additively (the one global size was the chat's) and stays stored as
+ * a mirror of the chat choice.
+ *
  * Zen hides the header/chips via a body class and keeps the call
  * button; haptics vibrate on gate/receipt events only where
  * navigator.vibrate exists (the row is hidden elsewhere, the reference
@@ -24,6 +29,18 @@
 
   var FONT_STEPS = ["small", "normal", "large"];
   var FONT_SCALE = { small: "0.9", normal: "1", large: "1.15" };
+  /* P132-55: one CSS variable per zone. The --fs-* type scale in
+   * index.html is the chat zone; the terminal mirror and the composer
+   * textarea carry their own step. app.js wires the chat row (rows.font)
+   * and is a fixed surface, so the other two buttons are resolved here
+   * through the injected doc. */
+  var FONT_ZONES = ["chat", "terminal", "composer"];
+  var FONT_VARS = {
+    chat: "--font-scale-chat",
+    terminal: "--font-scale-term",
+    composer: "--font-scale-composer",
+  };
+  var FONT_ROW_IDS = { terminal: "font-terminal-btn", composer: "font-composer-btn" };
   var HAPTIC_PATTERNS = {
     gate: [60, 40, 60],      /* an agent is waiting on you */
     receipt: [30],           /* the terminal answered */
@@ -33,7 +50,33 @@
   function defaults() {
     /* sentSuggest (P132-07): the composer's sent-line chips. Only the
      * chips: the server keeps recording the log whatever this says. */
-    return { font: "normal", zen: false, haptics: true, sentSuggest: true };
+    return {
+      /* `font` is the pre-P132-55 key, kept stored as a mirror of
+       * fonts.chat so an older build still reads the chat choice. */
+      font: "normal",
+      fonts: { chat: "normal", terminal: "normal", composer: "normal" },
+      zen: false, haptics: true, sentSuggest: true,
+    };
+  }
+
+  /* P132-55 S2 — pure, additive, reversible. A blob carrying the legacy
+   * `font` and no `fonts` object migrates to { chat: font, terminal:
+   * "normal", composer: "normal" } (the one global size was the chat's).
+   * A `fonts` object wins per zone; an unknown zone value falls back to
+   * "normal". The input is never changed in place. */
+  function migrateFonts(prefs) {
+    var out = { chat: "normal", terminal: "normal", composer: "normal" };
+    if (!prefs || typeof prefs !== "object") return out;
+    var fonts = prefs.fonts;
+    if (fonts && typeof fonts === "object" && !Array.isArray(fonts)) {
+      for (var i = 0; i < FONT_ZONES.length; i++) {
+        var zone = FONT_ZONES[i];
+        if (FONT_STEPS.indexOf(fonts[zone]) !== -1) out[zone] = fonts[zone];
+      }
+      return out;
+    }
+    if (FONT_STEPS.indexOf(prefs.font) !== -1) out.chat = prefs.font;
+    return out;
   }
 
   function loadSettings(storage) {
@@ -43,7 +86,8 @@
       var raw = storage.getItem(SETTINGS_KEY);
       var parsed = raw ? JSON.parse(raw) : null;
       if (parsed && typeof parsed === "object") {
-        if (FONT_STEPS.indexOf(parsed.font) !== -1) merged.font = parsed.font;
+        merged.fonts = migrateFonts(parsed);
+        merged.font = merged.fonts.chat;
         if (typeof parsed.zen === "boolean") merged.zen = parsed.zen;
         if (typeof parsed.haptics === "boolean") merged.haptics = parsed.haptics;
         if (typeof parsed.sentSuggest === "boolean") merged.sentSuggest = parsed.sentSuggest;
@@ -105,16 +149,42 @@
     var settings = loadSettings(storage);
     var hapticsOn = settings.haptics && hapticsSupported(navigatorObj);
 
-    function fontLabel() {
-      var key = { small: "settings.font_small", normal: "settings.font_normal", large: "settings.font_large" }[settings.font];
+    function fontRow(id) {
+      try {
+        return doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null;
+      } catch (err) { return null; }
+    }
+    var fontRows = {
+      chat: rows.font || null,
+      terminal: fontRow(FONT_ROW_IDS.terminal),
+      composer: fontRow(FONT_ROW_IDS.composer),
+    };
+
+    /* One label scheme for the three rows: settings.font_<zone>_<step>
+     * through the same injected translator app.js wired for the row. */
+    function fontLabel(zone) {
+      var key = "settings.font_" + zone + "_" + settings.fonts[zone];
       return labels.font ? labels.font(key) : key;
     }
 
-    function applyFont() {
+    function applyFont(zone) {
       if (doc && doc.documentElement && doc.documentElement.style) {
-        doc.documentElement.style.setProperty("--font-scale", FONT_SCALE[settings.font]);
+        doc.documentElement.style.setProperty(FONT_VARS[zone], FONT_SCALE[settings.fonts[zone]]);
       }
-      if (rows.font) rows.font.textContent = fontLabel();
+      if (fontRows[zone]) fontRows[zone].textContent = fontLabel(zone);
+    }
+
+    function applyFonts() {
+      for (var i = 0; i < FONT_ZONES.length; i++) applyFont(FONT_ZONES[i]);
+    }
+
+    function cycleFont(zone) {
+      var at = FONT_STEPS.indexOf(settings.fonts[zone]);
+      settings.fonts[zone] = FONT_STEPS[(at + 1) % FONT_STEPS.length];
+      /* the legacy key keeps mirroring the chat choice */
+      if (zone === "chat") settings.font = settings.fonts.chat;
+      persist();
+      applyFont(zone);
     }
 
     function applyZen() {
@@ -160,12 +230,15 @@
     }
 
     if (rows.font && rows.font.addEventListener) {
-      rows.font.addEventListener("click", function () {
-        var at = FONT_STEPS.indexOf(settings.font);
-        settings.font = FONT_STEPS[(at + 1) % FONT_STEPS.length];
-        persist();
-        applyFont();
-      });
+      rows.font.addEventListener("click", function () { cycleFont("chat"); });
+    }
+    for (var zi = 1; zi < FONT_ZONES.length; zi++) {
+      (function (zone) {
+        var row = fontRows[zone];
+        if (row && row.addEventListener) {
+          row.addEventListener("click", function () { cycleFont(zone); });
+        }
+      })(FONT_ZONES[zi]);
     }
     if (rows.zen && rows.zen.addEventListener) {
       rows.zen.addEventListener("click", function () {
@@ -209,7 +282,7 @@
     if (i18n && i18n.subscribe && rows.sentSuggest) i18n.subscribe(applySentSuggest);
 
     /* Initial paint. */
-    applyFont();
+    applyFonts();
     applyZen();
     applyHaptics();
     applySentSuggest();
@@ -224,7 +297,10 @@
         if (!pattern) return false;
         try { return navigatorObj.vibrate(pattern) === true || true; } catch (err) { return false; }
       },
-      get: function () { return Object.assign({}, settings); },
+      get: function () {
+        /* fonts is the one nested value: hand out a copy of it too */
+        return Object.assign({}, settings, { fonts: Object.assign({}, settings.fonts) });
+      },
       setZen: function (val) {
         settings.zen = !!val;
         persist();
@@ -1914,6 +1990,10 @@
     hapticsSupported: hapticsSupported,
     HAPTIC_PATTERNS: HAPTIC_PATTERNS,
     FONT_STEPS: FONT_STEPS,
+    FONT_SCALE: FONT_SCALE,
+    FONT_ZONES: FONT_ZONES,
+    FONT_VARS: FONT_VARS,
+    migrateFonts: migrateFonts,
     SETTINGS_KEY: SETTINGS_KEY,
     THEME_KEY: THEME_KEY,
   };

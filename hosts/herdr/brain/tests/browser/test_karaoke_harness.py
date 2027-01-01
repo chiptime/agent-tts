@@ -236,7 +236,7 @@ EXPECTED_DIGESTS = {
     # #keys-queue block + stylesheet (44px chips, destructive tint, armed
     # send, cockpit-fullscreen hide) and the /keys-queue.js script tag
     # right after /hold-queue.js.
-    "/": "a9417c308f6213e22ac420de115c79281f8b1569b97070eba3328356231a4e86",
+    "/": "c99279686c0949d988c340fc72882cdb9cef65869b655cbc1564bf1b3b428cb5",
 
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
@@ -443,9 +443,9 @@ EXPECTED_DIGESTS = {
     # reply.expanded_* keys of the expanded composer.
     # P132-20: both re-pinned for the keys.seq_* / keys.ctrl_* /
     # keys.remove_chip keys of the key-sequence staging strip.
-    "/i18n/en.js": "7b1ecc5a0ba097e88870a0fd4ec5730b90f3d80894926c42c6a6cddd2a50f768",
+    "/i18n/en.js": "8690a89e6f53d9e4e3f6d9dc49a8f421b74a2800a648bee6d6db0abcb7da5263",
 
-    "/i18n/es.js": "7cf1bb1d27a5b48f5cc512cae5868533ff4c11bd4ceda931fc1425ca25883725",
+    "/i18n/es.js": "5a333d0a6c1a1ee6cd976e7f05abbe30101e854f2f6e8d2ff874429df8bb943f",
 
 
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
@@ -453,7 +453,7 @@ EXPECTED_DIGESTS = {
     # buttons), the client-side quick filter (settings.filter_* keys)
     # and the ≥1280px 2-column layout; sw.js untouched (no new shell
     # asset), zero new boot fetches (the filter is DOM/localStorage).
-    "/settings.js": "f630ab9cb07fc83525e05506dbc0f2e728afbf5c1e518f17cf63ae79b98cf61c",
+    "/settings.js": "043349bc96ed7d4214254fba5c4a45ba6993115c67f7f71920ca60786f3883fc",
     "/updates.js": "7f87250cf6cd9c2b8944da632fe036d0c18a87a90f48f70b84e18bcd338cfa84",
     "/calls.js": "fc5e08b0d083c581986338476fae6bbc098939e9290f1f69076aaa78e0142c87",
     # On-demand static assets (not fetched at boot, pinned so any byte edit

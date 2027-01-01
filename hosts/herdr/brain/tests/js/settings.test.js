@@ -1,8 +1,10 @@
 /* node --test suite for the Ajustes appearance controls (S4, doc 09).
  *
  * Per-device settings in localStorage: theme auto|claro|oscuro on the
- * existing data-theme attribute, chat text size in three steps over a
- * CSS variable, Zen mode (hide header/chips, keep the call button) and
+ * existing data-theme attribute, chat text size in three steps over the
+ * per-zone --font-scale-chat CSS variable (P132-55; the terminal and
+ * composer rows live in independent-fonts.test.js), Zen mode (hide
+ * header/chips, keep the call button) and
  * haptics (navigator.vibrate on gate/receipt events, row hidden where
  * unsupported). The theme cycle is pinned to PRESERVE the pre-S4
  * toggle contract: the first tap from auto flips the system
@@ -129,18 +131,18 @@ function makeDeps(overrides) {
   return { deps, doc, storage, rows, buzzes, localePosts };
 }
 
-test("font cycle walks three steps and writes the CSS variable", () => {
+test("font cycle walks three steps and writes the chat CSS variable (P132-55: the legacy --font-scale is gone)", () => {
   const { deps, doc, rows } = makeDeps();
   const settings = createSettings(deps);
-  assert.equal(doc.documentElement.style.props["--font-scale"], "1");
+  assert.equal(doc.documentElement.style.props["--font-scale-chat"], "1");
   rows.font.click();
-  assert.equal(doc.documentElement.style.props["--font-scale"], "1.15");
+  assert.equal(doc.documentElement.style.props["--font-scale-chat"], "1.15");
   rows.font.click();
-  assert.equal(doc.documentElement.style.props["--font-scale"], "0.9");
+  assert.equal(doc.documentElement.style.props["--font-scale-chat"], "0.9");
   rows.font.click();
-  assert.equal(doc.documentElement.style.props["--font-scale"], "1");
+  assert.equal(doc.documentElement.style.props["--font-scale-chat"], "1");
   rows.font.click();
-  assert.equal(doc.documentElement.style.props["--font-scale"], "1.15");
+  assert.equal(doc.documentElement.style.props["--font-scale-chat"], "1.15");
   assert.equal(rows.font.textContent, "Texto: Normal");
 });
 
@@ -150,7 +152,7 @@ test("font choice persists and is restored at creation", () => {
   first.rows.font.click();  /* large */
   const second = makeDeps({ storage: first.storage });
   createSettings(second.deps);
-  assert.equal(second.doc.documentElement.style.props["--font-scale"], "1.15");
+  assert.equal(second.doc.documentElement.style.props["--font-scale-chat"], "1.15");
 });
 
 test("zen toggle hides the chrome and keeps the call button", () => {
@@ -235,6 +237,6 @@ test("an unknown stored settings payload falls back to defaults", () => {
   const { deps, doc, rows } = makeDeps({ storage: makeStorage({ "herdr-brain-settings-v1": "not json" }) });
   createSettings(deps);
   assert.equal(doc.body.classList.contains("zen"), false);
-  assert.equal(doc.documentElement.style.props["--font-scale"], "1");
+  assert.equal(doc.documentElement.style.props["--font-scale-chat"], "1");
   assert.equal(rows.haptics.hidden, false);
 });
