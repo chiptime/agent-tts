@@ -10,12 +10,12 @@ Never paste a key, a crew secret, a join token or a pairing code into the record
 
 ## Known gaps before you start
 
-Found by reading the code and reproduced in an isolated probe on 2027-01-01
-(base `d67748b5`). These rows fail today; running them gives no new information
-until the gap is fixed.
+Reproduced in isolated probes on 2027-01-01 (base `d67748b5`). These rows fail
+today; running them gives no new information until the gap is fixed.
 
 | Gap | Effect | Row |
 |---|---|---|
+| The crew listener reads the client certificate from `scope["ssl_object"]` (`crew_runtime.py`, `peer_cert_der`), which uvicorn does not set. Enrolment works; every other crew route answers 401 | No remote pane, gate, event or write works between two real brains. Do not set up two machines until this is fixed | EXT-2 rows 2 to 8 and 11 |
 | `POST /pane/stop` has no crew proxy: a `<host>:<pane>` id goes to the local lookup, and the crew service has no stop route | Stop on a remote pane answers 404 | EXT-2 row 7 |
 | The service worker drops every push while the PWA is visible and focused, including the `cleared` one that retracts a notice | If you attend from the open PWA, the old "blocked" notice stays in the tray | EXT-1 row 7 |
 | Steer is refused for pi by design (PN-04, D15) until a live probe accredits it | Steer from the PWA answers 422 for pi | EXT-2 row 9 probes pi directly |
@@ -41,7 +41,7 @@ that is intended.
 | # | Do | PASS | FAIL |
 |---|---|---|---|
 | 1 | Ajustes → Avisos push → Activar, accept the browser prompt | Card says "Avisos activos en este dispositivo" and the phone appears under "Suscripciones push activas" | An error toast, or the phone is not listed |
-| 2 | On another paired device, press "Probar" with the phone away | One notice "Web Push operativo" on the phone; the count equals the subscribed devices | No notice within a minute, or a different count |
+| 2 | On a second paired device, press Activar in the same card ("Probar" only appears once that device is subscribed), then "Probar" with the phone away | One notice "Web Push operativo" on the phone; the count equals the subscribed devices | No notice within a minute, or a different count |
 | 3 | Phone away. Make the throwaway agent open a real dialog | Exactly one notice naming that agent | None, or duplicates |
 | 4 | Tap that notice, with the PWA fully closed first, then again with it in the background | Both times the PWA opens on that agent's conversation and sends nothing | It opens somewhere else, or something is sent |
 | 5 | From the desktop PWA, ask the brain to send a message to the throwaway agent, which opens an approval. Phone away. Press "Aprobar" on the notice within 60 s (the default gate timeout) | The PWA opens with that approval card; nothing is approved until you decide in the card | No card, or the action ran from the notice alone |
@@ -69,13 +69,13 @@ name that looks like a window prefix, such as `w1`.
 
    ```bash
    mkdir -p -m 700 ~/.local/state/herdr-brain/crew-tls
-   cd ~/.local/state/herdr-brain/crew-tls
-   openssl req -x509 -newkey rsa:2048 -keyout crew.key -out crew.crt -days 3650 -nodes -subj /CN=peer
-   chmod 600 crew.key crew.crt
+   D=~/.local/state/herdr-brain/crew-tls
+   openssl req -x509 -newkey rsa:2048 -keyout "$D/crew.key" -out "$D/crew.crt" -days 3650 -nodes -subj /CN=peer
+   chmod 600 "$D/crew.key" "$D/crew.crt"
    ```
 
 4. Copy the lead's `<state>/crew-tls/crew.crt` (public; never `crew.key`) to the
-   peer as `lead.crt`, and save the crew secret on the peer in
+   peer as `hosts/herdr/brain/lead.crt`, and save the crew secret on the peer in
    `<state>/crew-secret`, mode 600.
 5. On the lead: `bin/herdr-brain crew join-token` (one use, 10 minutes).
 6. On the peer:
@@ -109,8 +109,10 @@ Pair the phone with the lead. Use throwaway agents on the peer.
 A PASS in row 9 does not enable Steer for pi by itself: it is the evidence for a
 small code change that puts pi back in `STEER_HARNESSES`.
 
-Undo: `bin/herdr-brain crew remove peer` on the lead and
-`bin/herdr-brain crew remove lead` on the peer, delete `<state>/crew-secret` on
+Undo: on the lead, `bin/herdr-brain crew remove peer` and then
+`bin/herdr-brain crew remove lead` (a lead leaves the crew by removing itself);
+on the peer, `bin/herdr-brain crew remove lead` and delete `lead.crt`. Check that
+`bin/herdr-brain crew list` says `solo` on both. Delete `<state>/crew-secret` on
 both, remove the `HERDR_BRAIN_CREW_HOST` line and restart both brains.
 
 ## EXT-3: launchd on a Mac
