@@ -1710,6 +1710,15 @@
     if (sentUI) sentUI.setPane(replyTarget);
     /* P132-15: the draft's attachments follow the composer's pane too. */
     if (attachmentsUI) attachmentsUI.setPane(replyTarget);
+    /* P132-19: the held rows follow the composer's pane (each pane shows
+     * its own queue from sessionStorage), and «Retener» is offered only
+     * while that pane is working — the herd row Brain already reads for
+     * the Stop button. */
+    if (holdQueueUI) {
+      holdQueueUI.setPane(replyTarget);
+      var holdRow = replyTarget ? herdEntry(replyTarget) : null;
+      holdQueueUI.setWorking(!!(holdRow && holdRow.agent_status === "working"));
+    }
     /* The Stop button rides the composer's target (S12): same pane, and
      * disarmed whenever the target moves — an armed stop must never
      * point at a pane the user stopped looking at. A receipt card from
@@ -1803,7 +1812,20 @@
    * phrase all read it. `ok:false` on a 200 means the terminal never
    * took the text (typed_not_submitted): the phone keeps the receipt
    * card with Submit/Discard instead of pretending it was sent. */
+  /* P132-19: the held queue's delivery seam. The signature below stays
+   * EXACTLY `sendComposerReply(steer)` — it is the composer's pinned
+   * contract and every other caller is untouched. A held row's
+   * «Enviar ahora»/«Steer» puts `{ text, onSettled }` here right before
+   * calling it; the function takes it on entry (synchronous, once, never
+   * left behind), so the row's text rides the SAME guard → POST →
+   * receipt → tracker path while the composer's own draft is never read
+   * nor cleared, and onSettled({ ok, status, detail }) reports the POST's
+   * outcome so the strip removes the row only once it landed. */
+  var heldSendSlot = null;
+
   function sendComposerReply(steer) {
+    var held = heldSendSlot;
+    heldSendSlot = null;
     /* P132-13 S3: whatever sends — the Send button, Enter, Ctrl/Cmd+Enter,
      * a palette pick, the dock or the Steer hold — leaves the expanded
      * layer first, so the guard's card and the receipt paint over the
@@ -1813,12 +1835,17 @@
     var paneId = replyForm.getAttribute("data-pane");
     /* P132-15: the FINAL text — every ready attachment marker swapped for
      * the path the server returned. The guard below reads this exact text. */
-    var text = (attachmentsUI ? attachmentsUI.compose(replyInput.value) : replyInput.value).trim();
+    var text = held && typeof held.text === "string"
+      ? held.text.trim()
+      : (attachmentsUI ? attachmentsUI.compose(replyInput.value) : replyInput.value).trim();
     /* The chips that exist when THIS send starts: a confirmed send releases
      * exactly these, never an attachment added while it is in flight. */
-    var sentChips = attachmentsUI ? attachmentsUI.ids() : [];
-    if (!paneId || !text || replySend.disabled) return;
-    if (attachmentsUI && attachmentsUI.pending() > 0) {
+    var sentChips = held ? [] : (attachmentsUI ? attachmentsUI.ids() : []);
+    if (!paneId || !text || replySend.disabled) {
+      if (held && typeof held.onSettled === "function") held.onSettled({ ok: false, status: 0 });
+      return;
+    }
+    if (!held && attachmentsUI && attachmentsUI.pending() > 0) {
       showToast(t("attach.wait"), 3000);
       return;
     }
@@ -1832,23 +1859,40 @@
     var destructive = window.DestructiveGuard ? window.DestructiveGuard.isDestructiveInput(text) : null;
     if (destructive) {
       var card = confirmCardFor();
-      var requested = card && card.request({
+      var request = {
         id: "composer:" + paneId,
         match: destructive,
         text: text,
-        onConfirm: function () { performComposerSend(steer, paneId, text, sentChips); },
-      });
-      if (!requested) showToast(t("confirm.not_sent"), 4000);
+        onConfirm: function () { performComposerSend(steer, paneId, text, sentChips, held); },
+      };
+      /* P132-19: a held tap disabled its row's actions until the send
+       * settles. A DISMISSED card never reaches onConfirm, so it settles
+       * the tap here — nothing sent, status 0 — and the row is usable
+       * again. confirm.js routes every exit (the button, Escape, a pane
+       * change, a superseding request) through this one callback. */
+      if (held && typeof held.onSettled === "function") {
+        request.onCancel = function () { held.onSettled({ ok: false, status: 0 }); };
+      }
+      var requested = card && card.request(request);
+      if (!requested) {
+        showToast(t("confirm.not_sent"), 4000);
+        if (held && typeof held.onSettled === "function") held.onSettled({ ok: false, status: 0 });
+      }
       return;
     }
-    performComposerSend(steer, paneId, text, sentChips);
+    performComposerSend(steer, paneId, text, sentChips, held);
   }
 
   /* The confirmed send itself: unchanged wire shape and painting, it
    * only moved behind the guard's second tap (PN-06). */
-  function performComposerSend(steer, paneId, text, sentChips) {
+  function performComposerSend(steer, paneId, text, sentChips, held) {
     replySend.disabled = true;
     if (steer) showToast(t("reply.steering"), 3000);
+    /* P132-19: the held seam's answer. ok turns true only after the
+     * brain took the text AND the receipt painted; the detail is the
+     * same line the failure toast shows. */
+    var settle = held && typeof held.onSettled === "function" ? held.onSettled : null;
+    var outcome = { ok: false, status: 0, detail: "" };
     var payload = window.Receipts
       ? window.Receipts.replyPayload(paneId, text, steer)
       : { pane_id: paneId, text: text };
@@ -1859,14 +1903,18 @@
     }))
       .then(function (resp) {
         if (resp.ok) {
+          outcome.status = resp.status;
           return resp.json().then(function (body) {
             /* The text left the phone either way: a surviving draft
              * lives in the pane's input line now, and re-sending the
              * composer text would duplicate it. (P132-13: the literal
              * clear stays — attachments.test.js pins it ahead of the chip
-             * release — and the box's height follows it.) */
-            replyInput.value = "";
-            resizeReplyInput();
+             * release — and the box's height follows it.) P132-19: a
+             * HELD send never read the box, so it never clears it. */
+            if (!held) {
+              replyInput.value = "";
+              resizeReplyInput();
+            }
             /* P132-15: the markers left with the text; THIS send's chips and
              * their objectURLs go with them. A chip added while the send was
              * in flight stays, marker restored. */
@@ -1896,6 +1944,7 @@
             /* POST-13B: the reply left the phone — the streak resets
              * (typed_not_submitted included: the POST itself was ok). */
             recordSendOutcome(paneId, true);
+            outcome.ok = true;
             return null;
           }, function () {
             /* POST-13B (ff2d6b14): HTTP 200 with invalid JSON is still a
@@ -1905,15 +1954,18 @@
           });
         }
         maybeOfferPairing(resp);
+        outcome.status = resp.status;
         return resp.json().then(
           function (body) { return body && body.detail; },
           function () { return null; }
         ).then(function (detail) {
+          var line = typeof detail === "string" ? detail : "error " + resp.status;
+          outcome.detail = line;
           /* PN-01 S3: a pairing 403 names the lock, not a generic error. */
           showToast(
             resp.status === 403
               ? t("reply.fail_locked")
-              : t("reply.fail", { detail: typeof detail === "string" ? detail : "error " + resp.status }),
+              : t("reply.fail", { detail: line }),
             6000
           );
           /* POST-13B: a rejected reply feeds the failure streak. */
@@ -1925,7 +1977,10 @@
         /* POST-13B: the request never left — also a streak failure. */
         recordSendOutcome(paneId, false);
       })
-      .then(function () { replySend.disabled = false; });
+      .then(function () {
+        replySend.disabled = false;
+        if (settle) settle(outcome);
+      });
   }
 
   /* Steer (S12, PN-05 S1): a deliberate secondary action, NEVER the
@@ -2506,6 +2561,101 @@
       onToggle: function (isOpen, reason) { if (!isOpen) resizeReplyInput(); }
     })
     : null;
+
+  /* ---- the held queue (P132-19) ----
+   * window.HoldQueue stages up to 3 drafts per pane in sessionStorage
+   * while the pane is working («Retener», zero POSTs) and paints them as
+   * rows above the composer. The module decides WHEN a row leaves (only
+   * once its delivery settled ok); this wiring owns everything it
+   * delegates: the guard on «Retener», the verified delivery, the text's
+   * return on «Cancelar» and the pane/working state the composer already
+   * knows in renderPending. Created only when the module and its markup
+   * are both here: without either the composer simply has no queue. */
+  var holdQueueUI = window.HoldQueue && $("hold-strip")
+    ? window.HoldQueue.createHoldQueue({
+      doc: document,
+      strip: $("hold-strip"),
+      holdBtn: $("pane-hold"),
+      t: t,
+      toast: function (text, durationMs) { showToast(text, durationMs); },
+      getPane: function () { return replyForm.getAttribute("data-pane"); },
+      deliver: function (item, steer, settled) {
+        /* The verified path reads the row's text, not the box. Any
+         * refusal keeps the row: say the text is still held, with the
+         * server's own line (a 422 on Steer names the harness). A status
+         * of 0 is a tap refused before it left — a send already in
+         * flight, or the guard card dismissed — nothing to explain. The
+         * card's cancel and a refused card can both report one tap:
+         * settled exactly once. */
+        var settledOnce = false;
+        var done = function (result) {
+          if (settledOnce) return;
+          settledOnce = true;
+          if (!result.ok && result.status) {
+            showToast(t(steer && result.status === 422 ? "hold.steer_refused" : "hold.kept", result), 6000);
+          }
+          settled(result);
+        };
+        heldSendSlot = { text: item.text, onSettled: done };
+        sendComposerReply(steer);
+      },
+      restore: function (item) {
+        /* S4: the existing draft seam APPENDS after whatever is being
+         * typed (never overwrites) and re-measures the box; its refusal
+         * (another pane's composer) keeps the row. */
+        return window.ComposerDraft.append(replyForm.getAttribute("data-pane"), item.text);
+      },
+      onRepaint: function () {
+        /* The rows changed the composer's height: the floating #sent-bar
+         * is placed at the composer's bottom edge (sent.js placeBar) and
+         * would otherwise sit stale on top of the textarea. repaint()
+         * re-places it from the chips already in memory — no read. */
+        if (sentUI) sentUI.repaint();
+      }
+    })
+    : null;
+
+  /* «Retener» (S1): the FINAL text — every ready marker swapped for its
+   * path, exactly like a send — goes through the destructive guard FIRST
+   * (fail-closed: the card's confirm stages, a refused card stages
+   * nothing and the draft stays), then the queue takes it and the box
+   * clears like after a send, its chips with it. Zero HTTP requests:
+   * the queue is sessionStorage. */
+  function retainComposerText() {
+    var paneId = replyForm.getAttribute("data-pane");
+    var raw = replyInput.value;
+    var text = (attachmentsUI ? attachmentsUI.compose(raw) : raw).trim();
+    if (!paneId || !text) return;
+    if (attachmentsUI && attachmentsUI.pending() > 0) {
+      showToast(t("attach.wait"), 3000);
+      return;
+    }
+    var chips = attachmentsUI ? attachmentsUI.ids() : [];
+    var stage = function () {
+      var result = holdQueueUI.stage(text);
+      if (!result.ok) return;  /* the strip already said why (S5) */
+      setReplyDraft("");
+      if (attachmentsUI) attachmentsUI.release(chips);
+      /* The box shrank AFTER the strip's paint re-placed the floating
+       * bar: follow the composer's new edge once more. */
+      if (sentUI) sentUI.repaint();
+      showToast(t("hold.staged"), 2500);
+    };
+    var destructive = window.DestructiveGuard ? window.DestructiveGuard.isDestructiveInput(text) : null;
+    if (destructive) {
+      var card = confirmCardFor();
+      var requested = card && card.request({
+        id: "composer:" + paneId,
+        match: destructive,
+        text: text,
+        onConfirm: stage,
+      });
+      if (!requested) showToast(t("confirm.not_sent"), 4000);
+      return;
+    }
+    stage();
+  }
+  if (holdQueueUI && $("pane-hold")) $("pane-hold").addEventListener("click", retainComposerText);
 
   /* Approval dialog (opencode): a blocked agent cannot be reached with a
    * prompt — herdr refuses it before writing any input — so the answer goes

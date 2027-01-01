@@ -152,7 +152,16 @@ def test_s1_retener_stages_a_row_with_zero_posts_and_clears_the_input(karaoke_ap
     assert _posts(harness, "/pane/reply") == []
     assert [r for r in harness.requests[before:] if r.method == "POST"] == []
     assert [i["text"] for i in _stored(page)] == ["corre los tests y avísame"]
-    expect(page.locator("#hold-strip .hold-row")).to_have_attribute("role", "listitem")
+    expect(page.locator("#hold-strip")).to_have_attribute("role", "group")
+    expect(page.locator("#hold-strip .hold-row")).to_have_attribute("data-id", _stored(page)[0]["id"])
+    # The floating 🕘📷⤢ strip is placed at the composer's bottom edge
+    # (sent.js): the new row moved that edge, and the strip must have
+    # followed — never on top of the textarea (it intercepted the box's
+    # tap before the strip announced its paint).
+    bar = _box(page, "#sent-bar")
+    if bar is not None:
+        ta = _box(page, "#pane-reply-input")
+        assert bar["y"] >= ta["y"] + ta["height"], ("bar overlaps the box", bar, ta)
 
 
 def test_s1_the_guard_runs_on_retain_fail_closed(karaoke_app):
@@ -168,7 +177,9 @@ def test_s1_the_guard_runs_on_retain_fail_closed(karaoke_app):
     expect(page.locator("#confirm-card")).not_to_be_visible()
     expect(page.locator("#hold-strip")).to_be_hidden()
     expect(page.locator("#pane-reply-input")).to_have_value("rm -rf /tmp/build")
-
+    # The card held the focus: the 🕘📷⤢ strip (focus-within) is back once
+    # the operator touches the box again — the real flow.
+    page.locator("#pane-reply-input").click()
     page.locator("#pane-hold").click()
     expect(page.locator("#confirm-card")).to_be_visible()
     page.locator("#confirm-card .cf-send").click()
@@ -251,7 +262,9 @@ def test_s2_send_now_goes_through_the_guard_and_yields_one_receipt_and_one_card(
     expect(page.locator("#pane-track")).to_be_visible()
     bodies = _bodies(harness)
     assert len(bodies) == 1
-    assert bodies[0] == {"pane_id": "w1:p2", "text": "corre los tests", "steer": False}
+    # Receipts.replyPayload adds `steer` only when true: the wire shape of
+    # an ordinary send, byte for byte.
+    assert bodies[0] == {"pane_id": "w1:p2", "text": "corre los tests"}
     expect(page.locator("#pane-reply-input")).to_have_value("borrador nuevo")
     expect(_rows(page)).to_have_count(0)
     expect(page.locator("#hold-strip")).to_be_hidden()

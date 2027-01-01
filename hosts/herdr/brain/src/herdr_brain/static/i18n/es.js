@@ -1105,6 +1105,21 @@
     "palette.scope_user": "usuario",
     "at.aria": "Rutas del espacio de trabajo que coinciden",
 
+    /* ---- held composer queue (P132-19) ---- */
+    "hold.retain": "Retener",
+    "hold.aria": "Mensajes retenidos",
+    "hold.send_now": "Enviar ahora",
+    "hold.steer": "Steer",
+    "hold.cancel": "Cancelar",
+    "hold.show_all": "Ver todas ({n})",
+    "hold.show_less": "Ver menos",
+    "hold.full": "Máximo 3 mensajes retenidos: envía o cancela alguno primero.",
+    "hold.too_long": "El mensaje supera los 8000 caracteres y no se puede retener.",
+    "hold.staged": "Retenido: saldrá cuando decidas.",
+    "hold.steer_refused": "Este agente no admite Steer: el mensaje sigue retenido.",
+    "hold.kept": "No se pudo enviar; el mensaje sigue retenido ({detail}).",
+    "hold.storage_fail": "No se pudo retener: el navegador no permite guardar la cola.",
+
     /* ---- calls history (T5) ---- */
     "calls.title": "Llamadas",
     "calls.loading": "Cargando llamadas…",

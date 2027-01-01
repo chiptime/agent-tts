@@ -108,6 +108,7 @@ function rig(options = {}) {
   const storage = options.storage || makeStorage();
   const deliveries = [];
   const toasts = [];
+  const repaints = [];
   let restored = [];
   let pane = options.pane === undefined ? "w1:p2" : options.pane;
   const ui = HoldQueue.createHoldQueue({
@@ -116,11 +117,12 @@ function rig(options = {}) {
     getPane: () => pane,
     deliver: (item, steer, done) => deliveries.push({ item, steer, done }),
     restore: (item) => { restored.push(item.text); return options.restoreOk === undefined ? true : options.restoreOk; },
+    onRepaint: () => { repaints.push(strip.children.length); },
   });
   if (pane) ui.setPane(pane);
   ui.setWorking(true);
   return {
-    ui, doc, strip, holdBtn, storage, deliveries, toasts,
+    ui, doc, strip, holdBtn, storage, deliveries, toasts, repaints,
     restored: () => { const out = restored; restored = []; return out; },
     rows: () => strip.children.filter((c) => c.classList.contains("hold-row")),
     toggle: () => strip.children.find((c) => c.classList.contains("hold-toggle")) || null,
@@ -292,9 +294,10 @@ test("a refused storage never throws: add/load/clearAll answer honestly", () => 
   assert.deepEqual(HoldQueue.load("w1:p2", storage), []);
   assert.deepEqual(HoldQueue.remove("w1:p2", "x", storage).ok, false);
   assert.deepEqual(HoldQueue.clearAll(storage), { ok: false, removed: 0 });
-  /* Without any storage at all (a bare global) the store degrades the same way. */
-  assert.deepEqual(HoldQueue.load("w1:p2", null), []);
-  assert.equal(HoldQueue.add("w1:p2", "uno", null).ok, false);
+  /* Without an injected store the module falls back to the page's own
+   * sessionStorage (Node 26 exposes one) — never a throw, never a lie. */
+  assert.deepEqual(HoldQueue.load("w1:none", null), []);
+  assert.equal(HoldQueue.save("w1:none", [], null), true);
 });
 
 test("save round-trips and drops the key when the last item goes", () => {
@@ -362,19 +365,29 @@ test("S6: the pairing wipe and the self-revoke clear the hold queues", async () 
     await ui2.runPurge();
     assert.equal(calls, 1);
 
-    /* The self-revoke path (our own token dies) wipes the queues too. */
+    /* The self-revoke path (our own token dies) wipes the queues too —
+     * first through the DEFAULT hook (the page's sessionStorage). */
     const storage3 = makeStorage();
     storage3.items["herdr_brain_device_token"] = "tok-1";
     HoldQueue.add("w1:p1", "uno", sessionStore);
-    let revokeCalls = 0;
+    assert.equal(HoldQueue.load("w1:p1", sessionStore).length, 1);
     const ui3 = Pairing.createPairingUI({
       request: async () => ({ ok: true, status: 200, json: async () => ({ enforced: false, current: null, devices: [] }) }),
       storage: storage3, doc: noDoc(), openSettings: () => {}, onPaired: () => {},
-      clearHoldQueue: () => { revokeCalls += 1; },
     });
     assert.equal(await ui3.revoke("móvil"), true);
-    assert.equal(revokeCalls, 1);
     assert.equal(HoldQueue.load("w1:p1", sessionStore).length, 0, "the default hook cleared the store");
+    /* Then through the injected spy: exactly once per self-revoke. */
+    const storage4 = makeStorage();
+    storage4.items["herdr_brain_device_token"] = "tok-1";
+    let revokeCalls = 0;
+    const ui4 = Pairing.createPairingUI({
+      request: async () => ({ ok: true, status: 200, json: async () => ({ enforced: false, current: null, devices: [] }) }),
+      storage: storage4, doc: noDoc(), openSettings: () => {}, onPaired: () => {},
+      clearHoldQueue: () => { revokeCalls += 1; },
+    });
+    assert.equal(await ui4.revoke("móvil"), true);
+    assert.equal(revokeCalls, 1);
   } finally {
     globalThis.HoldQueue = real;
     if (realSession === undefined) delete globalThis.sessionStorage;
@@ -472,14 +485,22 @@ test("S2/S3: «Enviar ahora» and «Steer» hand the row to deliver with the rig
   r.toggle().click();
   const rows = r.rows();
   r.button(rows[1], "hold-send").click();
-  r.button(rows[0], "hold-steer").click();
-  assert.equal(r.deliveries.length, 2);
+  /* One delivery at a time: a tap while one is in flight never reaches
+   * the send (app.js would refuse it — replySend is disabled — and a
+   * "kept" toast would lie about a tap that was simply ignored). The
+   * busy row's own actions are disabled; another row's tap is ignored. */
+  assert.equal(r.button(rows[1], "hold-send").disabled, true, "the busy row's actions are disabled");
+  r.button(r.rows()[0], "hold-steer").click();
+  assert.equal(r.deliveries.length, 1);
+  r.deliveries[0].done({ ok: true, status: 200 });
+  /* "dos" left; "uno" is still held, usable, and delivers as a Steer. */
+  assert.equal(r.button(r.rows()[0], "hold-steer").disabled, false, "a fresh paint is not busy");
+  r.button(r.rows()[0], "hold-steer").click();
   assert.deepEqual(
     r.deliveries.map((d) => ({ text: d.item.text, steer: d.steer })),
     [{ text: "dos", steer: false }, { text: "uno", steer: true }],
   );
-  /* Nothing settled yet: both rows are still there. */
-  assert.equal(r.rows().length, 2);
+  assert.equal(r.rows().length, 1, "uno stays until its delivery settles");
 });
 
 test("S2/S3: the row leaves ONLY when the delivery settles ok; a failure keeps it", () => {
@@ -498,6 +519,21 @@ test("S2/S3: the row leaves ONLY when the delivery settles ok; a failure keeps i
   assert.equal(r.rows().length, 1);
   assert.deepEqual(HoldQueue.load("w1:p2", r.storage).map((i) => i.text), ["dos"]);
   assert.equal(r.toasts.length, 0, "the deliver seam owns the failure toast");
+});
+
+test("S2: a pane switch while the POST is in flight still removes the row from its OWN pane", () => {
+  const r = rig();
+  r.ui.stage("de p2");
+  r.button(r.rows()[0], "hold-send").click();
+  assert.equal(r.deliveries.length, 1);
+  /* The operator moves to another pane before the answer lands. */
+  r.switchPane("w1:p3");
+  assert.equal(r.rows().length, 0, "p3 shows nothing of p2");
+  r.deliveries[0].done({ ok: true, status: 200 });
+  assert.equal(HoldQueue.load("w1:p2", r.storage).length, 0, "the sent row left p2's queue")
+  assert.equal(r.rows().length, 0, "and p3 is untouched");
+  r.switchPane("w1:p2");
+  assert.equal(r.rows().length, 0, "back on p2: the sent row is gone");
 });
 
 test("S4: «Cancelar» restores the text and removes the row; a refused restore keeps it", () => {
@@ -554,6 +590,43 @@ test("S1: setWorking offers Retener only on a working pane", () => {
   assert.equal(r.holdBtn.classList.contains("hidden"), true);
   r.ui.setWorking(true);
   assert.equal(r.holdBtn.classList.contains("hidden"), false);
+});
+
+test("every paint re-places the page's floating chrome; a no-op pane repeat does not", () => {
+  /* sent.js places #sent-bar at the composer's bottom edge and only
+   * recomputes on focus/typing/resize: a row that changed the composer's
+   * height must announce itself, or the bar sits stale on the textarea
+   * (observed in Chromium: the 📷 button intercepted the box's tap). */
+  const r = rig();
+  const paints = () => r.repaints.length;
+  const before = paints();
+  r.ui.stage("uno");
+  assert.equal(paints(), before + 1, "stage painted once");
+  assert.equal(r.repaints[r.repaints.length - 1], 1, "the paint is announced with the rows already in the DOM");
+  r.ui.stage("dos");
+  r.toggle().click();
+  assert.equal(paints(), before + 3, "the toggle painted once");
+  assert.equal(r.repaints[r.repaints.length - 1], 3, "2 rows + the toggle");
+  r.button(r.rows()[0], "hold-send").click();
+  assert.equal(paints(), before + 3, "a tap alone paints nothing");
+  r.deliveries[0].done({ ok: true, status: 200 });
+  assert.equal(paints(), before + 4, "the row leaving painted once");
+  r.button(r.rows()[0], "hold-cancel").click();
+  assert.equal(paints(), before + 5);
+  const steady = paints();
+  r.ui.setPane("w1:p2");
+  assert.equal(paints(), steady, "the poll's same-pane repeat is a no-op");
+  r.switchPane("w1:p3");
+  assert.equal(paints(), steady + 1);
+  /* A chrome seam that throws never costs a row. */
+  const boom = fakeDocument();
+  const strip = fakeElement(boom, "div");
+  const broken = HoldQueue.createHoldQueue({
+    doc: boom, strip, holdBtn: fakeElement(boom, "button"), storage: makeStorage(), t,
+    getPane: () => "w1:p2", onRepaint: () => { throw new Error("chrome down"); },
+  });
+  assert.equal(broken.stage("sigue aquí").ok, true);
+  assert.equal(strip.children.length, 1);
 });
 
 test("items() exposes the live queue and stage() is bound to getPane() at call time", () => {
@@ -622,23 +695,51 @@ test("the module is part of the offline shell, the static routes and the build s
   assert.match(server, /\('src="\/hold-queue\.js"', 'src="\/hold-queue\.js\?v=\{v\}"'\),/);
 });
 
-test("app.js: the held send rides the verified sendComposerReply with an optional held seam", () => {
+test("app.js: the held send rides the verified sendComposerReply; its pinned signature is untouched", () => {
   const app = read("app.js");
-  assert.match(app, /function sendComposerReply\(steer, held\)/);
+  /* The composer's contract: the signature every pre-existing pin (and
+   * caller) relies on is byte-identical; the held seam is a slot the
+   * function consumes on entry — synchronous, once, never left behind. */
+  assert.match(app, /function sendComposerReply\(steer\) \{/);
+  assert.doesNotMatch(app, /function sendComposerReply\(steer, /);
+  assert.match(app, /var held = heldSendSlot;\s*heldSendSlot = null;/);
   assert.match(app, /function performComposerSend\(steer, paneId, text, sentChips, held\)/);
   /* The draft clear is the NON-held send's: a held delivery never touches the box. */
   assert.match(app, /if \(!held\) \{\s*replyInput\.value = "";\s*resizeReplyInput\(\);/);
   /* The wiring: Retener runs the guard before staging; Cancelar reuses ComposerDraft.append. */
   assert.match(app, /window\.HoldQueue && \$\("hold-strip"\)/);
-  assert.match(app, /sendComposerReply\((true|false|steer), \{ text: item\.text, onSettled: done \}\)/);
+  assert.match(app, /heldSendSlot = \{ text: item\.text, onSettled: done \};\s*sendComposerReply\(steer\);/);
   assert.match(app, /ComposerDraft\.append\(/);
   assert.match(app, /holdQueueUI\.setPane\(replyTarget\)/);
   assert.match(app, /holdQueueUI\.setWorking\(/);
   assert.match(app, /agent_status === "working"/);
-  /* Every pre-existing caller still passes at most one argument. */
+  /* Every caller — old and new — passes exactly the steer flag. */
   const calls = app.match(/sendComposerReply\([^)]*\)/g) || [];
-  const held = calls.filter((c) => /held|onSettled/.test(c));
-  assert.equal(held.length, 1, "exactly one caller uses the held seam");
+  const callers = calls.filter((c) => !/^sendComposerReply\(steer\) \{$/.test(c));
+  assert.ok(callers.length >= 6, "the composer's callers are all still there");
+  for (const call of callers) assert.match(call, /^sendComposerReply\((true|false|steer)\)$/, call);
+  /* Exactly one site hands a held text over. */
+  assert.equal((app.match(/heldSendSlot = \{ text: item\.text/g) || []).length, 1);
+  /* No new direct write to the box's value (composer-expanded pins exactly two). */
+  assert.equal((app.match(/replyInput\.value = /g) || []).length, 2);
+});
+
+test("app.js: a dismissed guard card releases the held row; one tap settles once; the bar follows the strip", () => {
+  const app = read("app.js");
+  const start = app.indexOf("function sendComposerReply(steer)");
+  const end = app.indexOf("function performComposerSend", start);
+  const body = app.slice(start, end);
+  assert.ok(start > 0 && end > start);
+  /* The guard's request carries an onCancel ONLY for a held tap, and it
+   * settles the tap with status 0 (nothing sent, nothing to explain). */
+  assert.match(body, /if \(held && typeof held\.onSettled === "function"\) \{\s*request\.onCancel = function \(\) \{ held\.onSettled\(\{ ok: false, status: 0 \}\); \};\s*\}/);
+  /* confirm.js fires onCancel on a refused request too: the wiring's
+   * settle guard makes the two reports one. */
+  assert.match(app, /var settledOnce = false;\s*var done = function \(result\) \{\s*if \(settledOnce\) return;\s*settledOnce = true;/);
+  /* The strip's paint re-places sent.js's floating bar (placed at the
+   * composer's bottom edge), and so does the Retener's draft clear. */
+  assert.match(app, /onRepaint: function \(\) \{[\s\S]*?if \(sentUI\) sentUI\.repaint\(\);/);
+  assert.match(app, /setReplyDraft\(""\);\s*if \(attachmentsUI\) attachmentsUI\.release\(chips\);[\s\S]*?if \(sentUI\) sentUI\.repaint\(\);/);
 });
 
 test("pairing.js clears the hold queues on purge and on self-revoke (the DiffComments pattern)", () => {

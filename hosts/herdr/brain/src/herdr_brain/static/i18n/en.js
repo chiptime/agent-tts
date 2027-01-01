@@ -1104,6 +1104,21 @@
     "palette.scope_user": "user",
     "at.aria": "Matching workspace paths",
 
+    /* ---- held composer queue (P132-19) ---- */
+    "hold.retain": "Hold",
+    "hold.aria": "Held messages",
+    "hold.send_now": "Send now",
+    "hold.steer": "Steer",
+    "hold.cancel": "Cancel",
+    "hold.show_all": "Show all ({n})",
+    "hold.show_less": "Show less",
+    "hold.full": "Up to 3 held messages: send or cancel one first.",
+    "hold.too_long": "The message exceeds 8000 characters and cannot be held.",
+    "hold.staged": "Held: it goes out when you decide.",
+    "hold.steer_refused": "This agent does not support Steer: the message is still held.",
+    "hold.kept": "Could not send; the message is still held ({detail}).",
+    "hold.storage_fail": "Could not hold: the browser refuses to store the queue.",
+
     /* ---- calls history (T5) ---- */
     "calls.title": "Calls",
     "calls.loading": "Loading calls…",
