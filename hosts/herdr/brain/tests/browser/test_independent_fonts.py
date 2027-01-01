@@ -158,6 +158,114 @@ def test_terminal_does_not_inherit_the_chat_scale(karaoke_app):
     assert small["backlog"] == base["backlog"]
 
 
+# ---- S1 (verifier round 1): each zone is SCOPED, not merely independent ----
+#
+# The first implementation re-derived --fs-* on :root (the chat row rescaled
+# body, header, the sheets and the call drawer chrome) and put the terminal
+# step on .view-screen (shared with the Files panel's code surfaces). The
+# chat scale belongs to the turn containers only, the terminal step to the
+# mirror + scrollback only, the composer step to its textarea only.
+
+FONT_SIZES_JS = """(selectors) => Object.fromEntries(
+  selectors.map((sel) => [sel, getComputedStyle(document.querySelector(sel)).fontSize])
+)"""
+
+# Computed font-size of every element OUTSIDE ``scope``, keyed by a
+# structural path (tag#id or tag:nth-of-type among same-tag siblings).
+OUTSIDE_SIZES_JS = """(scope) => {
+  const path = (el) => {
+    const parts = [];
+    for (let node = el; node && node.nodeType === 1 && node !== document.documentElement; node = node.parentElement) {
+      let key = node.tagName.toLowerCase();
+      if (node.id) key += '#' + node.id;
+      else if (node.parentElement) {
+        const same = Array.from(node.parentElement.children).filter((c) => c.tagName === node.tagName);
+        if (same.length > 1) key += ':' + (same.indexOf(node) + 1);
+      }
+      parts.unshift(key);
+    }
+    return parts.join('>');
+  };
+  const out = {};
+  for (const el of document.querySelectorAll('*')) {
+    if (!el.closest(scope)) out[path(el)] = getComputedStyle(el).fontSize;
+  }
+  return out;
+}"""
+
+ZONE_SCOPES = {
+    "chat": "#conversation, #glance-turns, #history-turns",
+    "terminal": "#terminal-panel .view-screen",
+    "composer": "#pane-reply-input",
+}
+
+CHAT_MUST_NOT_MOVE = (
+    "header", "#settings-sheet", "#call-drawer",
+    "#files-viewer-content", "#mirror-screen", "#pane-reply-input",
+)
+TERMINAL_MUST_NOT_MOVE = ("#files-viewer-content", "#files-diff-content")
+
+
+def _outside(page, zone):
+    return page.evaluate(OUTSIDE_SIZES_JS, ZONE_SCOPES[zone])
+
+
+def _assert_nothing_outside_moved(before, after, zone):
+    """Whole-DOM check: no element outside the zone's scope changes size.
+    Only paths present in both snapshots are compared — the open sheet may
+    finish rendering a card in between — and the snapshot must be the page,
+    not a stub."""
+    common = before.keys() & after.keys()
+    assert len(common) > 100, (zone, len(common))
+    moved = {path: (before[path], after[path]) for path in common if before[path] != after[path]}
+    assert moved == {}, (zone, moved)
+
+
+def test_chat_scale_leaves_the_shell_and_the_other_zones_alone(karaoke_app):
+    _, page = _open_settings(karaoke_app)
+    named = page.evaluate(FONT_SIZES_JS, list(CHAT_MUST_NOT_MOVE))
+    outside = _outside(page, "chat")
+    base = page.evaluate(ZONES_JS)
+    seen = {}
+    for step in ("large", "small"):
+        _row_for(page, "chat").click()
+        assert page.evaluate(FONT_SIZES_JS, list(CHAT_MUST_NOT_MOVE)) == named, step
+        _assert_nothing_outside_moved(outside, _outside(page, "chat"), f"chat {step}")
+        seen[step] = page.evaluate(ZONES_JS)
+    # … while the chat zone itself did move, both ways
+    assert _px(seen["large"]["glance"]) > _px(base["glance"])
+    assert _px(seen["large"]["history"]) > _px(base["history"])
+    assert _px(seen["small"]["glance"]) < _px(base["glance"])
+    assert seen["small"]["vars"]["chat"] == "0.9"
+
+
+def test_terminal_scale_leaves_the_files_panel_alone(karaoke_app):
+    """``.view-screen`` is also the Files panel's code surface: only the
+    mirror + scrollback inside #terminal-panel ride --font-scale-term."""
+    _, page = _open_settings(karaoke_app)
+    files = page.evaluate(FONT_SIZES_JS, list(TERMINAL_MUST_NOT_MOVE))
+    outside = _outside(page, "terminal")
+    base = page.evaluate(ZONES_JS)
+    _row_for(page, "terminal").click()  # large
+    assert page.evaluate(FONT_SIZES_JS, list(TERMINAL_MUST_NOT_MOVE)) == files
+    _assert_nothing_outside_moved(outside, _outside(page, "terminal"), "terminal large")
+    after = page.evaluate(ZONES_JS)
+    assert _px(after["mirror"]) > _px(base["mirror"])
+    assert _px(after["backlog"]) > _px(base["backlog"])
+    _row_for(page, "terminal").click()  # small
+    _assert_nothing_outside_moved(outside, _outside(page, "terminal"), "terminal small")
+
+
+def test_each_zone_moves_only_elements_inside_its_scope(karaoke_app):
+    _, page = _open_settings(karaoke_app)
+    for zone in FONT_ROWS:
+        before = _outside(page, zone)
+        _row_for(page, zone).click()  # large
+        _assert_nothing_outside_moved(before, _outside(page, zone), zone)
+        _row_for(page, zone).click()
+        _row_for(page, zone).click()  # back to normal
+
+
 def test_quick_filter_finds_the_three_rows_and_separates_them(karaoke_app):
     _, page = _open_settings(karaoke_app)
     box = page.locator("#settings-filter")
