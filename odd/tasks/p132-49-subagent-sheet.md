@@ -61,15 +61,16 @@ opens the sheet on the pane's subagent LIST and the operator picks one — the b
   observed, see L4) · commit: 421525e7.
 - T2 — S1 · route: inline · `history_view.py` additive `agent_id` pass-through (validated shape,
   tool parts only) + Python test GREEN · Risk: none (adds an optional field) · status: done ·
-  commit: C2 (this commit).
+  commit: d0f85587.
 - T3 — S1..S4 · route: inline · `static/subagents.js` (pure controller + sheet), cockpit wiring
   (`decorate` in `buildHistoryTurn`, delegated tap, `historyPaneChanged` hook), `index.html`
-  markup + CSS, `i18n/{es,en}.js` · Risk: none · status: pending.
+  markup + CSS, `i18n/{es,en}.js` · Risk: none · status: done · commit: e0e72935.
 - T4 — S1 · route: inline · registration in the 4 sites + `EXPECTED_DIGESTS` re-pin ·
   Risk: item 3 (sw.js precache list + served index: a wrong entry breaks the offline shell) ·
-  status: pending.
+  status: done (independent verifier: pending — the lead dispatches it, per the dossier) ·
+  commit: e0e72935.
 - T5 — S1..S4 · route: inline · verification (Node, pytest focused, Playwright quartet, full
-  Unit/API to a sandbox log) + record the outcome · status: pending.
+  Unit/API to a sandbox log) + record the outcome · status: done · commit: e0e72935 / C4.
 
 Route note: one unit of behaviour (module, wiring and its tests share one contract), no writer
 reason (no parallel independent units; context backstop not reached) — written inline.
@@ -112,3 +113,41 @@ reason (no parallel independent units; context backstop not reached) — written
   same 20 pre-existing findings as the base (none added). Differential: the 21 non-pass-through
   cases of `tests/test_history_view.py` passed on the untouched base too (L4), so no existing
   served shape changed.
+- L6 (2027-01-01) — T3/T4 implemented. `static/subagents.js` in four layers: `createController`
+  (DOM-free: epoch + paneId guard, one 2000 ms interval armed on the first `running` answer and
+  kept across polls, `clearInterval` on close / pane change / terminal / failed read; a tick never
+  stacks on an in-flight read; `stale()` drops every continuation of a closed, re-opened or moved
+  sheet), `decorate` (a `button.tcard-open` appended to each task card — the P132-43 toggle is a
+  full-width `<button>` that stops propagation), `render` (pure paint, createElement/textContent
+  only; step expansion kept by content key across polls; closed = hidden AND empty), `create`
+  (binds `#subagents-*`, close button / backdrop / Escape / retry / back / list row). Sheet
+  classes are `.ss-*`: `toolcards.test.js` pins every `.tcard*` selector to `#history-turns`.
+  `cockpit.js`: `SubagentSheet.decorate(cards)` after the P132-43 mount, `createSubagentSheet()`
+  (seams: `readFetch`, `effectivePaneForReads`, `t`), a delegated `button.tcard-open` listener on
+  `#history-turns`, and `subagentSheet.paneChanged()` as the first line after
+  `resetImageViewerState()` in `historyPaneChanged()` (before its `historyModel` early return).
+  Registration: script tag after `/toolcards.js` (before `/cockpit.js` and `/attachments.js`),
+  `sw.js` `SHELL_ASSETS` (+`"/subagents.js"`), `server.py` `_VERSIONED_REFS` (+1 line),
+  `tests/browser/pwa_static.py`; `EXPECTED_DIGESTS` re-pinned for `/`, `/cockpit.js`, both i18n
+  and the new `/subagents.js`. 30 `subagents.*` keys per locale.
+- L7 (2027-01-01) — Test-design corrections (tests only, no behavior change): (a) a pane switch
+  while the sheet is open cannot go through `#pane-picker` — the full-height sheet and its
+  backdrop intercept pointer events — so the S3 browser tests move the focused pane through the
+  5 s `/herd` poll (`renderHerd` → `lastEffectivePaneSet` → `historyFollowPane()` →
+  `historyPaneChanged()`), proved by the picker label; (b) the in-page fetch counter runs ahead of
+  Python route handlers, so a parked route is awaited with a bounded pump; (c) the reopen test
+  asks the NEW pane's detail route (the card still names the agent id); (d) the Node harness
+  wraps a non-200 answer as `{__http, body}` (the payload's own `status` is the subagent's).
+  One real defect surfaced by the first browser run and fixed: `render()` hid but did not empty
+  the steps/prompt of a closed sheet.
+- L8 (2027-01-01) — Verification (PN-23 sandbox, `./.venv/bin/python -m pytest` from
+  `hosts/herdr/brain`): `node --test tests/js/` → 1641 pass, 0 fail;
+  `pytest tests/test_history_view.py tests/test_server.py -k "history_view or stamp"` → 29 passed;
+  Playwright quartet in its own process (`test_subagent_sheet.py test_toolcards.py
+  test_history_view.py test_karaoke_harness.py`) → 47 passed in 80.58 s; full Unit/API
+  (`--ignore=tests/browser --ignore=tests/e2e --ignore=tests/test_mux_tmux_live.py
+  --ignore=tests/test_mux_zellij_live.py`, stdout to `$SANDBOX/unit.log`) → 7784 passed, 2
+  skipped, 0 failed, exit 0. `uvx ruff`: my Python test files clean; `history_view.py` and
+  `test_karaoke_harness.py` carry exactly the pre-existing base findings (20 and 1). Baseline
+  reference: 7758 passed before this branch (+26 = 7784). `verifier: pending` — reported to the
+  lead for the independent read-only verification.
