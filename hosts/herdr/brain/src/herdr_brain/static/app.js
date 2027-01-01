@@ -1786,6 +1786,10 @@
       lastKeysTarget = keysTarget;
       setKeysHint(KEYS_HINT_DEFAULT);
     }
+    /* P132-20: staged keys belong to ONE pane's dialog — a target change
+     * (another pane, or the pad going away) drops them and disarms the
+     * send, so a sequence never crosses panes. A repeat paints nothing. */
+    if (keysQueueUI) keysQueueUI.setTarget(keysTarget);
     if (keysTarget) replyKeys.setAttribute("data-pane", keysTarget);
     else replyKeys.removeAttribute("data-pane");
     replyKeys.classList.toggle("hidden", !keysTarget);
@@ -2838,8 +2842,82 @@
     keysPad.addEventListener("click", function (event) {
       var node = event.target;
       var button = node && node.closest ? node.closest("button[data-key]") : null;
-      if (button) sendKey(button);
+      if (!button) return;
+      /* P132-20: in staging mode the tap adds a chip instead of leaving. */
+      if (keysQueueUI && keysQueueUI.staging()) keysQueueUI.stage(button.getAttribute("data-key"));
+      else sendKey(button);
     });  }
+
+  /* ---- key-sequence staging (P132-20) ----
+   * window.KeysQueue turns the pad into a stager behind its «Secuencia»
+   * toggle: each tap adds a chip and «Enviar secuencia» posts the WHOLE
+   * list in ONE POST /pane/keys — the same route, allowlist and
+   * 1..MAX_SEND_KEYS contract the direct tap above rides (nothing
+   * widens), so the echo repaints exactly like after a direct tap. The
+   * direct path stays the default and is untouched. A sequence holding a
+   * line-killing chord (ctrl+u, ctrl+k) arms the send through the Stop
+   * button's own two-tap machine (first tap arms, the second sends; any
+   * edit, clear, pane switch or the timeout disarms) — the strip owns
+   * WHEN a send leaves; this wiring owns the request itself: the device
+   * auth, the honest failure toast (chips kept, nothing lost) and the
+   * refreshState() repaint. Created only when the module and its markup
+   * are both here: without either the pad is simply the direct pad. */
+  var keysQueueUI = window.KeysQueue && $("keys-queue")
+    ? window.KeysQueue.createKeysQueue({
+      doc: document,
+      strip: $("keys-queue"),
+      toggle: $("keys-queue-toggle"),
+      count: $("keys-queue-count"),
+      clearBtn: $("keys-queue-clear"),
+      sendBtn: $("keys-queue-send"),
+      chipsBox: $("keys-queue-chips"),
+      extraBox: $("keys-queue-extra"),
+      pad: keysPad,
+      t: t,
+      toast: function (text, durationMs) { showToast(text, durationMs); },
+      getPane: function () { return replyKeys.getAttribute("data-pane"); },
+      setBusy: function (busy) {
+        keysBusy = busy;
+        setKeysPadBusy(busy);
+      },
+      send: function (keys, paneId, done) {
+        fetch("/pane/keys", withDeviceAuth({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pane_id: paneId, keys: keys })
+        }))
+          .then(function (resp) {
+            if (resp.ok) return { ok: true, status: resp.status };
+            setKeysHint(KEYS_HINT_DEFAULT);
+            maybeOfferPairing(resp);
+            return resp.json().then(
+              function (body) { return body && body.detail; },
+              function () { return null; }
+            ).then(function (detail) {
+              /* S4: a 422 is a brain with another cap or allowlist — the
+               * server's own line, said out loud; the chips stay to fix. */
+              showToast(t(resp.status === 422 ? "keys.seq_refused" : "keys.seq_fail", {
+                detail: typeof detail === "string" ? detail : "error " + resp.status
+              }), 6000);
+              return { ok: false, status: resp.status };
+            });
+          })
+          .catch(function () {
+            setKeysHint(KEYS_HINT_DEFAULT);
+            showToast(t("keys.seq_fail_offline"), 6000);
+            return { ok: false, status: 0 };
+          })
+          .then(done);
+      },
+      onSent: function (count) {
+        /* The direct tap's own shape: acknowledge BEFORE the re-read,
+         * then refresh now — the dialog usually closes or advances here
+         * — instead of waiting a whole 5s poll beat for the echo. */
+        setKeysHint(t("keys.seq_sent", { n: count }));
+        refreshState();
+      }
+    })
+    : null;
 
   permissionOnce.addEventListener("click", function () { sendPermission("once"); });
   permissionAlways.addEventListener("click", function () { sendPermission("always"); });

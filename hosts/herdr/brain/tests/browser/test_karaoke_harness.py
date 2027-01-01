@@ -232,7 +232,11 @@ EXPECTED_DIGESTS = {
     # P132-13: "/" re-pinned for the multiline composer — the <textarea
     # rows="1"> box, the expanded-layer markup + stylesheet, the ⤢ trigger
     # in #sent-bar and the /composer-expanded.js script tag (still 9).
-    "/": "aa22a916ef65eeb24643cb7bae53042966e9c7ce496f26198b8f0ca85e67928c",
+    # P132-20: "/" re-pinned for the key-sequence staging strip — the
+    # #keys-queue block + stylesheet (44px chips, destructive tint, armed
+    # send, cockpit-fullscreen hide) and the /keys-queue.js script tag
+    # right after /hold-queue.js.
+    "/": "a9417c308f6213e22ac420de115c79281f8b1569b97070eba3328356231a4e86",
 
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
@@ -327,7 +331,11 @@ EXPECTED_DIGESTS = {
     # P132-13: re-pinned for the multiline composer (autogrow, Enter
     # semantics, per-pane drafts, the ComposerExpanded layer and the shared
     # Escape chain).
-    "/app.js": "52a7e91e7dadc69be53763e2a90ee7e3cffe5717b0e67ed0885115b901111827",
+    # P132-20: re-pinned for the key-sequence staging strip — the pad's
+    # click branches on staging before the untouched sendKey, the
+    # createKeysQueue wiring with the setTarget seam in renderPending and
+    # the send / onSent seams (ONE POST /pane/keys, refreshState repaint).
+    "/app.js": "719d2c37365c7bc7f79bb7c9a8953d4f01c534ac8332f98436f8b67d24d0c89b",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -433,9 +441,11 @@ EXPECTED_DIGESTS = {
     # labels, running / finished / stale badges, list and error states).
     # P132-13: both re-pinned for the reply.expand / reply.collapse /
     # reply.expanded_* keys of the expanded composer.
-    "/i18n/en.js": "cfb40f617bcb3d6ab1d950a1064bd9ce5de17e6eb5a744d6bc20d22b79de1fd4",
+    # P132-20: both re-pinned for the keys.seq_* / keys.ctrl_* /
+    # keys.remove_chip keys of the key-sequence staging strip.
+    "/i18n/en.js": "7b1ecc5a0ba097e88870a0fd4ec5730b90f3d80894926c42c6a6cddd2a50f768",
 
-    "/i18n/es.js": "388340fc218a48275ec3f034eec114a32d44b32053797905bec50fe8cd1c1188",
+    "/i18n/es.js": "7cf1bb1d27a5b48f5cc512cae5868533ff4c11bd4ceda931fc1425ca25883725",
 
 
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
@@ -548,6 +558,15 @@ EXPECTED_DIGESTS = {
     # clearHoldQueue seam on the pairing purge + self-revoke, the hold.*
     # keys). sw.js gained the SHELL_ASSETS entry but is not served here.
     "/hold-queue.js": "8099b825821ee967a6607a31c1d15b9ca250b8a7a821e4375fada56372de1d54",
+    # P132-20 KeysQueue: the key-sequence staging strip over the pane-keys
+    # allowlist (Secuencia toggle, text-node chips, «Enviar secuencia» = ONE
+    # POST /pane/keys, destructive tint + the Stop button's arming for
+    # ctrl+u / ctrl+k, client cap at MAX_SEND_KEYS). "/", /app.js and both
+    # i18n re-pinned in place (the #keys-queue block + stylesheet, the
+    # createKeysQueue wiring with the setTarget seam on the keys target,
+    # the keys.seq_* / keys.ctrl_* keys). sw.js gained the SHELL_ASSETS
+    # entry but is not served here.
+    "/keys-queue.js": "c44a1d14154c2bf0470f9eb2dfb1f2e85d954457d17234658fedb8d2795d1d94",
 }
 
 

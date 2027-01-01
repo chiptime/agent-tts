@@ -121,6 +121,7 @@ function rig(options = {}) {
       clearTimeout: () => {},
     },
   });
+  if (pane) ui.setTarget(pane);  // renderPending hands the keys target at boot
   return {
     ui, doc, strip, toggle, count, clearBtn, sendBtn, chipsBox, extraBox, pad, padButtons,
     sends, toasts, busy, sent, timers, clock,
@@ -135,8 +136,9 @@ function rig(options = {}) {
 
 test("the constants are the server's exact allowlist, cap and nothing more", () => {
   const herdr = readUp("src/herdr_brain/herdr.py");
-  const tuple = herdr.match(/SEND_KEY_ALLOWLIST = \(([\s\S]*?)\);/)[1];
+  const tuple = herdr.match(/SEND_KEY_ALLOWLIST = \(([\s\S]*?)\n\)/)[1];
   const server = [...tuple.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(server.length, 19, "the dialog allowlist alone — never PRESET_KEYS");
   assert.deepEqual([...KeysQueue.ALLOWLIST], server, "ALLOWLIST mirrors SEND_KEY_ALLOWLIST");
   assert.equal(KeysQueue.MAX_KEYS, Number(herdr.match(/MAX_SEND_KEYS = (\d+)/)[1]));
   assert.equal(KeysQueue.MAX_KEYS, 8);
@@ -434,9 +436,12 @@ test("S3: the arm expires — a tap outside the window re-arms, a stale arm neve
   /* The repaint timer has not fired yet; the tap still cannot fire. */
   assert.deepEqual(r.ui.send(), { ok: false, reason: "armed" });
   assert.deepEqual(r.sends, []);
-  /* The timeout's repaint restores the idle label. */
+  /* The LIVE arm's expiry repaint (the first arm's timer was cleared when
+   * the second armed — the fake timers keep the callback callable)
+   * restores the idle label. */
   assert.equal(r.timers.length, 2);
-  r.timers[0].fn();
+  r.timers[1].fn();
+  assert.equal(r.ui.isArmed(), false);
   assert.equal(r.sendBtn.classList.contains("armed"), false);
   assert.equal(r.sendBtn.textContent, t("keys.seq_send"));
 });
@@ -495,7 +500,7 @@ test("the module never parses HTML and never fetches by itself", () => {
   assert.match(src, /textContent/);
   /* The arming is the Stop button's machine, reused — never re-implemented. */
   assert.match(src, /createStopArming/);
-  assert.doesNotMatch(src, /pane\/keys/, "the POST lives in app.js, not in the module");
+  assert.doesNotMatch(src, /["']\/pane\/keys["']/, "the POST lives in app.js, not in the module");
 });
 
 test("the script sits right after /hold-queue.js and before /zoom.js (adjacency pins intact)", () => {

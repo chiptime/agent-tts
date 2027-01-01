@@ -1490,6 +1490,73 @@
       color: var(--text);
     }
     .pane-keys button:disabled { opacity: 0.55; }
+    /* P132-20: the key-sequence staging strip (keys-queue.js). A
+     * subsection of the keys area, not a card. Behind its «Secuencia»
+     * toggle each pad tap adds a chip (a tap on the chip drops it),
+     * «Limpiar» empties and «Enviar secuencia» posts the WHOLE list in ONE
+     * request over the same allowlist. Chips and controls are >=44px
+     * targets; a chip holding a line-killing chord (ctrl+u, ctrl+k) wears
+     * the destructive tint and its send arms like the Stop button. */
+    .keys-queue {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .keys-queue .kq-head {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .keys-queue button {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 6px 10px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .keys-queue button:disabled { opacity: 0.55; }
+    .keys-queue .kq-toggle[aria-pressed="true"] {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .keys-queue .kq-count {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      font-size: var(--fs-sm);
+      color: var(--muted);
+    }
+    .keys-queue.kq-full .kq-count {
+      color: var(--warn);
+      font-weight: 700;
+    }
+    .keys-queue .kq-send { border-color: var(--accent); }
+    .keys-queue .kq-chip.kq-destructive,
+    .keys-queue .kq-extra .kq-destructive,
+    .keys-queue .kq-send.kq-destructive {
+      color: var(--danger);
+      border-color: var(--danger);
+    }
+    /* Armed wins over the tint: the second tap is the one that sends. */
+    .keys-queue .kq-send.armed {
+      background: #7a2828;
+      border-color: #b91c1c;
+      color: #fecaca;
+      font-weight: 800;
+    }
+    .keys-queue .kq-chips,
+    .keys-queue .kq-extra {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
     /* Recognized dialog options, above the pad: one native button per
      * option (dialogs.js builds the model, app.js paints it with
      * createElement/textContent only — a label is never markup). The
@@ -5847,6 +5914,7 @@
     body.cockpit-fullscreen #pane-reply,
     body.cockpit-fullscreen #pane-receipt,
     body.cockpit-fullscreen #pane-keys,
+    body.cockpit-fullscreen #keys-queue,
     body.cockpit-fullscreen #pane-permission,
     body.cockpit-fullscreen #hook-permission,
     body.cockpit-fullscreen #state-pill {
@@ -7380,6 +7448,24 @@
         <button type="button" data-key="9" aria-label="Nueve" data-i18n-aria-label="keys.d9">9</button>
         <button type="button" data-key="0" aria-label="Cero" data-i18n-aria-label="keys.d0">0</button>
       </div>
+      <!-- P132-20: the key-sequence staging strip (keys-queue.js). Toggling
+           «Secuencia» turns the pad into a stager: each tap adds a chip (a
+           tap on the chip drops it), «Limpiar» empties and «Enviar
+           secuencia» posts the WHOLE list in ONE request over the existing
+           allowlist (zero allowlist change). ctrl+u / ctrl+k are in the
+           allowlist but not on the pad: offered here, staging only, tinted
+           destructive and sent only through the two-tap arming. Every label
+           is a text node; every control is a >=44px target. -->
+      <div id="keys-queue" class="keys-queue" role="group" aria-label="Secuencia de teclas" data-i18n-aria-label="keys.seq_aria">
+        <div class="kq-head">
+          <button id="keys-queue-toggle" type="button" class="kq-toggle" aria-pressed="false" aria-controls="keys-queue-chips" title="Preparar una secuencia de teclas antes de enviarla" data-i18n-title="keys.seq_mode_title" data-i18n="keys.seq_mode">Secuencia</button>
+          <span id="keys-queue-count" class="kq-count hidden" aria-live="polite"></span>
+          <button id="keys-queue-clear" type="button" class="kq-clear hidden" data-i18n="keys.seq_clear">Limpiar</button>
+          <button id="keys-queue-send" type="button" class="kq-send hidden" data-i18n="keys.seq_send">Enviar secuencia</button>
+        </div>
+        <div id="keys-queue-chips" class="kq-chips"></div>
+        <div id="keys-queue-extra" class="kq-extra hidden"></div>
+      </div>
       <pre id="pane-keys-dialog" class="pane-keys-dialog hidden" aria-label="Diálogo del agente" data-i18n-aria-label="keys.dialog_aria"></pre>
     </div>
     <div id="pane-permission" class="hidden">
@@ -8186,6 +8272,7 @@
     <script src="/composer-expanded.js"></script>
     <script src="/at-complete.js"></script>
     <script src="/hold-queue.js"></script>
+    <script src="/keys-queue.js"></script>
     <script src="/pins.js"></script>
     <script src="/pathlinks.js"></script>
     <script src="/toolcards.js"></script>

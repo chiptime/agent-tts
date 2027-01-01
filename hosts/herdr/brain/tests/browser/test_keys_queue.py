@@ -53,10 +53,10 @@ DOCK_CONFIG = {
 }
 
 
-def _view(pane=A, screen="PERMISSION FOR " + A):
+def _view(pane=A, screen=None):
     return {
         "status": {"active": True, "pane_id": pane, "agent_status": "blocked"},
-        "screen": screen,
+        "screen": "PERMISSION FOR " + pane if screen is None else screen,
         "transcript": None,
         "pending": {"detected": True, "kind": "permission", "excerpt": pane},
     }
@@ -116,7 +116,7 @@ def test_the_strip_mirrors_the_server_allowlist_and_cap_exactly(karaoke_app):
     assert page.evaluate("() => typeof window.KeysQueue.createKeysQueue") == "function"
     assert page.evaluate("() => window.KeysQueue.MAX_KEYS") == MAX_SEND_KEYS == 8
     assert page.evaluate("() => window.KeysQueue.ALLOWLIST") == list(SEND_KEY_ALLOWLIST)
-    assert page.evaluate("() => window.KeysQueue.DESTRUCTIVE_KEYS") <= set(SEND_KEY_ALLOWLIST)
+    assert set(page.evaluate("() => window.KeysQueue.DESTRUCTIVE_KEYS")) <= set(SEND_KEY_ALLOWLIST)
     # The pad keeps exactly its 17 direct buttons; the strip offers ONLY
     # the allowlist keys the pad lacks (nothing the server would bounce).
     assert page.locator("#pane-keys button").evaluate_all("bs => bs.map(b => b.dataset.key)") == PAD_KEYS
@@ -140,7 +140,8 @@ def test_s1_direct_mode_is_the_default_and_still_sends_one_key_per_tap(karaoke_a
     _tap(page, "enter")
 
     expect(page.locator('#pane-keys [data-key="enter"]')).to_be_disabled()
-    assert _posts(harness) == [{"pane_id": A, "keys": ["enter"]}]
+    assert len(held) == 1
+    assert held[0].request.post_data_json == {"pane_id": A, "keys": ["enter"]}
     assert _chips(page).count() == 0
     held[0].fulfill(json={"ok": True, "pane_id": A})
     expect(page.locator('#pane-keys [data-key="enter"]')).to_be_enabled()
@@ -259,11 +260,11 @@ def test_s2_enviar_secuencia_posts_the_whole_list_once_and_repaints_the_dialog_e
     assert repainted.value.ok
     # S2: the strip cleared and the dialog echo repainted cleanly — the
     # new text, once, no stale line, no armed state left behind.
-    assert _chips(page).count() == 0
+    expect(_chips(page)).to_have_count(0)
     expect(page.locator("#keys-queue-count")).to_have_text("Secuencia 0/8")
     expect(_send(page)).to_be_disabled()
     expect(page.locator("#pane-keys-dialog")).to_have_text("PERMISSION FOR w1:p2\n[done] thanks")
-    expect(page.locator("#pane-keys-dialog .dlg").count()) == 0
+    assert page.locator("#pane-keys-dialog .dlg").count() == 0
     expect(page.locator("#pane-keys-hint")).to_have_text("Secuencia enviada (2) · esperando al agente…")
     expect(page.locator('#pane-keys [data-key="enter"]')).to_be_enabled()
     _send(page).dispatch_event("click")
@@ -328,7 +329,7 @@ def test_s3_a_ctrl_u_chip_is_tinted_destructive_and_arms_the_send(karaoke_app):
 
     expect(page.locator("#toast")).to_be_hidden()
     assert sends == [{"pane_id": A, "keys": ["ctrl+u", "enter"]}]
-    assert _chips(page).count() == 0
+    expect(_chips(page)).to_have_count(0)
     expect(_send(page)).not_to_have_class(re.compile(r"\barmed\b"))
 
 
@@ -371,8 +372,9 @@ def test_s3_an_edit_a_clear_or_a_pane_switch_disarms(karaoke_app):
     page.locator("#pane-picker").click()
     page.locator(f'.conv-row[data-pane="{B}"]').click()
     expect(page.locator("#pane-picker-label")).to_have_text(B, timeout=7000)
-    expect(page.locator("#mirror-screen")).to_contain_text("PERMISSION FOR " + B)
-    assert _chips(page).count() == 0
+    expect(page.locator("#pane-reply-keys")).to_have_attribute("data-pane", B)
+    expect(page.locator("#pane-keys-dialog")).to_contain_text("PERMISSION FOR " + B)
+    expect(_chips(page)).to_have_count(0)
     expect(_send(page)).not_to_have_class(re.compile(r"\barmed\b"))
     expect(_send(page)).to_be_disabled()
     # Staging mode itself is the operator's choice and stays on.
@@ -461,7 +463,8 @@ def test_switching_the_active_pane_clears_the_staged_keys(karaoke_app):
     page.locator(f'.conv-row[data-pane="{B}"]').click()
 
     expect(page.locator("#pane-reply-keys")).to_have_attribute("data-pane", B)
-    assert _chips(page).count() == 0
+    expect(page.locator("#pane-keys-dialog")).to_contain_text("PERMISSION FOR " + B)
+    expect(_chips(page)).to_have_count(0)
     expect(page.locator("#keys-queue-count")).to_have_text("Secuencia 0/8")
     expect(_send(page)).to_be_disabled()
     assert sends == [], "no cross-pane send"
