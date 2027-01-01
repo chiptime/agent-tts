@@ -58,9 +58,10 @@ opens the sheet on the pane's subagent LIST and the operator picks one — the b
 
 - T1 — S1..S4 · route: inline · task doc + RED tests (`tests/js/subagents.test.js`,
   `tests/browser/test_subagent_sheet.py`, `tests/test_history_view.py`) · status: done (RED
-  observed, see L4) · commit: C1 (this commit).
+  observed, see L4) · commit: 421525e7.
 - T2 — S1 · route: inline · `history_view.py` additive `agent_id` pass-through (validated shape,
-  tool parts only) + Python test GREEN · Risk: none (adds an optional field) · status: pending.
+  tool parts only) + Python test GREEN · Risk: none (adds an optional field) · status: done ·
+  commit: C2 (this commit).
 - T3 — S1..S4 · route: inline · `static/subagents.js` (pure controller + sheet), cockpit wiring
   (`decorate` in `buildHistoryTurn`, delegated tap, `historyPaneChanged` hook), `index.html`
   markup + CSS, `i18n/{es,en}.js` · Risk: none · status: pending.
@@ -103,3 +104,11 @@ reason (no parallel independent units; context backstop not reached) — written
   before it pass on the base). The served-part gate was tightened after writing the tests: a raw
   `kind:"task"` is not a schema kind (it degrades to `text`), so only `tool` parts may carry
   `agent_id` — the spec text above says "tool/task"; the test documents the real rule.
+- L5 (2027-01-01) — T2 GREEN: `_parts_payload` serves `agent_id` only on a `tool` part and only
+  when `subagents.is_valid_agent_id` accepts it (one validator for paths and cards).
+  `pytest tests/test_history_view.py tests/test_turn_parts.py tests/test_history_page.py
+  tests/test_subagents.py` → 141 passed; `tests/test_subagent_routes.py tests/test_server.py -k
+  "subagent or history_view or stamp"` → 47 passed. `uvx ruff` on `history_view.py` reports the
+  same 20 pre-existing findings as the base (none added). Differential: the 21 non-pass-through
+  cases of `tests/test_history_view.py` passed on the untouched base too (L4), so no existing
+  served shape changed.

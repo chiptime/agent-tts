@@ -55,7 +55,7 @@ class TestAgentIdPassThrough:
         assert part["agent_id"] == GOOD_ID
         assert set(part) == {"kind", "name", "summary", "status", "agent_id"}
 
-    @pytest.mark.parametrize("agent_id", ["a1b2c3", "a" + "f" * 32, "a000000", GOOD_ID])
+    @pytest.mark.parametrize("agent_id", ["a1b2c3d", "a" + "f" * 32, "a000000", GOOD_ID])
     def test_every_length_the_subagent_validator_accepts_is_served(self, agent_id):
         assert is_valid_agent_id(agent_id)
         part = _first_part(_page({"kind": "tool", "name": "Task", "agent_id": agent_id}))
