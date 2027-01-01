@@ -53,6 +53,7 @@ PWA_STATIC_NAMES = (
     "composer-expanded.js",  # P132-13: fullscreen expanded composer layer (moves the one draft node)
     "at-complete.js",  # P132-16: composer «@» path autocomplete (body-level listbox, injected read)
     "hold-queue.js",  # P132-19: local held composer queue (sessionStorage store + text-node strip)
+    "keys-queue.js",  # P132-20: key-sequence staging strip over the pane-keys allowlist (text-node chips)
 )
 
 
