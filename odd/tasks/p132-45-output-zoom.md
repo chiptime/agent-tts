@@ -71,6 +71,8 @@ In-scope technical decisions (the dossier authorizes resolving these in this tab
 - D6: a stale `history.state.outputZoom` (reload with the overlay open) is reused with `replaceState`
   instead of pushing a second entry.
 - D7: `user-select: none` on the zoom box — pinch/double-tap must not pop text-selection handles.
+- D8: every open starts at `100 %` (the Reset control reads `100 %`, the toolbar is the entry, and Collie's
+  route-level view mounts fresh); the scale is not persisted across opens.
 
 Assumptions (marked as such): (a) "todos `>= 44px` en `390x844`" covers the five header controls and the
 entry button; the `role="status"` scale readout is text (measured with the same 44 px floor for layout
@@ -81,13 +83,14 @@ already uses) and drive the real non-passive touch listeners a phone hits.
 ## Tasks
 
 - T1 — S1..S5 · route: inline · task doc + RED tests (`tests/js/output-zoom.test.js`,
-  `tests/browser/test_output_zoom.py`) · status: in progress.
+  `tests/browser/test_output_zoom.py`) · status: done — commit `fd1de563` (RED observed, L4).
 - T2 — S1, S2, S5 · route: inline · `static/zoom.js` + `cockpit.js` wiring + `index.html` markup/CSS +
-  `i18n/{es,en}.js` · status: pending.
+  `i18n/{es,en}.js` · status: done — commit `95029a9f` (GREEN, L5–L7).
 - T3 — registration · route: inline · `index.html` script tag, `sw.js` `SHELL_ASSETS`, `pwa_static.py`,
-  `server.py` `_VERSIONED_REFS` (+1 line), `EXPECTED_DIGESTS` re-pin · status: pending.
+  `server.py` `_VERSIONED_REFS` (+1 line), `EXPECTED_DIGESTS` re-pin · status: done — commit `95029a9f`.
 - T4 — S1..S5 · route: inline · verification (`node --test tests/js/`, `test_server.py -k stamp`, isolated
-  Playwright `test_output_zoom.py test_terminal_find.py test_karaoke_harness.py`) + close-out · status: pending.
+  Playwright `test_output_zoom.py test_terminal_find.py test_karaoke_harness.py`) + close-out · status:
+  done — evidence L7–L9; independent verifier NOT run here (fleet rule) → `verifier: pending`.
 
 ## Log
 
@@ -104,8 +107,60 @@ already uses) and drive the real non-passive touch listeners a phone hits.
   export is the single-line `var api = { … };` at `cockpit.js:2937`. The browser harness
   (`tests/browser/conftest.py`, not editable) serves `pwa_static.PWA_STATIC_NAMES`, records every
   `window.fetch` path in `__karaokeHarness.fetchCalls`, fails on undeclared traffic and creates contexts
-  without touch. Decisions D1–D7 taken (above).
+  without touch. Decisions D1–D7 taken (above); D8 was added during implementation.
 - L3 Route: inline for every task. No Writer trigger holds: the module, its wiring, registration and
   digests are one coupled behavior with shared files (one `index.html` stylesheet, one digest map), not
   independent units, and the parent context is fresh (far below the ~150k backstop). No independent
   verifier is spawned from this tab (fleet rule: the lead dispatches it) — reported as `verifier: pending`.
+- L4 Platform probe + RED (before any implementation): with `touch-action: pan-x pan-y` a two-finger CDP
+  pinch reaches the page as cancelable `touchmove` events (two `touchstart`, six `touchmove`, two
+  `touchend`, no `touchcancel`, `visualViewport.scale` unchanged) — so S1's JS pinch and S4's verbatim
+  `touch-action` are compatible, and the browser tests drive real touch events instead of synthetic
+  `dispatchEvent`s. RED observed on the base: `node --test tests/js/output-zoom.test.js` → `Cannot find
+  module '…/static/zoom.js'`; `pytest tests/browser/test_output_zoom.py -x` → `TimeoutError … waiting for
+  locator("#terminal-zoom-btn")` (1 failed).
+- L5 First GREEN run of the browser suite: 10 passed, 3 failed. One was a REAL defect caught by the S5
+  scenario: inside `createOutputZoom` the controller method `function paint(runs)` shared its name with
+  the injected painter (`var paint = deps.paint`), so the hoisted binding handed `paintRunsInto` back as
+  the controller's `paint` — `refreshMirror`'s `outputZoom.paint(runs)` then ran the painter with the
+  wrong arguments and the open overlay never repainted (the mirror did). Fixed by naming the injected
+  painter `paintRuns` (`zoom.js`); the export stays `paint`. The other two were test-design slips (L6).
+- L6 Test-design corrections (no spec changed): `anchoredScroll` dropped its unused `previousExtent`
+  parameter and two expectations were recomputed by hand ((300 + 100) × 2 − 100 = 700 → clamped to the
+  780 − 390 range = 390; (120 + 0) × 0.5 − 0 = 60 → clamped to 400 − 390 = 10); Playwright's numpad key
+  names are `NumpadAdd` / `NumpadSubtract`; `_open_terminal` takes the expected mirror text so the
+  hostile-run scenario can reuse it.
+- L7 Verification after `95029a9f` (every command inside the PN-23 sandbox, logs under
+  `/tmp/opencode/p132-45/`): `node --test tests/js/` → 1662 pass, 0 fail; `./.venv/bin/python -m pytest
+  tests/test_server.py -k stamp` → 3 passed; `pytest tests/browser/test_output_zoom.py
+  tests/browser/test_terminal_find.py tests/browser/test_karaoke_harness.py` → 32 passed in 47 s;
+  related terminal / shell suites in a second process (`test_mirror_view.py test_pn05_touch_targets.py
+  test_cockpit_split.py test_subagent_sheet.py test_pwa_shell.py test_sw_offline.py`) → 40 passed; full
+  Unit/API suite (`tests/ --ignore=browser --ignore=e2e --ignore=mux_*_live`) → 7784 passed, 2 skipped,
+  0 failed in 332 s. Per S#: S1 pinch ×2 → scale 2.000, wrapper = natural × scale (±3 px), midpoint
+  anchored on both axes, 80 visual lines before and after, clamped at exactly 4.0 / 0.5, tail kept; S2
+  double-tap → 250 % anchored at the tap, back to 100 %, a slow pair and a single tap never zoom; S3
+  `history.state == {outputZoom: true}` → `go_back()` hides the overlay on the same app URL, Close and
+  Escape pop exactly that entry, a reload-stale entry is reused (`history.length` unchanged); S4
+  computed `overscroll-behavior: contain` + `touch-action: pan-x pan-y`, wheel at the scroll edge leaves
+  `scrollingElement` at 0/0; S5 live repaint follows the tail, does not yank a scrolled-up view, resumes
+  at the tail, zero `/pane/keys` / `/pane/reply` fetches, zero POSTs, `blocked_requests == []`, a
+  `<img src=x onerror=…>` run stays literal text. Entry button + five header controls ≥ 44 × 44 at
+  390 × 844; overlay rect `0,0,390,844` with `position: fixed`.
+- L8 Differential (existing behavior sharing the changed code): the base commit `5dd33c8d` extracted to a
+  `mktemp -d` scratch copy → `test_mirror_view.py` + `test_terminal_find.py` 15 passed, and
+  `terminal-find` / `pn22-modules` / `attachments` / `static-css-pins` / `sw-cache` JS suites 81 pass —
+  the same results as on the change, so `refreshMirror`'s existing behavior and the shell pins are
+  unchanged.
+- L9 Native review preflight (read-only): `gentle-ai review mode status` → receipt-driven development
+  `off` (decided by `clone_local`), so no review transaction is started; `gentle-ai review assess …
+  --base-ref 5dd33c8d --committed-only --json` (informational) → `risk: medium`, `review_due: false`,
+  `review_due_reason: under_budget`.
+- L10 Delivery count: forecast ~1,100 authored lines, actual `5dd33c8d..HEAD` = 1459 insertions + 6
+  deletions across two work-unit commits (`fd1de563` doc + RED tests, `95029a9f` implementation,
+  registration, digests and GREEN). The implementation unit exceeds the ~400-line planning heuristic
+  because module, wiring, registration and digests are one behavior (a half-registered `zoom.js` fails
+  `test_karaoke_harness.py`); the bulk of the count is the two test files.
+- L11 Next step: the lead dispatches the independent verifier over `5dd33c8d..95029a9f` (Risk: item 3 —
+  `refreshMirror` shared by the terminal mirror / split cockpit / FindBar and the read-only contract;
+  item 5 — `sw.js` `SHELL_ASSETS`). Integration, `ROADMAP.md`, push and PR stay with the lead/operator.
