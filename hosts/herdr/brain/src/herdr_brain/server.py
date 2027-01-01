@@ -643,6 +643,7 @@ _VERSIONED_REFS = (
     ('src="/karaoke.js"', 'src="/karaoke.js?v={v}"'),
     ('src="/speech.js"', 'src="/speech.js?v={v}"'),
     ('src="/tts-engine.js"', 'src="/tts-engine.js?v={v}"'),
+    ('src="/idle.js"', 'src="/idle.js?v={v}"'),
 
     ('href="/manifest.webmanifest"', 'href="/manifest.webmanifest?v={v}"'),
     ('href="/icon.svg"', 'href="/icon.svg?v={v}"'),

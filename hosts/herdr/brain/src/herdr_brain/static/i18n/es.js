@@ -1126,7 +1126,12 @@
     "paneActions.err_auth": "Empareja este dispositivo para ejecutar acciones.",
     "paneActions.err_network": "Sin conexión con el brain.",
     "paneActions.err_generic": "No se pudo completar la acción.",
-    "pathlinks.open": "Abrir {target} en Ficheros"
+    "pathlinks.open": "Abrir {target} en Ficheros",
+    /* P132-65: the idle pause cover (ADR 0007) — a polling pause, never
+     * access control, so the copy says "pausa" and nothing else. */
+    "idle.title": "En pausa — toca para continuar",
+    "idle.note": "Las actualizaciones automáticas están en pausa. El contenido de abajo sigue visible.",
+    "idle.resume": "Reanudar"
   };
 
   if (typeof module !== "undefined" && module.exports) {

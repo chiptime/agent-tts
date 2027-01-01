@@ -225,7 +225,7 @@ EXPECTED_DIGESTS = {
     # .hold-btn gate CSS, isDestructiveOption/createHoldButton in
     # dialogs.js, the dialog-card and hook-card wiring in app.js, the
     # hold.* strings in both i18n; still no new var(--panel-2) occurrence.
-    "/": "11627b04c85364ba78610eec736ea0e450e9670abe49c0f9ce9aee8954ad3dc2",
+    "/": "2c0435855f41a5967d615697c1c48934fed41f0e7a398f9fbe89b58538a0129b",
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
     # because test_real_app_with_isolated_media checks every file on disk.
@@ -316,7 +316,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "0e2cc4b9706b8d822958daa3afaaaa2a45a8ebf2b660c007465fb3ca4826bedb",
+    "/app.js": "aeceb32c4acc6417ef1e2276ddb92fcbf53bcc504c394142eb03d1c6ee71fc87",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -410,8 +410,8 @@ EXPECTED_DIGESTS = {
     # approver's 1-of-3 challenge) in both i18n catalogs.
     # P132-27: files.diff_split / files.diff_split_title (the side-by-side
     # diff toggle) in both i18n catalogs.
-    "/i18n/en.js": "13123e9ce8e76e8001643d90dd72250bbeb3078f901601d9a51ffc1aa482414e",
-    "/i18n/es.js": "c6cb39589c873312d6743cb3cf3675bbb8b3424b97f948127a15f97e67899e41",
+    "/i18n/en.js": "eaf877a45c4e81b6a4d52e96c9b4703b5d9dba4990e7c4d480e0a1f0a0c9eb22",
+    "/i18n/es.js": "17308cbb2ea2af83776fdbfaea0f5ca38489bbc8387d4fb2357e80314b4bc48d",
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
     # buttons), the client-side quick filter (settings.filter_* keys)
@@ -466,6 +466,12 @@ EXPECTED_DIGESTS = {
     "/pane-actions.js": "cb88ae698e70f615fade0380f2a9bc86b010aa18916d57bf1e72806c1d899892",
     # P132-12: pure SVG Sparkline + on-demand 24h/alerts/fleet views in #load-box.
     "/sparkline.js": "7bcebac2f24fe3e9441230883359868829e96f23393d05ee983c7cbfcf72d4a7",
+    # P132-65 (ADR 0007): IdleLock polling-PAUSE state machine + the
+    # translucent #idle-cover and its idle.* keys. "/", /app.js and both
+    # i18n re-pinned in place (cover markup + CSS + script tag, the beat
+    # gate in refreshState, three keys per locale). sw.js gained the
+    # SHELL_ASSETS entry but is not served in this harness.
+    "/idle.js": "9ad855cfeca964ca5cbe6e123c7e9327ae81423204e7099c024014867b760d78",
 }
 
 
