@@ -1511,7 +1511,14 @@ env file through a `/bin/sh` wrapper in `ProgramArguments`: only the
 env file's PATH is baked in (`HERDR_BRAIN_ENV_FILE`), its values — the
 model key among them — never reach the plist. The installer keeps the
 env file at mode 600 and writes the plist at 0644. The repo never runs
-launchctl — the installer prints the bootstrap commands for you.
+launchctl — the installer prints the bootstrap commands for you. It
+warns when the env file has no `GLM_API_KEY` (by name, never the value)
+and refuses, before writing anything, a path or port that the plist
+cannot carry (`&`, `|`, `<`, `>`, `\`, control characters, or whitespace
+and shell metacharacters in the checkout path).
+
+Checks that need a real phone, two machines or a Mac are in
+[docs/external-validation.md](docs/external-validation.md).
 
 Open on the phone (note the port):
 

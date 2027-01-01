@@ -925,6 +925,125 @@ class TestLaunchdDeploy:
         assert proc.returncode == 0, proc.stderr
         assert "does not exist" in proc.stderr + proc.stdout
 
+    def _run_installer(self, root: Path, tmp_path: Path, **extra):
+        """Runs the real installer against a scratch HOME; returns the
+        completed process and the plist path it should have written."""
+        home = tmp_path / "home"
+        proc = subprocess.run(
+            ["bash", str(root / "deploy" / "install-launchd.sh")],
+            capture_output=True,
+            text=True,
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(home),
+                "XDG_STATE_HOME": str(tmp_path / "state"),
+                **extra,
+            },
+            timeout=30,
+        )
+        return proc, home / "Library" / "LaunchAgents" / "dev.herdr.brain.plist"
+
+    def test_the_model_key_reaches_the_process_the_installed_plist_starts(
+        self, tmp_path
+    ):
+        """EXT-3: installer output, not a hand render. The process gets only
+        the environment launchd would build from the plist, and the key
+        arrives from the operator's env file alone."""
+        root = self._scratch_install_root(tmp_path)
+        (root / ".venv" / "bin" / "python").write_text(
+            '#!/bin/sh\nprintf "%s|%s|%s" "$GLM_API_KEY" "$HERDR_BRAIN_PORT" "$*"\n'
+        )
+        env_file = tmp_path / "operator-env"
+        env_file.write_text("GLM_API_KEY=fake-key.for-test\n", encoding="utf-8")
+        proc, plist_path = self._run_installer(
+            root, tmp_path, HERDR_BRAIN_ENV_FILE=str(env_file)
+        )
+        assert proc.returncode == 0, proc.stderr
+        raw = plist_path.read_bytes()
+        plist = plistlib.loads(raw)
+        assert set(plist) <= LAUNCHD_DOCUMENTED_KEYS
+        assert all(
+            isinstance(value, str)
+            for value in plist["EnvironmentVariables"].values()
+        )
+        assert b"fake-key.for-test" not in raw
+        assert "fake-key.for-test" not in proc.stdout + proc.stderr
+        assert "GLM_API_KEY" not in proc.stderr  # nothing to warn about
+        started = subprocess.run(
+            plist["ProgramArguments"],
+            env=dict(plist["EnvironmentVariables"]),
+            cwd=plist["WorkingDirectory"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        assert started.stdout == "fake-key.for-test|8741|-m herdr_brain.server"
+
+    @pytest.mark.parametrize(
+        "content", ["HERDR_BRAIN_PORT=8741\n", "GLM_API_KEY=\n", "#GLM_API_KEY=x\n"]
+    )
+    def test_install_script_warns_when_the_env_file_has_no_model_key(
+        self, tmp_path, content
+    ):
+        root = self._scratch_install_root(tmp_path)
+        env_file = tmp_path / "operator-env"
+        env_file.write_text(content, encoding="utf-8")
+        proc, plist_path = self._run_installer(
+            root, tmp_path, HERDR_BRAIN_ENV_FILE=str(env_file)
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert "WARNING: no GLM_API_KEY" in proc.stderr
+        assert plist_path.is_file()  # a warning, as in deploy/install.sh
+
+    @pytest.mark.parametrize(
+        ("variable", "value"),
+        [
+            ("HERDR_TTS_HOME", "/opt/tts & more"),
+            ("HERDR_TTS_HOME", "/opt/a&b"),
+            ("HERDR_BIN", "/opt/a|b/herdr"),
+            ("HERDR_BIN", "/opt/<herdr>"),
+            ("HERDR_BRAIN_PORT", "87a41"),
+        ],
+    )
+    def test_install_script_refuses_values_the_plist_cannot_carry(
+        self, tmp_path, variable, value
+    ):
+        """`&`, `|` and `\\` are sed syntax, `<`/`&` are XML syntax and
+        whitespace splits the sh wrapper: each one used to produce a
+        silently wrong or unparseable plist."""
+        root = self._scratch_install_root(tmp_path)
+        env_file = tmp_path / "operator-env"
+        env_file.write_text("GLM_API_KEY=fake\n", encoding="utf-8")
+        env_file.chmod(0o644)
+        proc, plist_path = self._run_installer(
+            root, tmp_path, HERDR_BRAIN_ENV_FILE=str(env_file), **{variable: value}
+        )
+        assert proc.returncode == 1
+        assert "ERROR" in proc.stderr and value in proc.stderr
+        assert not plist_path.exists()
+        assert (env_file.stat().st_mode & 0o777) == 0o644  # nothing touched
+
+    def test_install_script_refuses_an_install_root_with_a_space(self, tmp_path):
+        root = self._scratch_install_root(tmp_path / "with space")
+        proc, plist_path = self._run_installer(root, tmp_path)
+        assert proc.returncode == 1
+        assert "INSTALL_DIR" in proc.stderr
+        assert not plist_path.exists()
+
+    def test_install_script_refuses_a_template_with_an_unknown_token(
+        self, tmp_path
+    ):
+        root = self._scratch_install_root(tmp_path)
+        template = root / "deploy" / "herdr-brain.plist.template"
+        template.write_text(
+            template.read_text().replace("@HERDR_BIN@", "@NOT_A_TOKEN@")
+        )
+        proc, plist_path = self._run_installer(root, tmp_path)
+        assert proc.returncode == 1
+        assert "@NOT_A_TOKEN@" in proc.stderr
+        assert not plist_path.exists()
+
     def test_install_script_is_bash_clean_and_never_runs_here(self):
         script = Path(__file__).resolve().parents[1] / "deploy" / "install-launchd.sh"
         result = subprocess.run(
