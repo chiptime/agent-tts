@@ -123,6 +123,16 @@
         diffComments.clearAll(sessionStorage_ || undefined);
       }
     };
+    /* P132-19 S6: the held composer queue quotes what the operator
+     * typed, so it dies with the credential too — same seam shape as the
+     * diff-comment baskets (resolved at call time; this module loads
+     * before hold-queue.js). */
+    var clearHoldQueue = options.clearHoldQueue || function (sessionStorage_) {
+      var holdQueue = global.HoldQueue;
+      if (holdQueue && typeof holdQueue.clearAll === "function") {
+        holdQueue.clearAll(sessionStorage_ || undefined);
+      }
+    };
     /* P132-58 seams. The browser owns the clock, the address bar and
      * the page lifecycle; the node suite injects fakes so the 2 s poll
      * and the countdown run on test time. Every default is
@@ -312,6 +322,8 @@
         try { storage.removeItem(TOKEN_KEY); } catch (err) { /* noop */ }
         /* P132-25 S5: every diff-comment basket goes with the token. */
         try { clearDiffComments(sessionStore); } catch (err) { failures++; }
+        /* P132-19 S6: every held composer row goes with it too. */
+        try { clearHoldQueue(sessionStore); } catch (err) { failures++; }
         if (sessionStore) {
           try { sessionStore.clear(); } catch (err) { failures++; }
         }
@@ -620,6 +632,8 @@
             try { storage.removeItem(TOKEN_KEY); } catch (err) { /* noop */ }
             /* P132-25 S5: the token died here too — the baskets go with it. */
             try { clearDiffComments(sessionStore); } catch (err) { /* noop */ }
+            /* P132-19 S6: the held rows go with it as well. */
+            try { clearHoldQueue(sessionStore); } catch (err) { /* noop */ }
             onRevoked();
           }
           render();

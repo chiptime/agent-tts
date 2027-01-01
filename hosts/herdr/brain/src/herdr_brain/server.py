@@ -636,6 +636,7 @@ _VERSIONED_REFS = (
     ('src="/diff-comments.js"', 'src="/diff-comments.js?v={v}"'),
     ('src="/composer-expanded.js"', 'src="/composer-expanded.js?v={v}"'),
     ('src="/at-complete.js"', 'src="/at-complete.js?v={v}"'),
+    ('src="/hold-queue.js"', 'src="/hold-queue.js?v={v}"'),
     # L55: every shell asset must carry the build stamp. A bare ref is
     # cached cache-first by sw.js under a stable URL, so a page still
     # controlled by the previous worker serves the OLD helper next to the

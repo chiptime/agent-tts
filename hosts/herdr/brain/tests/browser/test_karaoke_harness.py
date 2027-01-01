@@ -232,7 +232,7 @@ EXPECTED_DIGESTS = {
     # P132-13: "/" re-pinned for the multiline composer — the <textarea
     # rows="1"> box, the expanded-layer markup + stylesheet, the ⤢ trigger
     # in #sent-bar and the /composer-expanded.js script tag (still 9).
-    "/": "01ba742a23b8f8f723b816b6a78b0a215a7c3dae2bf8169dfc2362cb08f15793",
+    "/": "aa22a916ef65eeb24643cb7bae53042966e9c7ce496f26198b8f0ca85e67928c",
 
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
@@ -327,7 +327,7 @@ EXPECTED_DIGESTS = {
     # P132-13: re-pinned for the multiline composer (autogrow, Enter
     # semantics, per-pane drafts, the ComposerExpanded layer and the shared
     # Escape chain).
-    "/app.js": "42536492673ca3a67cdcecbd0376552f00030c2cf27d36cfcfa5bc2f870b93ba",
+    "/app.js": "52a7e91e7dadc69be53763e2a90ee7e3cffe5717b0e67ed0885115b901111827",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -433,9 +433,9 @@ EXPECTED_DIGESTS = {
     # labels, running / finished / stale badges, list and error states).
     # P132-13: both re-pinned for the reply.expand / reply.collapse /
     # reply.expanded_* keys of the expanded composer.
-    "/i18n/en.js": "9278fddad2f5e319c22386793502ff3c5e3ba1e3b5cf84aadc2580c8dfbf1613",
+    "/i18n/en.js": "cfb40f617bcb3d6ab1d950a1064bd9ce5de17e6eb5a744d6bc20d22b79de1fd4",
 
-    "/i18n/es.js": "b57ded1b7ad6eebbe3855fe0767c208f99711d84f3b56d07ac3d8445aa8daa23",
+    "/i18n/es.js": "388340fc218a48275ec3f034eec114a32d44b32053797905bec50fe8cd1c1188",
 
 
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
@@ -469,7 +469,7 @@ EXPECTED_DIGESTS = {
     # asker card with the poll secret in the x-brain-pair-poll header,
     # the ?r= approver card with the 56px code choices). Zero new boot
     # fetches: the approver view loads only when ?r= is present.
-    "/pairing.js": "22397a4157cd93ad305f40f1aa11e02479f8bf4a0022f538c88eb7647ab204ba",
+    "/pairing.js": "227ff141232d9f9468304129db3c767b772438ffca80795cfd161b1f98c1a27f",
     "/stream-uplink.js": "b6219ada4a8f5753cdd3608b6e5733eba477f0027c79811b00914c85230f2324",
     "/stream-worklet.js": "af0ce65c1775eac8babad1c6727c345b30c59906581edd4f07d70ac8d2b61eec",
     "/tts-engine.js": "9af61a2bf9d708c552206d57bcba0bf0b730c4722c014f3c9ab807d890bd0aba",
@@ -540,6 +540,14 @@ EXPECTED_DIGESTS = {
     # at.aria key). sw.js gained the SHELL_ASSETS entry but is not served
     # here.
     "/at-complete.js": "931a5242e0cc43b67ac809529615b14e7a3440f63eb60e57bdc36ed361797d3a",
+    # P132-19 HoldQueue: the composer's local held queue (Retener / Enviar
+    # ahora / Steer / Cancelar). "/", /app.js, /pairing.js and both i18n
+    # re-pinned in place (the #hold-strip block + stylesheet and the
+    # #pane-hold trigger, the createHoldQueue wiring with the heldSendSlot
+    # seam on the verified send and the renderPending pane/working sync, the
+    # clearHoldQueue seam on the pairing purge + self-revoke, the hold.*
+    # keys). sw.js gained the SHELL_ASSETS entry but is not served here.
+    "/hold-queue.js": "8099b825821ee967a6607a31c1d15b9ca250b8a7a821e4375fada56372de1d54",
 }
 
 

@@ -7161,6 +7161,74 @@
       border: 1px solid var(--line);
       border-radius: 10px;
     }
+    /* P132-19: the composer's held queue (hold-queue.js) — rows staged
+     * with «Retener» while the pane works, each with «Enviar ahora» /
+     * «Steer» / «Cancelar», at most 3 per pane. A full-width block of the
+     * wrapping composer above the input (hidden while empty, so the
+     * compact-zone budgets never move). Every control is a >=44px target;
+     * a row's text is only ever a text node, clamped to 3 lines. The
+     * Retener button rides #sent-bar, the strip that exists while the
+     * composer has the focus (the input row has no room for a third
+     * button while Stop shows). */
+    #hold-strip {
+      flex: 1 1 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    #hold-strip.hidden { display: none; }
+    #hold-strip .hold-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--accent);
+      border-radius: 10px;
+      background: var(--chip-bg);
+      color: var(--text);
+    }
+    #hold-strip .hold-row.hold-busy { opacity: 0.6; }
+    #hold-strip .hold-text {
+      font-size: var(--fs-sm);
+      line-height: 1.35;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      overflow: hidden;
+    }
+    #hold-strip .hold-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    #hold-strip .hold-actions button,
+    #hold-strip .hold-toggle {
+      min-height: 44px;
+      flex: 1 1 auto;
+      padding: 8px 10px;
+      font-size: var(--fs-sm);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    #hold-strip .hold-actions .hold-send { border-color: var(--accent); }
+    #hold-strip .hold-toggle {
+      width: 100%;
+      flex: 1 1 100%;
+    }
+    #sent-bar #pane-hold {
+      flex: 0 0 auto;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 0 10px;
+      font-size: var(--fs-sm);
+      font-weight: 600;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
   </style>
 </head>
 <body>
@@ -7202,17 +7270,27 @@
     <div id="cmd-palette-backdrop" class="hidden"></div>
     <div id="cmd-palette" class="hidden" role="listbox" data-i18n-aria-label="palette.aria"></div>
     <form id="pane-reply" class="hidden">
+      <!-- P132-19: the held composer queue (hold-queue.js). Rows staged with
+           «Retener» while the pane works, each with «Enviar ahora» / «Steer» /
+           «Cancelar», at most 3 per pane, persisted in sessionStorage. A
+           full-width row above the input; hidden while empty. Every label is
+           a text node (a held draft is data). -->
+      <div id="hold-strip" class="hidden" role="group" aria-label="Mensajes retenidos" data-i18n-aria-label="hold.aria"></div>
       <!-- P132-07: sent-line suggestion chips (sent.js). Hidden until the
            first focus reads the pane's log and there is a line to offer. -->
       <div id="sent-bar">
         <button id="sent-open" type="button" aria-haspopup="dialog" title="Líneas enviadas" aria-label="Líneas enviadas" data-i18n-title="sent.open_title" data-i18n-aria-label="sent.open_aria"><span aria-hidden="true">🕘</span></button>
         <button id="attach-camera" type="button" title="Adjuntar foto" aria-label="Adjuntar foto" data-i18n-title="attach.camera_title" data-i18n-aria-label="attach.camera_aria"><span aria-hidden="true">📷</span></button>
         <!-- P132-13: the expand trigger rides the same strip (a >=44px target
-           that exists while the composer has the focus): with Stop showing,
-           the 390px input row has no room for a third button. It opens
-           #composer-expanded below; the strip hides with it because the
-           shared draft node leaves the form (composer-expanded.js). -->
+            that exists while the composer has the focus): with Stop showing,
+            the 390px input row has no room for a third button. It opens
+            #composer-expanded below; the strip hides with it because the
+            shared draft node leaves the form (composer-expanded.js). -->
       <button id="reply-expand" type="button" aria-haspopup="dialog" aria-controls="composer-expanded" aria-expanded="false" title="Expandir el editor" aria-label="Expandir el editor" data-i18n-title="reply.expand" data-i18n-aria-label="reply.expand"><span aria-hidden="true">⤢</span></button>
+      <!-- P132-19: «Retener» — stage the draft in the held queue while the
+           pane is working (zero POSTs). Shown only then (app.js reads the
+           herd row); the same 44px target as its neighbours. -->
+      <button id="pane-hold" type="button" class="hidden" data-i18n="hold.retain">Retener</button>
       <div id="sent-chips" class="hidden" role="group" aria-label="Sugerencias de líneas enviadas" data-i18n-aria-label="sent.chips_aria"></div>
       </div>
       <!-- P132-15: attachment chips (attachments.js) and the visible refusal
@@ -8107,6 +8185,7 @@
     <script src="/diff-comments.js"></script>
     <script src="/composer-expanded.js"></script>
     <script src="/at-complete.js"></script>
+    <script src="/hold-queue.js"></script>
     <script src="/pins.js"></script>
     <script src="/pathlinks.js"></script>
     <script src="/toolcards.js"></script>

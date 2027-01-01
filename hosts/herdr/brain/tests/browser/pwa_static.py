@@ -52,6 +52,7 @@ PWA_STATIC_NAMES = (
     "diff-comments.js",  # P132-25: per-pane diff comment basket (sessionStorage) + quote formatting
     "composer-expanded.js",  # P132-13: fullscreen expanded composer layer (moves the one draft node)
     "at-complete.js",  # P132-16: composer «@» path autocomplete (body-level listbox, injected read)
+    "hold-queue.js",  # P132-19: local held composer queue (sessionStorage store + text-node strip)
 )
 
 
