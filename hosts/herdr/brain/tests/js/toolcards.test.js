@@ -121,6 +121,18 @@ class FakeEl {
     (this.listeners[type] || []).slice().forEach((fn) => fn(event));
     return event;
   }
+  /* The selectors reader.readableReplay / the tests use: [attr="value"], .class, tag. */
+  matches(selector) {
+    const attr = /^\[([\w-]+)="([^"]*)"\]$/.exec(selector);
+    if (attr) return this.getAttribute(attr[1]) === attr[2];
+    const cls = /^\.([\w-]+)$/.exec(selector);
+    if (cls) return this.classList.contains(cls[1]);
+    return this.tagName === String(selector).toUpperCase();
+  }
+  querySelectorAll(selector) {
+    return walk(this).filter((n) => n.nodeType === 1 && n.matches(selector));
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
 }
 
 const fakeDocument = () => ({
@@ -138,6 +150,8 @@ function walk(node) {
   })(node);
   return out;
 }
+
+const elements = (node) => walk(node).filter((n) => n.nodeType === 1);
 
 const byClass = (root, name) => walk(root).find((n) => n.nodeType === 1 && n.classList.contains(name)) || null;
 const text = (root, name) => {
@@ -347,7 +361,7 @@ test("security: part strings are data — HTML-looking input round-trips as text
   assert.equal(text(parts[0], "tcard-summary"), hostile);
   assert.equal(text(parts[0], "diff-add"), "+" + hostile);
   assert.equal(text(parts[1], "tcard-text"), hostile);
-  for (const node of walk(cards)) {
+  for (const node of elements(cards)) {
     assert.ok(["DIV", "SPAN", "BUTTON"].includes(node.tagName), `only plain containers, got ${node.tagName}`);
     for (const name of Object.keys(node.attrs)) {
       assert.ok(/^(class|id|type|aria-expanded|aria-controls|data-part-kind|data-tool-name|data-status|data-agent-id|hidden)$/.test(name), `unexpected attribute ${name}`);
@@ -357,7 +371,7 @@ test("security: part strings are data — HTML-looking input round-trips as text
 
 test("security: no card node carries data-sent-idx and the module never touches an HTML sink", () => {
   const { cards } = mount([EDIT, THINKING, { kind: "tool", name: "Task", agent_id: "a1", status: "running" }]);
-  for (const node of walk(cards)) assert.equal(node.getAttribute("data-sent-idx"), null);
+  for (const node of elements(cards)) assert.equal(node.getAttribute("data-sent-idx"), null);
   assert.equal(cards.getAttribute("data-sent-idx"), null);
   const src = read("toolcards.js");
   assert.ok(!/innerHTML/.test(src), "no innerHTML");
@@ -383,7 +397,7 @@ function historyRow(doc, withCards, expanded) {
   hturn.appendChild(htText);
   if (withCards) {
     const cards = ToolCards.renderCards([THINKING, EDIT, { kind: "text", text: TURNS_TEXT }], { document: doc, t });
-    if (expanded) for (const toggle of walk(cards)) if (toggle.classList.contains("tcard-toggle")) toggle.dispatch("click");
+    if (expanded) for (const toggle of elements(cards)) if (toggle.classList.contains("tcard-toggle")) toggle.dispatch("click");
     hturn.appendChild(cards);
   }
   const rc = doc.createElement("div");
@@ -445,7 +459,7 @@ test("wiring: /toolcards.js is registered in the page, the offline shell, the ha
   const pwa = fs.readFileSync(path.join(__dirname, "../browser/pwa_static.py"), "utf8");
   assert.ok(pwa.includes('"toolcards.js"'), "the browser harness serves it");
   const server = fs.readFileSync(path.join(STATIC, "../server.py"), "utf8");
-  assert.ok(server.includes("('src=\"/toolcards.js\"', 'src=\"/toolcards.js?v={v}\"'),"), "server.py stamps it (L55)");
+  assert.ok(server.includes('(\'src="/toolcards.js"\', \'src="/toolcards.js?v={v}"\'),'), "server.py stamps it (L55)");
   const cockpit = read("cockpit.js");
   assert.ok(cockpit.includes("ToolCards.renderCards(turn.parts"), "buildHistoryTurn mounts the turn's parts");
 });

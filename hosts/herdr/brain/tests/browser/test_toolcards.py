@@ -358,7 +358,9 @@ def test_s3_cards_stay_outside_reader_content_and_replay_is_unchanged(karaoke_ap
         };
     }"""
     collapsed = page.evaluate(replay)
-    assert collapsed["sentence"] == "renderizada", collapsed
+    # From the sentence-0 anchor on, the replay really read text (guards
+    # against an all-empty comparison); the whole-turn replay adds the lead.
+    assert collapsed["sentence"] == "renderizada segura", collapsed
     assert collapsed["whole"] == "respuesta renderizada segura", collapsed
     # Collapsed cards are invisible even to a replay of the whole row (the
     # reader skips buttons and hidden bodies).

@@ -1130,7 +1130,19 @@
      * access control, so the copy says "paused" and nothing else. */
     "idle.title": "Paused — tap to resume",
     "idle.note": "Automatic updates are paused. The content underneath stays visible.",
-    "idle.resume": "Resume"
+    "idle.resume": "Resume",
+    /* P132-43: V2 tool / thinking cards in the Historial tab. The badge
+     * vocabulary is running / ok / failed / denied (the server's `done`
+     * reads as ok); more_lines says how many diff rows the server left
+     * out of a clipped card. */
+    "toolcards.tool": "Tool",
+    "toolcards.task": "Subagent",
+    "toolcards.thinking": "Thinking",
+    "toolcards.status.running": "running",
+    "toolcards.status.ok": "ok",
+    "toolcards.status.failed": "failed",
+    "toolcards.status.denied": "denied",
+    "toolcards.more_lines": "… and {n} more lines"
   };
 
   if (typeof module !== "undefined" && module.exports) {
