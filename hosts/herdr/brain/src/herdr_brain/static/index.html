@@ -2128,6 +2128,271 @@
       font-size: var(--fs-xs);
       font-style: italic;
     }
+    /* P132-49: the entry button subagents.js puts on a task card — a sibling
+     * of the card's own toggle (one <button> cannot hold another), same
+     * 44px floor as the card. It opens the SubagentSheet; nothing else. */
+    #history-turns .tcard-open {
+      display: block;
+      width: 100%;
+      min-height: 44px;
+      padding: 8px 10px;
+      border: 0;
+      border-top: 1px solid var(--line);
+      background: transparent;
+      color: var(--accent);
+      font: inherit;
+      font-weight: 600;
+      text-align: left;
+      cursor: pointer;
+    }
+    #history-turns .tcard-open:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+    /* P132-49: the SubagentSheet — the pins / sent bottom-sheet pattern
+     * (backdrop 21 / sheet 22, above them). A fixed overlay OUTSIDE
+     * #conversation: it never touches the parent turn or its karaoke. */
+    #subagents-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 21;
+      background: rgba(9, 12, 18, 0.5);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.28s ease, visibility 0s 0.28s;
+    }
+    #subagents-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 0.28s ease;
+    }
+    #subagents-sheet {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      margin-inline: auto;
+      width: 100%;
+      max-width: 560px;
+      height: 85dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 18px 18px 0 0;
+      box-shadow: 0 -12px 40px #0006;
+      z-index: 22;
+      overflow: hidden;
+      transform: translateY(calc(100% + 32px));
+      visibility: hidden;
+      transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.28s;
+    }
+    #subagents-sheet.open {
+      transform: translateY(0);
+      visibility: visible;
+      transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    @media (max-width: 480px) {
+      #subagents-sheet { height: 100dvh; border: 0; border-radius: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #subagents-sheet, #subagents-sheet.open,
+      #subagents-backdrop, #subagents-backdrop.open { transition: none; }
+    }
+    #subagents-close, #subagents-prompt-toggle {
+      min-height: 44px;
+    }
+    #subagents-close, #subagents-back, #subagents-retry {
+      flex: 0 0 auto;
+      min-width: 48px;
+      min-height: 48px;
+      padding: 0 12px;
+      font-size: 16px;
+      font-weight: 700;
+      background: var(--chip-bg);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    #subagents-sheet .cs-title {
+      font-size: var(--fs-sm);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #subagents-status:empty { display: none; }
+    #subagents-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+    }
+    #subagents-message {
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--chip-bg);
+      color: var(--text);
+    }
+    #subagents-retry { align-self: flex-start; }
+    #subagents-retry:focus-visible, #subagents-back:focus-visible,
+    #subagents-close:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    #subagents-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    #subagents-sheet .ss-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 10px;
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      text-align: left;
+      font: inherit;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    #subagents-sheet .ss-row:focus-visible, #subagents-sheet .ss-toggle:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    #subagents-sheet .ss-row .ss-name {
+      flex: 1 1 100%;
+      min-width: 0;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    #subagents-sheet .ss-meta {
+      flex: 1 1 auto;
+      min-width: 0;
+      color: var(--muted);
+      font-size: var(--fs-xs);
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+    #subagents-sheet .ss-status {
+      flex: 0 0 auto;
+      padding: 1px 7px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      font-size: var(--fs-xs);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    #subagents-sheet .ss-status[data-status="running"] { color: var(--accent); border-color: currentColor; }
+    #subagents-sheet .ss-status[data-status="finished"] { color: var(--oc-green); border-color: currentColor; }
+    #subagents-sheet .ss-status[data-status="ok"] { color: var(--oc-green); border-color: currentColor; }
+    #subagents-sheet .ss-status[data-status="stale"] { color: var(--warn); border-color: currentColor; }
+    #subagents-sheet .ss-status[data-status="failed"] { color: var(--danger); border-color: currentColor; }
+    #subagents-prompt-toggle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--chip-bg);
+      color: var(--text);
+      font: inherit;
+      font-weight: 700;
+      text-align: left;
+      cursor: pointer;
+    }
+    #subagents-prompt {
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-top: 0;
+      border-radius: 0 0 8px 8px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #subagents-prompt[hidden] { display: none; }
+    #subagents-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    #subagents-sheet .ss-step {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+      overflow: hidden;
+    }
+    #subagents-sheet .ss-toggle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      min-height: 44px;
+      padding: 6px 10px;
+      border: 0;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    #subagents-sheet .ss-kind {
+      flex: 0 0 auto;
+      font-size: var(--fs-xs);
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .04em;
+      color: var(--muted);
+    }
+    #subagents-sheet .ss-step .ss-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #subagents-sheet .ss-body {
+      padding: 6px 10px 8px;
+      border-top: 1px solid var(--line);
+    }
+    #subagents-sheet .ss-body[hidden] { display: none; }
+    #subagents-sheet .ss-body.ss-error { border-left: 3px solid var(--danger); }
+    #subagents-sheet .ss-label {
+      margin: 6px 0 2px;
+      font-size: var(--fs-xs);
+      font-weight: 700;
+      color: var(--muted);
+    }
+    #subagents-sheet .ss-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #subagents-sheet .ss-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: var(--fs-xs);
+      line-height: 1.45;
+    }
+    #subagents-sheet .ss-truncated {
+      margin-top: 4px;
+      font-size: var(--fs-xs);
+      font-style: italic;
+      color: var(--muted);
+    }
+    #subagents-report {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 12px;
+    }
+    #subagents-report-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #subagents-report.ss-empty #subagents-report-text { color: var(--muted); font-style: italic; }
+    #subagents-notice { font-size: var(--fs-xs); color: var(--muted); }
     #history-more {
       flex: 0 0 auto;
       width: 100%;
@@ -7158,6 +7423,34 @@
   </div>
   <div id="pins-notice" class="hidden" role="status" aria-live="polite"></div>
 
+  <!-- P132-49: SubagentSheet — opened from the entry button a task card in
+       #history-turns gains (subagents.js). Every prompt, step and report is
+       server data painted with textContent; this markup is only the frame. -->
+  <div id="subagents-backdrop" aria-hidden="true"></div>
+  <section id="subagents-sheet" role="dialog" aria-modal="true" aria-label="Subagente" data-i18n-aria-label="subagents.aria" inert>
+    <div class="cs-head">
+      <button id="subagents-back" type="button" class="hidden" data-i18n="subagents.back">← Volver</button>
+      <span id="subagents-title" class="cs-title" data-i18n="subagents.title">Subagente</span>
+      <span id="subagents-status" class="ss-status" data-status=""></span>
+      <button id="subagents-close" type="button" title="Cerrar" aria-label="Cerrar" data-i18n-title="subagents.close" data-i18n-aria-label="subagents.close">✕</button>
+    </div>
+    <div id="subagents-body">
+      <div id="subagents-message" class="hidden" role="status" aria-live="polite"></div>
+      <button id="subagents-retry" type="button" class="hidden" data-i18n="subagents.retry">Reintentar</button>
+      <div id="subagents-list" role="list" aria-busy="false" class="hidden"></div>
+      <button id="subagents-prompt-toggle" type="button" class="ss-toggle hidden" aria-expanded="false" aria-controls="subagents-prompt">
+        <span class="ss-kind" data-i18n="subagents.prompt">Prompt</span>
+      </button>
+      <div id="subagents-prompt" class="hidden" role="region" aria-label="Prompt" data-i18n-aria-label="subagents.prompt" hidden></div>
+      <div id="subagents-steps" role="list" class="hidden"></div>
+      <section id="subagents-report" class="hidden">
+        <div class="ss-label" data-i18n="subagents.report">Reporte</div>
+        <div id="subagents-report-text" tabindex="0"></div>
+      </section>
+      <div id="subagents-notice" class="hidden" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+
   <div id="pane-actions-backdrop" aria-hidden="true"></div>
   <section id="pane-actions-sheet" role="dialog" aria-modal="true" aria-label="Acciones del panel o pestaña" data-i18n-aria-label="paneActions.aria" inert>
     <div class="cs-head">
@@ -7273,6 +7566,7 @@
     <script src="/pins.js"></script>
     <script src="/pathlinks.js"></script>
     <script src="/toolcards.js"></script>
+    <script src="/subagents.js"></script>
     <script src="/cockpit.js"></script>
     <script src="/pane-actions.js"></script>
     <script src="/herd-sheet.js"></script>

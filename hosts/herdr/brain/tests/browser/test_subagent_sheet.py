@@ -17,7 +17,7 @@ S4: prompt, steps and report are textContent only (hostile strings stay text),
 from __future__ import annotations
 
 import re
-from urllib.parse import urlsplit
+import time
 
 import pytest
 from playwright.sync_api import expect
@@ -31,6 +31,7 @@ AGENT_ID = "a1b2c3f"
 DETAIL_PATH = f"/history/{PANE.replace(':', '%3A')}/subagent/{AGENT_ID}"
 LIST_PATH = f"/history/{PANE.replace(':', '%3A')}/subagents"
 HOSTILE = '<img src=x onerror="window.__p13249=1">'
+OTHER_TITLE = "OtherPane"  # the other pane's display name once it is focused
 OPEN = re.compile(r"\bopen\b")
 
 CARD_TEXT = "Lancé un subagente para revisar el módulo."
@@ -49,7 +50,7 @@ def _agent(pane=PANE, *, focused=True, title="OC | SubagentSheet"):
     }
 
 
-def _detail(status="finished", *, hostile=False, extra_steps=0):
+def _detail(status="finished", *, hostile=False, extra_steps=0, agent_id=AGENT_ID):
     prompt = HOSTILE if hostile else "Revisá el módulo de autenticación y reportá."
     text = HOSTILE if hostile else "Encontré el problema en el middleware."
     steps = [
@@ -63,7 +64,7 @@ def _detail(status="finished", *, hostile=False, extra_steps=0):
     steps += [{"kind": "text", "text": f"paso extra {i}", "truncated": False} for i in range(extra_steps)]
     return {
         "pane_id": PANE,
-        "agent_id": AGENT_ID,
+        "agent_id": agent_id,
         "status": status,
         "prompt": prompt,
         "prompt_truncated": False,
@@ -204,6 +205,17 @@ def _hold_routes(page, pattern, method):
     return parked
 
 
+def _until(predicate, page, timeout=9_000, step=100):
+    """Pump the page until ``predicate()`` holds (routes are served while
+    waiting); the in-page fetch counter runs ahead of Python route handlers."""
+    deadline = time.monotonic() + timeout / 1000
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        page.wait_for_timeout(step)
+    return bool(predicate())
+
+
 def _box(page, selector):
     return page.locator(selector).bounding_box()
 
@@ -270,13 +282,15 @@ def test_s1_tap_on_task_card_opens_the_sheet_after_one_request_and_never_polls_a
 
 
 def test_s1_a_card_without_agent_id_opens_the_list_and_a_row_opens_the_detail(karaoke_app):
-    harness = _harness(karaoke_app, task_part=_task_part(agent_id=None), rows=LIST_ROWS,
-                       detail=_detail("finished"))
+    row_id = LIST_ROWS[0]["agent_id"]
+    row_path = f"/history/{PANE.replace(':', '%3A')}/subagent/{row_id}"
+    harness = _harness(karaoke_app, task_part=_task_part(agent_id=None), rows=LIST_ROWS)
+    harness.respond(row_path, _detail("finished", agent_id=row_id))
     page = harness.page
     _open_sheet(harness)
     expect(page.locator("#subagents-title")).to_have_text("Subagentes")
     assert _calls(page, LIST_PATH) == 1
-    assert _calls(page, DETAIL_PATH) == 0
+    assert _calls(page, "/subagent/") == 0
 
     rows = page.locator("#subagents-list .ss-row")
     expect(rows).to_have_count(2)
@@ -287,14 +301,14 @@ def test_s1_a_card_without_agent_id_opens_the_list_and_a_row_opens_the_detail(ka
 
     rows.nth(0).click()
     expect(page.locator("#subagents-title")).to_have_text("explora el repo")
-    assert _calls(page, f"/subagent/{AGENT_ID}") == 1
+    assert _calls(page, row_path) == 1
     expect(page.locator("#subagents-report-text")).to_contain_text("Listo:")
     _assert_tap_floor(page, "#subagents-back")
     page.locator("#subagents-back").click()
     expect(page.locator("#subagents-title")).to_have_text("Subagentes")
     assert _calls(page, LIST_PATH) == 2
     page.wait_for_timeout(2_300)
-    assert _calls(page) == 3, "a list never polls"
+    assert _calls(page, "/subagent") == 3, "a list never polls"
     _clean(harness)
 
 
@@ -388,32 +402,39 @@ def test_s2_closing_the_sheet_stops_the_poll_at_once(karaoke_app, how):
 # --------------------------------------------------------------------- S3
 
 
+def _move_focus_to_other_pane(harness):
+    """The pane under the cockpit changes the way it does while a sheet is
+    open: the 5 s /herd poll reports another focused pane (the header's pane
+    picker sits UNDER the sheet), renderHerd moves lastEffectivePane and
+    historyFollowPane() runs historyPaneChanged(). The picker label — the
+    effective pane's display name — is the proof the move landed."""
+    harness.respond("/herd", [_agent(focused=False), _agent(OTHER, focused=True, title="OC | " + OTHER_TITLE)])
+    expect(harness.page.locator("#pane-picker")).to_contain_text(OTHER_TITLE, timeout=9_000)
+
+
 def test_s3_a_pane_change_closes_the_sheet_stops_the_poll_and_drops_the_in_flight_answer(karaoke_app):
     harness = _harness(karaoke_app, detail=_detail("running"), two_panes=True)
     page = harness.page
     _open_sheet(harness)
     expect(page.locator("#subagents-status")).to_have_text("en curso")
     parked = _hold_routes(page, re.compile(r".*/history/w1%3Ap1/subagent/a1b2c3f$"), "GET")
-    page.wait_for_function(
-        "() => __karaokeHarness.fetchCalls.filter((p) => p.includes('/subagent/')).length >= 2",
-        timeout=10_000,
-    )
-    assert len(parked) == 1, "the second poll is parked (in flight)"
+    assert _until(lambda: len(parked) == 1, page, timeout=10_000), "the second poll is parked (in flight)"
     assert _calls(page) == 2
 
-    page.locator("#pane-picker").click()
-    page.locator(f'.conv-row[data-pane="{OTHER}"]').click()
+    _move_focus_to_other_pane(harness)
     _closed(harness)
-    assert _calls(page, "/subagents") == 0, "nothing is asked for the new pane on its own"
-    expect(page.locator("#subagents-steps .ss-step")).to_have_count(0)
+    _discarded(harness)
+    assert _calls(page) == 2, "nothing is asked for the new pane on its own"
 
     # The old pane's answer lands now: it is dropped, never rendered.
     parked[0].fulfill(status=200, json=_detail("finished"))
     page.wait_for_timeout(4_600)
     _closed(harness)
-    expect(page.locator("#subagents-steps .ss-step")).to_have_count(0)
+    _discarded(harness)
     assert _calls(page) == 2, "no poll after the pane change, none for the new pane"
-    assert _calls(page, "/subagents") == 0
+    assert page.evaluate(
+        "() => __karaokeHarness.fetchCalls.filter((p) => p.includes('%3Ap2/subagent')).length"
+    ) == 0
     _clean(harness)
 
 
@@ -425,19 +446,18 @@ def test_s3_the_sheet_reopens_on_the_new_pane_with_its_own_subagents(karaoke_app
     page.locator("#subagents-close").click()
     _closed(harness)
 
-    page.locator("#pane-picker").click()
-    page.locator(f'.conv-row[data-pane="{OTHER}"]').click()
+    _move_focus_to_other_pane(harness)
     _closed(harness)
-    # The history of the new pane is whatever /history answers for it; the entry
-    # button there opens a sheet for THAT pane (list route of the new pane).
-    other_list = LIST_PATH.replace(PANE.replace(":", "%3A"), OTHER.replace(":", "%3A"))
-    harness.respond(other_list, {"pane_id": OTHER, "subagents": []})
+    # The history of the new pane is whatever /history answers for it; its
+    # task card names the same agent id, and the sheet asks THAT pane's route.
+    other_detail = DETAIL_PATH.replace(PANE.replace(":", "%3A"), OTHER.replace(":", "%3A"))
+    harness.respond(other_detail, _detail("finished", extra_steps=1))
     _open_history(harness)
     page.locator('#history-turns .tcard[data-part-kind="task"] .tcard-open').click()
-    expect(page.locator("#subagents-sheet")).to_have_class(OPEN)
-    expect(page.locator("#subagents-message")).to_have_text("Este panel no tiene subagentes.")
-    assert _calls(page, other_list) == 1
-    assert _calls(page, DETAIL_PATH) == 1
+    expect(page.locator("#subagents-status")).to_have_text("terminó")
+    expect(page.locator("#subagents-steps .ss-step")).to_have_count(4)
+    assert _calls(page, other_detail) == 1
+    assert _calls(page, DETAIL_PATH) == 1, "the old pane's route is never asked for again"
     _clean(harness)
 
 

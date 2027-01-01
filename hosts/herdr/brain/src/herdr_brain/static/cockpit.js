@@ -1700,6 +1700,9 @@
   function historyPaneChanged() {
     filesFetchSeq++;
     resetImageViewerState();
+    /* P132-49: the SubagentSheet belongs to the pane it was opened on — it
+     * closes (and stops its poll) before anything of the old pane is reset. */
+    if (subagentSheet) subagentSheet.paneChanged();
     if (!historyModel) return;
     historySeq++;
     historyModel.reset();
@@ -1906,6 +1909,9 @@
      * row stays byte-identical); a missing module degrades to raw text. */
     var cards = window.ToolCards ? ToolCards.renderCards(turn.parts, { t: t }) : null;
     if (cards) el.appendChild(cards);
+    /* P132-49: every task card gains the button that opens its SubagentSheet
+     * (a sibling of the card's own toggle — never a change to the card). */
+    if (cards && global.SubagentSheet) global.SubagentSheet.decorate(cards, { t: t });
     return el;
   }
 
@@ -2325,6 +2331,33 @@
     });
   }
   pinsUI = createPinsUI();
+
+  /* P132-49: the SubagentSheet. The module owns every request and the
+   * conditional poll; the cockpit only hands it the seams and the tap on a
+   * task card's entry button. Nothing here fetches at boot, and the tap
+   * never reaches the history row. */
+  var subagentSheet = null;
+  function createSubagentSheet() {
+    if (!global.SubagentSheet || !$("subagents-sheet") || !historyTurns) return null;
+    return global.SubagentSheet.create({
+      document: document,
+      t: t,
+      http: readFetch,
+      paneOf: effectivePaneForReads
+    });
+  }
+  subagentSheet = createSubagentSheet();
+  if (historyTurns) {
+    historyTurns.addEventListener("click", function (event) {
+      if (!subagentSheet) return;
+      var node = event.target;
+      if (!node || typeof node.closest !== "function") return;
+      var button = node.closest("button.tcard-open");
+      if (!button || !historyTurns.contains(button)) return;
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      subagentSheet.open(button.getAttribute("data-agent-id") || null, button);
+    });
+  }
 
   /* ---------------- Terminal tab: live pane mirror (doc 05) ----------
    * /pane/{id}/mirror serves the visible window as ANSI runs (masked

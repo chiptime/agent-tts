@@ -83,7 +83,13 @@ function harness(opts = {}) {
   };
   world.http = (url) => {
     world.calls.push(url);
-    if (world.auto) return Promise.resolve(response(world.auto(url, world.calls.length)));
+    if (world.auto) {
+      // auto() answers the body, or { http: status, body } for a non-200 one
+      // (the payload's own `status` field is the subagent's, not HTTP's).
+      const reply = world.auto(url, world.calls.length);
+      const wrapped = reply && typeof reply === "object" && reply.__http;
+      return Promise.resolve(response(wrapped ? reply.body : reply, wrapped ? reply.__http : 200));
+    }
     return new Promise((resolve) => world.pending.push(resolve));
   };
   world.answer = (body, status = 200) => response(body, status);
@@ -239,7 +245,7 @@ test("S1: an empty list, a missing pane and a 404 are honest states with no requ
   assert.equal(noPane.controller.state().error.kind, "no_pane");
   assert.equal(noPane.controller.isOpen(), false);
 
-  const gone = harness({ auto: () => ({ detail: "subagent not found" }, 404) });
+  const gone = harness({ auto: () => ({ __http: 404, body: { detail: "subagent not found" } }) });
   gone.controller.open({ agentId: "a1b2c3f" });
   await settle();
   assert.equal(gone.controller.state().phase, "error");
@@ -399,6 +405,7 @@ test("S3: opening another pane's subagent while one is in flight keeps only the 
   world.controller.open({ agentId: "a1b2c3f" });
   world.pane = "w1:p2";
   world.controller.open({ agentId: "f6e5d4c3" });
+  const afterReopen = world.changes.length;
   assert.deepEqual(world.calls, [DETAIL_PATH, "/history/w1%3Ap2/subagent/f6e5d4c3"]);
   world.pending[1](world.answer(detail("finished", { pane_id: "w1:p2", agent_id: "f6e5d4c3" })));
   await settle();
@@ -408,7 +415,8 @@ test("S3: opening another pane's subagent while one is in flight keeps only the 
   assert.equal(state.paneId, "w1:p2");
   assert.equal(state.agentId, "f6e5d4c3");
   assert.deepEqual(world.timers.periods, [], "the stale running answer never armed a poll");
-  assert.equal(world.changes.filter((s) => s && s.paneId === "w1:p1").length, 0);
+  assert.equal(world.changes.slice(afterReopen).filter((s) => s && s.paneId === "w1:p1").length, 0,
+    "nothing of the first pane's sheet was painted after the re-open");
 });
 
 /* ---- task-card entry (S1) ------------------------------------------------- */
@@ -523,22 +531,27 @@ test("S1: decorate adds one >= 44px entry button to task cards only, as the last
 /* ---- render safety (S4) --------------------------------------------------- */
 
 function fakeView(doc) {
-  const ids = [
-    "backdrop", "sheet", "title", "status", "close", "back", "body", "promptToggle", "prompt",
-    "steps", "report", "reportText", "list", "notice", "message", "retry", "kindLabel",
-  ];
+  /* The markup shape of index.html: the head rows directly under the sheet,
+   * everything else inside the scrolling body. */
   const view = {};
-  for (const id of ids) {
-    view[id] = doc.createElement(id === "backdrop" ? "div" : id === "sheet" ? "section" : "div");
-    view[id].id = "subagents-" + id.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+  const make = (name, tag = "div") => {
+    const el = doc.createElement(tag);
+    el.id = "subagents-" + name;
+    view[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = el;
+    return el;
+  };
+  view.backdrop = make("backdrop");
+  view.sheet = make("sheet", "section");
+  for (const name of ["back", "title", "status", "close"]) view.sheet.appendChild(make(name, name === "close" || name === "back" ? "button" : "div"));
+  view.body = make("body");
+  view.sheet.appendChild(view.body);
+  for (const name of ["message", "retry", "list", "prompt-toggle", "prompt", "steps", "notice"]) {
+    view.body.appendChild(make(name, name === "retry" || name === "prompt-toggle" ? "button" : "div"));
   }
-  for (const id of ["close", "back", "promptToggle", "retry"]) {
-    view[id].parentNode && view[id].parentNode.removeChild(view[id]);
-    const button = doc.createElement("button");
-    button.id = view[id].id;
-    view[id] = button;
-  }
-  view.sheet.appendChild(view.title);
+  view.report = make("report", "section");
+  view.reportText = make("report-text");
+  view.report.appendChild(view.reportText);
+  view.body.appendChild(view.report);
   return view;
 }
 
