@@ -236,7 +236,15 @@ EXPECTED_DIGESTS = {
     # #keys-queue block + stylesheet (44px chips, destructive tint, armed
     # send, cockpit-fullscreen hide) and the /keys-queue.js script tag
     # right after /hold-queue.js.
-    "/": "c99279686c0949d988c340fc72882cdb9cef65869b655cbc1564bf1b3b428cb5",
+    # P132-52 re-pinned ("/", /app.js, /herd-sheet.js, both i18n): the
+    # global Actions Palette — #actions-palette-btn in the header, the
+    # body-level #actions-palette sheet + backdrop + stylesheet and the
+    # /actions-palette.js tag right after /keys-queue.js; the
+    # createActionsPalette wiring (Ctrl/Cmd+K behind the text-field guard,
+    # the verified dispatch paths) and the first-Escape close in app.js;
+    # the read-only lastSpacesGet() seam in herd-sheet.js; the actions.*
+    # keys in both locales.
+    "/": "53ba0330a972a4500e2165f31fc17d1d84ce63ebcd288d30fbd85c52af24771e",
 
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
@@ -335,7 +343,7 @@ EXPECTED_DIGESTS = {
     # click branches on staging before the untouched sendKey, the
     # createKeysQueue wiring with the setTarget seam in renderPending and
     # the send / onSent seams (ONE POST /pane/keys, refreshState repaint).
-    "/app.js": "719d2c37365c7bc7f79bb7c9a8953d4f01c534ac8332f98436f8b67d24d0c89b",
+    "/app.js": "38c5b0eb93ffc0564d89ed60c64c9a00ae55741699b8e5508dfa1bb69743b448",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -352,7 +360,7 @@ EXPECTED_DIGESTS = {
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
     # verbatim; the rail/spaces/crew-herd JS suites re-point here.
-    "/herd-sheet.js": "519b73ba0eece7811ae173c97f0e2159d315aaf86ea0cccf8dc266110c4792a4",
+    "/herd-sheet.js": "73a4c0434cec4e1f3c8122c51d5d268605906495a87825cf31327f61b1224908",
     # PN-22 phase 1: the call engine module itself (call state machine,
     # pill/strip render, drawer, audio queue + karaoke, voice engines,
     # barge-in, ask pipeline, voice diag), extracted verbatim; the
@@ -443,9 +451,9 @@ EXPECTED_DIGESTS = {
     # reply.expanded_* keys of the expanded composer.
     # P132-20: both re-pinned for the keys.seq_* / keys.ctrl_* /
     # keys.remove_chip keys of the key-sequence staging strip.
-    "/i18n/en.js": "8690a89e6f53d9e4e3f6d9dc49a8f421b74a2800a648bee6d6db0abcb7da5263",
+    "/i18n/en.js": "cd4372bf32e33c2e84ebe9d0fe06da527bce78dd0c5da79670f1f0d82f9a7010",
 
-    "/i18n/es.js": "5a333d0a6c1a1ee6cd976e7f05abbe30101e854f2f6e8d2ff874429df8bb943f",
+    "/i18n/es.js": "d541bd475ba69b0b33973fba486efd565f40a08f03a921819f36641ea18f865a",
 
 
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
@@ -567,6 +575,11 @@ EXPECTED_DIGESTS = {
     # the keys.seq_* / keys.ctrl_* keys). sw.js gained the SHELL_ASSETS
     # entry but is not served here.
     "/keys-queue.js": "c44a1d14154c2bf0470f9eb2dfb1f2e85d954457d17234658fedb8d2795d1d94",
+    # P132-52 ActionsPalette: the global palette module (pure model over the
+    # polled herd / cached spaces / dock model, palette.js folding reused,
+    # destructive rows never first-safe, textContent-only panel). sw.js
+    # gained the SHELL_ASSETS entry but is not served here.
+    "/actions-palette.js": "4dca8233cef3224aa7bfaf1b53f7db48b23c54bd2f5e3e678663d8ffe16e624a",
 }
 
 

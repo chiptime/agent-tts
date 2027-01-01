@@ -162,13 +162,15 @@ def open_via_button(page):
 
 def cache_spaces(page):
     """The palette reads the /session/roots cache the sheets fill: the
-    conversation sheet's own open fetches it once; Escape closes it."""
+    conversation sheet's own open fetches it once; Escape closes it
+    (its history entry pops — the one close signal that holds on both
+    the bottom sheet and the wide rail)."""
     page.locator("#pane-picker").click()
     page.wait_for_function(
         "() => document.querySelectorAll('#conv-spaces button.cs-space').length === 2")
     page.keyboard.press("Escape")
-    page.wait_for_function(
-        "() => document.getElementById('conv-sheet').getAttribute('inert') !== null")
+    page.wait_for_function("() => !(history.state && history.state.herdrConvSheet)")
+    page.wait_for_timeout(100)  # let the sheet's own on-open reads settle
 
 
 def assert_no_palette_requests(harness, start):
@@ -187,9 +189,10 @@ def test_ctrl_k_opens_the_palette_from_any_view_without_the_composer_focused(kar
     open_via_shortcut(page)
     expect(page.locator("#actions-palette-btn")).to_have_attribute("aria-expanded", "true")
     assert page.evaluate("() => document.activeElement && document.activeElement.id") == "actions-palette-input"
-    # ...from any view: the Files tab too.
+    # ...from any view: the Files tab too (the spaces were cached first).
     page.keyboard.press("Escape")
     expect(palette(page)).to_be_hidden()
+    cache_spaces(page)
     page.locator("#tab-files").click()
     expect(page.locator("#tab-files")).to_have_attribute("aria-selected", "true")
     open_via_shortcut(page)
@@ -202,6 +205,18 @@ def test_ctrl_k_inside_a_text_field_belongs_to_the_field(karaoke_app):
     page.keyboard.press("Control+k")
     expect(palette(page)).to_be_hidden()
     expect(page.locator("#actions-palette-btn")).to_have_attribute("aria-expanded", "false")
+
+
+def test_ctrl_k_in_the_palettes_own_field_closes_it(karaoke_app):
+    harness, page = palette_app(karaoke_app)
+    open_via_shortcut(page)
+    assert page.evaluate("() => document.activeElement && document.activeElement.id") == "actions-palette-input"
+    page.keyboard.type("mo")
+    page.keyboard.press("Control+k")
+    expect(palette(page)).to_be_hidden()
+    expect(page.locator("#actions-palette-btn")).to_have_attribute("aria-expanded", "false")
+    # The chord never reached the field as text: the query is as typed.
+    assert page.locator("#actions-palette-input").input_value() == "mo"
 
 
 def test_the_header_button_opens_the_palette_and_is_a_44px_target_on_a_phone(karaoke_app):
@@ -217,9 +232,15 @@ def test_the_header_button_opens_the_palette_and_is_a_44px_target_on_a_phone(kar
     for i in range(rows(page).count()):
         rbox = rows(page).nth(i).bounding_box()
         assert rbox["height"] >= 44, f"row {i} is {rbox['height']}px tall"
-    page.locator("#actions-palette-btn").click()
+    # The top-anchored sheet covers the header on a phone: the backdrop
+    # is the touch way out, and the trigger's state follows.
+    page.locator("#actions-palette-backdrop").click(position={"x": 20, "y": 800})
     expect(palette(page)).to_be_hidden()
     expect(page.locator("#actions-palette-btn")).to_have_attribute("aria-expanded", "false")
+    # The button toggles it open again.
+    open_via_button(page)
+    page.keyboard.press("Escape")
+    expect(palette(page)).to_be_hidden()
 
 
 # ---- S2: grouped, pre-typed, zero requests ------------------------------------
@@ -268,7 +289,7 @@ def test_a_pane_pick_runs_the_conv_sheet_select_agent_path_and_closes(karaoke_ap
     assert page.evaluate("() => localStorage.getItem('herdr-brain-pane')") == "w1:p2"
     expect(page.locator("#pane-picker-label")).to_have_text("Ñandú migrations")
     page.wait_for_function(
-        "n => __karaokeHarness.fetchCalls.filter(p => p === '/view').length > n", views_before)
+        "n => __karaokeHarness.fetchCalls.filter(p => p === '/view').length > n", arg=views_before)
     assert any("w1%3Ap2" in r.url or "w1:p2" in r.url for r in gets(harness, "/view")[-3:])
     assert posts(harness, "/pane/reply") == []
     assert "open" not in (page.locator("#conv-sheet").get_attribute("class") or "")
@@ -302,7 +323,10 @@ def test_view_picks_dispatch_through_the_verified_openers(karaoke_app):
     harness, page = palette_app(karaoke_app)
     open_via_shortcut(page)
     page.keyboard.type("terminal")
-    assert labels(page) == ["Terminal"]
+    # The safe prefix match ranks first (the launcher's description
+    # mentions the terminal too — an inner match stays behind).
+    assert labels(page)[0] == "Terminal"
+    assert current_rows(page).get_attribute("data-id") == "terminal"
     page.keyboard.press("Enter")
     expect(palette(page)).to_be_hidden()
     expect(page.locator("#tab-terminal")).to_have_attribute("aria-selected", "true")
@@ -328,9 +352,10 @@ def test_escape_and_backdrop_close_without_dispatching_anything(karaoke_app):
     open_via_shortcut(page)
     page.keyboard.press("Escape")
     expect(palette(page)).to_be_hidden()
-    # Escape closed the palette alone: no sheet underneath moved.
+    # Escape closed the palette alone: no sheet underneath moved and the
+    # selection is exactly what it was.
     expect(page.locator("#settings-sheet")).not_to_have_class(re.compile(r"\bopen\b"))
-    assert page.evaluate("() => localStorage.getItem('herdr-brain-pane')") == "w1:p1"
+    expect(page.locator("#pane-picker-label")).to_have_text("Motor")
     open_via_button(page)
     page.locator("#actions-palette-backdrop").click(position={"x": 640, "y": 660})
     expect(palette(page)).to_be_hidden()

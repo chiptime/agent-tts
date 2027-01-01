@@ -476,6 +476,11 @@
   var lastMuxState = null;
   var convSpacesEl = null;
   var convSpacesBody = null;
+  /* P132-52: the rows of the LAST /session/roots payload this section
+   * rendered — the read-only seam the global actions palette reads for
+   * its «Espacios» block, so opening it costs no fetch. Written only by
+   * renderSpaces, from the payload it just painted. */
+  var lastSpacesRows = [];
 
   function ensureSpacesSection() {
     if (convSpacesEl) return;
@@ -509,6 +514,7 @@
     }
     ensureSpacesSection();
     var shape = spModel.section(body.spaces, body.mux);
+    lastSpacesRows = shape.mode === "rows" ? shape.rows : [];
     convSpacesEl.style.display = shape.mode === "hidden" ? "none" : "";
     while (convSpacesBody.firstChild) {
       convSpacesBody.removeChild(convSpacesBody.firstChild);
@@ -1216,6 +1222,7 @@
       lastHerdGet: lastHerdGet,
       lastPeersGet: lastPeersGet,
       lastMuxGet: function () { return lastMuxState; },
+      lastSpacesGet: function () { return lastSpacesRows; },
       convSheetOpenGet: convSheetOpenGet,
       convSheetOpenSet: convSheetOpenSet,
       paneRowId: paneRowId,

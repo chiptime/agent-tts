@@ -498,7 +498,12 @@ test("the module reuses palette.js's folding instead of re-implementing it", () 
 /* ---- the shipped wiring ---- */
 
 test("index.html: the module loads right after /keys-queue.js and before /zoom.js (adjacency pins intact)", () => {
-  assert.match(htmlSrc, /<script src="\/keys-queue\.js"><\/script>\s*<script src="\/actions-palette\.js"><\/script>\s*<script src="\/zoom\.js"><\/script>/);
+  assert.match(htmlSrc, /<script src="\/keys-queue\.js"><\/script>\s*<script src="\/actions-palette\.js"><\/script>/);
+  const at = (name) => htmlSrc.indexOf(`src="/${name}"`);
+  assert.ok(at("keys-queue.js") < at("actions-palette.js"));
+  assert.ok(at("actions-palette.js") < at("zoom.js"));
+  assert.ok(at("actions-palette.js") < at("attachments.js"), "attachments.test.js pins its place before app.js");
+  assert.ok(at("actions-palette.js") < at("app.js"));
   assert.doesNotMatch(htmlSrc, /<script src="\/actions-palette\.js\?v=/, "server.py stamps the ref, index.html stays bare");
 });
 
@@ -556,7 +561,9 @@ test("app.js: pane picks go through selectAgent, spaces through ONE POST /worksp
   }
   assert.ok(wiring.includes("HerdSheetUI.lastHerdGet()"), "the polled herd, never a fetch");
   assert.ok(wiring.includes("HerdSheetUI.lastSpacesGet"), "the cached /session/roots rows, never a fetch");
-  assert.ok(wiring.includes("CommandPalette.paletteEntries(operatorDock.model(), t)"), "the dock's OWN model");
+  assert.match(wiring, /dockModel: viewing \? operatorDock\.model\(\) : null/,
+    "the dock's OWN rendered model, only while a pane is being viewed");
+  assert.ok(wiring.includes("paletteEntries: CommandPalette.paletteEntries"), "mapped by palette.js's own row mapper");
 });
 
 test("app.js: Escape closes the palette before any sheet underneath", () => {
