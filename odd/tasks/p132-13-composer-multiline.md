@@ -41,28 +41,43 @@ tests/js/`, `tests/test_server.py -k stamp`, `tests/browser/test_karaoke_harness
 - A1. "Sin perder el borrador" (S4) is implemented as a per-pane in-memory draft: the text
   typed for pane A is stashed when the composer retargets and restored when it returns to A.
   The previous single-line behavior (wipe on every retarget) was the thing S4 forbids
-  ("no silent wipe!"). Nothing is persisted across reloads (out of scope).
+  ("no silent wipe!"). Nothing is persisted across reloads (out of scope). P132-15's edge is
+  kept: a draft that still carries attachment chips drops together with them (attachments.js
+  revokes the chips on the same pane change), so a restored draft never shows a dangling
+  `[Imagen #N]`.
 - A2. Plain Enter in the EXPANDED layer inserts a newline (it is the multiline editor);
   Ctrl/Cmd+Enter or the Send button sends. Collapsed: Enter sends, Shift+Enter is a newline
-  (the previous contract). The `/` palette keeps owning Enter/Escape while it is open.
+  (the previous contract). The `/` palette keeps owning Enter/Escape while it is open. An
+  IME composition Enter never sends.
 - A3. The expand trigger lives in the floating `#sent-bar` strip (with 🕘 and 📷): the
   390px input row has no room for a third 44px button when Stop shows (P132-15 note).
 - A4. One draft NODE: the layer moves the composer `<textarea>` itself under `document.body`
   and back, so attachments, palette, `ComposerDraft.append` and the guard all read the same
-  element (no copy, no sync). Steer stays the inline composer's gesture (unchanged).
+  element (no copy, no sync). Steer stays the inline composer's gesture (unchanged). A press
+  on the layer's chrome never pulls the focus out of the draft; Escape is handled by the
+  layer when the focus is inside it and by the shared Escape chain (as the topmost surface)
+  when it is not.
 - A5. Desktop (`>= 768px`): the layer is one 760px column centered in the viewport.
 
 ## Tasks
 
-- T1 — S1..S5 — inline — this document + RED tests (`tests/js/composer-expanded.test.js`,
-  `tests/browser/test_composer_multiline.py`) — commit: (pending)
-- T2 — S1, S4 — inline — `<textarea rows="1">` + autogrow + Enter semantics +
-  `ComposerDraft.append` keeps `\n\n` + per-pane draft — commit: (pending)
-- T3 — S2, S3 — inline — `static/composer-expanded.js`, overlay markup/CSS, app.js wiring,
-  `reply.*` i18n keys — commit: (pending)
-- T4 — S5 — inline — script tag, `sw.js` `SHELL_ASSETS`, `server.py` `_VERSIONED_REFS`,
-  `pwa_static.py`, `EXPECTED_DIGESTS` re-pin — commit: (pending)
-- T5 — S1..S5 — inline — full verification, log, docs commit — commit: (pending)
+- T1 — S1..S5 — inline — [x] this document + RED tests (`tests/js/composer-expanded.test.js`,
+  `tests/browser/test_composer_multiline.py`) — commit `52fc2e1e` (RED observed: node cannot
+  find `static/composer-expanded.js`; browser `assert 'INPUT' == 'TEXTAREA'`)
+- T2 — S1, S4 — inline — [x] `<textarea rows="1">` + autogrow + Enter semantics +
+  `ComposerDraft.append` keeps `\n\n` + per-pane draft — commit `86002fa5`
+- T3 — S2, S3 — inline — [x] `static/composer-expanded.js`, overlay markup/CSS, app.js wiring,
+  `reply.*` i18n keys — commit `86002fa5`
+- T4 — S5 — inline — [x] script tag, `sw.js` `SHELL_ASSETS`, `server.py` `_VERSIONED_REFS`,
+  `pwa_static.py`, `EXPECTED_DIGESTS` re-pin — commit `86002fa5`
+- T5 — S1..S5 — inline — [x] full verification (L8), log, docs commit — commit: the commit
+  that carries this line
+
+One feature commit (T2–T4) on purpose, as P132-25 did: the layer cannot land without the
+textarea seam, and `EXPECTED_DIGESTS` must pin the final bytes of `/`, `/app.js` and both
+dictionaries — splitting would only re-pin the same lines twice. Risk: item 3 (the composer's
+element type, the shared Escape chain and the pane-change draft rule are used by the
+attachments, sent, palette and dock seams; each keeps its own suite green, see L8).
 
 Route: inline for every task — no parallel independent units (one shared composer), and the
 writer-trigger context backstop has not fired.
@@ -87,3 +102,50 @@ writer-trigger context backstop has not fired.
   test's own comment: "a textarea would keep them verbatim"). That file is outside the
   allowed surface — reported to the lead (`--kind note`, m134) with the 3-line fix; not
   edited here unless the lead authorizes it.
+- L5 (2027-01-01, lead): "AUTORIZADO por el lead (superficie actualizada en briefs/P132-13.md):
+  puedes editar únicamente las líneas 289–292 de hosts/herdr/brain/tests/browser/
+  test_diff_comments.py para quitar el colapso heredado de <input> (one_line) y asertar
+  input_value() == 'borrador\n\n' + expected ahora que #pane-reply-input es <textarea>."
+  Applied verbatim: that hunk touches lines 289–292 only (`git diff -U0`).
+- L6 (2027-01-01, RED → first GREEN run): S1 failed at `assert 19 <= 1` — an EMPTY textarea
+  reported `scrollHeight` 61 in the 147px row. Measured in the harness: Chromium counts the
+  PLACEHOLDER's wrapped lines in `scrollHeight` (with one line of text it reads 42, three
+  lines 83). Decision: an empty box clears the inline height and is its CSS minimum; nothing
+  is measured for it. A second finding: a measurement while the composer is still hidden
+  reads `scrollHeight` 0 and had left an inline `2px` — now skipped (`offsetWidth` 0) and
+  re-measured when `renderPending` shows or retargets the composer.
+- L7 (2027-01-01, S3): the first S3 run showed a real gap, not a test typo — a press on the
+  layer's title moved the focus out of the textarea, so Escape (listened on the layer) never
+  fired. Decision: (a) the layer cancels only the focus side effect of `mousedown` on its
+  chrome (buttons' clicks still fire, the textarea's caret is untouched); (b) the shared
+  Escape chain in app.js collapses the expanded layer first when the key reaches `document`
+  (the desktop case of a tap next to the column), guarded by `!event.defaultPrevented` so the
+  «/» palette keeps owning its Escape. Test typos fixed in the same pass: a stray `)` in the
+  IME probe, `page.keyboard.type` instead of a non-existent `keyboard.press_sequentially`,
+  and a synthetic `paste` probe dropped (a synthetic ClipboardEvent inserts nothing; the
+  paste seam is executed by `tests/browser/test_attachments.py`, which is in the set).
+- L8 (2027-01-01, verification on `86002fa5`, every command under the PN-23 SANDBOX wrapper):
+  - `node --test tests/js/`: 1715 passed, 0 failed (1713 before + 2 new).
+  - `pytest -q tests/test_server.py -k stamp`: 3 passed, 113 deselected.
+  - Playwright dossier set, one process (`test_composer_multiline.py test_attachments.py
+    test_command_palette.py test_sent_ui.py test_diff_comments.py
+    test_karaoke_harness.py`): 121 passed in 102.58s — 16 are the new file (S1 ×5 incl.
+    both viewports, S2 ×2, S3 ×4, S4 ×2, boot ×1), the karaoke digest check and a clean
+    `blocked_requests`.
+  - Differential (every other suite that touches `#pane-reply-input`, not only the dossier
+    list): `test_operator_dock.py test_pairing_recovery.py test_palette_project_cmds.py
+    test_pane_reply_destructive.py test_pn05_composer_feedback.py test_pn06_confirm_card.py
+    test_send_receipts_browser.py` → 71 passed; `test_pn01_identity_first.py
+    test_pwa_shell.py test_send_tracking_card.py test_support_report_card.py
+    test_adaptive_layout.py test_cockpit_dock_layout.py` → 38 passed (the compact-zone
+    height pins hold: the idle textarea is the input's 44px row). The only intended
+    difference vs the base is the lead-authorized diff-comments assertion (L5).
+  - Not run: `tests/e2e` (outside the dossier set; needs the engine interpreter) and the
+    full unit/API suite (no Python module changed — `server.py` gained one string tuple).
+- L9 (2027-01-01, scope check before committing): `var(--panel-2` count 9; the direct-child
+  rule `#conversation .turn.has-rendered > span:not(.who)` untouched; 0 new HTML sinks
+  (`composer-expanded.js` pins it); `sw.js` +1 asset path only; `server.py` +1
+  `_VERSIONED_REFS` line; `test_diff_comments.py` lines 289–292 only; no AI attribution.
+- L10 (2027-01-01): independent verifier NOT run here (fleet rule: the lead dispatches it) —
+  **verifier pending**. Open for the lead: the per-pane draft rule (A1) also changes the
+  COLLAPSED composer's pane-switch behavior (restore instead of wipe); reopenable.
