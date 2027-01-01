@@ -49,6 +49,7 @@ PWA_STATIC_NAMES = (
     "toolcards.js",     # P132-43: pure V2 tool/thinking cards for #history-turns
     "subagents.js",     # P132-49: SubagentSheet — task-card entry, conditional poll, textContent paint
     "zoom.js",          # P132-45: OutputZoom — read-only pinch/pan/double-tap terminal overlay
+    "diff-comments.js",  # P132-25: per-pane diff comment basket (sessionStorage) + quote formatting
 )
 
 

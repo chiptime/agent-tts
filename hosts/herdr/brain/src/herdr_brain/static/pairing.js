@@ -112,6 +112,17 @@
     var caches_ = options.caches || null;
     var getRegistration = options.getRegistration || null;
     var sessionStore = options.sessionStorage || null;
+    /* P132-25 S5: the diff-comment baskets quote session text, so they
+     * die with the credential. The page resolves window.DiffComments at
+     * call time (this module loads before diff-comments.js); the node
+     * suite injects a spy. The injected sessionStorage is the store to
+     * clear when there is one. */
+    var clearDiffComments = options.clearDiffComments || function (sessionStorage_) {
+      var diffComments = global.DiffComments;
+      if (diffComments && typeof diffComments.clearAll === "function") {
+        diffComments.clearAll(sessionStorage_ || undefined);
+      }
+    };
     /* P132-58 seams. The browser owns the clock, the address bar and
      * the page lifecycle; the node suite injects fakes so the 2 s poll
      * and the countdown run on test time. Every default is
@@ -299,6 +310,8 @@
          * Never a network call: server data and other devices are out
          * of reach by construction. */
         try { storage.removeItem(TOKEN_KEY); } catch (err) { /* noop */ }
+        /* P132-25 S5: every diff-comment basket goes with the token. */
+        try { clearDiffComments(sessionStore); } catch (err) { failures++; }
         if (sessionStore) {
           try { sessionStore.clear(); } catch (err) { failures++; }
         }
@@ -605,6 +618,8 @@
           };
           if (!state.current && token()) {
             try { storage.removeItem(TOKEN_KEY); } catch (err) { /* noop */ }
+            /* P132-25 S5: the token died here too — the baskets go with it. */
+            try { clearDiffComments(sessionStore); } catch (err) { /* noop */ }
             onRevoked();
           }
           render();

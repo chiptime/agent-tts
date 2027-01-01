@@ -41,7 +41,7 @@ function makeStorage() {
 
 function throwingStorage() {
   const boom = () => { throw new Error("QuotaExceededError / Safari private"); };
-  return { getItem: boom, setItem: boom, removeItem: boom, key: boom, length: 0, clear: boom };
+  return { getItem: boom, setItem: boom, removeItem: boom, key: boom, length: 2, clear: boom };
 }
 
 const RAW = [
@@ -65,21 +65,8 @@ function comment(note, rows, extra = {}) {
   return { repo: null, path: "src/one.py", rows, note, ...extra };
 }
 
-/* A doc that says yes to everything render() asks of it. */
-function permissive() {
-  const fn = function () {};
-  return new Proxy(fn, {
-    get(_t, k) {
-      if (k === Symbol.iterator) return () => [][Symbol.iterator]();
-      if (k === "length") return 0;
-      if (k === "then" || k === Symbol.toPrimitive) return undefined;
-      if (k === "style") return {};
-      return permissive();
-    },
-    set() { return true; },
-    apply() { return permissive(); },
-  });
-}
+/* A doc with no pairing card: render() has nothing to paint. */
+const noDoc = () => ({ getElementById: () => null });
 
 /* ---- the store ---------------------------------------------------------- */
 
@@ -191,29 +178,34 @@ test("S5: clearAll removes every herdr:diff-comments:v1:* key and nothing else",
 
 test("S5: the pairing wipe clears the diff-comment baskets", async () => {
   const real = globalThis.DiffComments;
+  const realSession = globalThis.sessionStorage;
   globalThis.DiffComments = DiffComments;
   try {
-    // The default hook resolves window.DiffComments at call time — and
-    // it is what clears the baskets when no sessionStorage is injected.
+    // The default hook resolves window.DiffComments at call time and
+    // clears the page's sessionStorage — here a SEPARATE store from the
+    // pairing localStorage, so only the hook can have emptied it.
+    const sessionStore = makeStorage();
+    globalThis.sessionStorage = sessionStore;
     const storage = makeStorage();
     storage.items["herdr_brain_device_token"] = "tok-1";
     storage.items["herdr_brain_purge_pending"] = "1";
     const rows = codeRows(RAW);
-    DiffComments.add("w1:p1", comment("a", rows), storage);
-    DiffComments.add("w2:p2", comment("b", rows), storage);
+    DiffComments.add("w1:p1", comment("a", rows), sessionStore);
+    DiffComments.add("w2:p2", comment("b", rows), sessionStore);
+    assert.equal(DiffComments.count("w1:p1", sessionStore), 1);
     const ui = Pairing.createPairingUI({
-      storage, doc: permissive(), openSettings: () => {}, onPaired: () => {}, onRevoked: () => {},
+      storage, doc: noDoc(), openSettings: () => {}, onPaired: () => {}, onRevoked: () => {},
     });
     const complete = await ui.runPurge();
     assert.equal(complete, true, "runPurge resolves");
-    assert.equal(DiffComments.count("w1:p1", storage), 0);
-    assert.equal(DiffComments.count("w2:p2", storage), 0);
+    assert.equal(DiffComments.count("w1:p1", sessionStore), 0);
+    assert.equal(DiffComments.count("w2:p2", sessionStore), 0);
     assert.equal(storage.items["herdr_brain_device_token"], undefined);
 
     // The injected seam is called exactly once per purge.
     let calls = 0;
     const ui2 = Pairing.createPairingUI({
-      storage: makeStorage(), doc: permissive(), openSettings: () => {}, onPaired: () => {},
+      storage: makeStorage(), doc: noDoc(), openSettings: () => {}, onPaired: () => {},
       clearDiffComments: () => { calls += 1; },
     });
     await ui2.runPurge();
@@ -222,17 +214,19 @@ test("S5: the pairing wipe clears the diff-comment baskets", async () => {
     // The self-revoke path (our own token dies) wipes the baskets too.
     const storage3 = makeStorage();
     storage3.items["herdr_brain_device_token"] = "tok-1";
-    DiffComments.add("w1:p1", comment("a", rows), storage3);
+    DiffComments.add("w1:p1", comment("a", rows), sessionStore);
     let revokeCalls = 0;
     const ui3 = Pairing.createPairingUI({
       request: async () => ({ ok: true, status: 200, json: async () => ({ enforced: false, current: null, devices: [] }) }),
-      storage: storage3, doc: permissive(), openSettings: () => {}, onPaired: () => {},
+      storage: storage3, doc: noDoc(), openSettings: () => {}, onPaired: () => {},
       clearDiffComments: () => { revokeCalls += 1; },
     });
     assert.equal(await ui3.revoke("móvil"), true);
     assert.equal(revokeCalls, 1);
   } finally {
     globalThis.DiffComments = real;
+    if (realSession === undefined) delete globalThis.sessionStorage;
+    else globalThis.sessionStorage = realSession;
   }
 });
 
@@ -294,7 +288,7 @@ test("a corrupt or foreign payload loads as an empty or sanitized basket", () =>
 test("formatAll quotes every comment through DiffModel.formatComment", () => {
   const rows = codeRows(RAW);
   const one = DiffComments.normalize(comment("ojo acá", rows, { repo: "engine" }));
-  const expected = "> `engine/src/one.py` (+12–13)\n> +added <script>alert(3)</script>\n> +second added\n\nojo acá";
+  const expected = "> `engine/src/one.py` (+11–12)\n> +added <script>alert(3)</script>\n> +second added\n\nojo acá";
   assert.equal(DiffComments.formatAll([one]), expected);
   assert.equal(DiffComments.formatAll([one]), DiffModel.formatComment({ ...one, note: "ojo acá" }));
 
@@ -317,7 +311,7 @@ test("Cockpit.DiffComment.planChips anchors under the first painted match and ne
     .map((r) => ({ key: DiffModel.diffRowKey(r), path: "src/one.py" }));
 
   const plan = Cockpit.DiffComment.planChips([c1, c2, c3, c4], present);
-  assert.deepEqual(plan.anchored.map((a) => [a.comment.note, a.index]), [["a", 5], ["b", 4]]);
+  assert.deepEqual(plan.anchored.map((a) => [a.comment.note, a.index]), [["a", 4], ["b", 3]]);
   assert.deepEqual(plan.unanchored.map((c) => c.note), ["c", "d"]);
 
   // Split view: a context row is painted on both sides with the same
@@ -344,14 +338,17 @@ test("Cockpit.DiffComment reads the file path out of diff header lines", () => {
   // The painter's plan rows key exactly like DiffModel rows.
   const plan = Cockpit.DiffRender.plan(DiffModel.parseUnifiedDiff(RAW));
   const code = plan.rows.filter((r) => r.kind === "add");
-  assert.equal(Cockpit.DiffComment.diffPlanRowKey(code[0]), codeRows(RAW)[0].key);
-  assert.equal(Cockpit.DiffComment.diffPlanRowKey(code[1]), codeRows(RAW)[1].key);
+  assert.equal(Cockpit.DiffComment.diffPlanRowKey(code[0], DiffModel), codeRows(RAW)[0].key);
+  assert.equal(Cockpit.DiffComment.diffPlanRowKey(code[1], DiffModel), codeRows(RAW)[1].key);
 });
 
 /* ---- wiring pins -------------------------------------------------------- */
 
-test("the module is registered before attachments.js and inside the offline shell", () => {
-  assert.match(read("index.html"), /<script src="\/diff-comments\.js"><\/script>\s*<script src="\/attachments\.js"><\/script>/);
+test("the module is registered after diff-model.js, before attachments.js and inside the offline shell", () => {
+  const html = read("index.html");
+  assert.match(html, /<script src="\/diff-model\.js"><\/script>\s*<script src="\/diff-comments\.js"><\/script>/);
+  assert.ok(html.indexOf('src="/diff-comments.js"') < html.indexOf('src="/attachments.js"'));
+  assert.ok(html.indexOf('src="/diff-comments.js"') < html.indexOf('src="/app.js"'));
   assert.match(read("sw.js"), /"\/diff-comments\.js"/);
   assert.match(readUp("src/herdr_brain/server.py"), /\('src="\/diff-comments\.js"', 'src="\/diff-comments\.js\?v=\{v\}"'\)/);
   assert.match(readUp("tests/browser/pwa_static.py"), /"diff-comments\.js"/);
@@ -362,7 +359,7 @@ test("the ComposerDraft seam and the cockpit helper namespace are wired", () => 
   assert.match(app, /window\.ComposerDraft = \{\s*append: function \(paneId, text\)/);
   const cockpit = read("cockpit.js");
   assert.match(cockpit, /DiffComment: \{ planChips: planCommentChips, diffPathOfHeader: diffPathOfHeader, diffPlanRowKey: diffPlanRowKey \}/);
-  assert.match(read("pairing.js"), /clearDiffComments\(\)/);
+  assert.match(read("pairing.js"), /clearDiffComments\(sessionStore\)/);
   assert.match(read("i18n/es.js"), /"files\.cmt_cap":/);
   assert.match(read("i18n/en.js"), /"files\.cmt_cap":/);
   // The exact var(--panel-2 pin is untouched by the new CSS.

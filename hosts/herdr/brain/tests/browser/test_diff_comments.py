@@ -59,7 +59,8 @@ def basket_count(page):
 
 
 def select_rows(page, selector):
-    rows = page.locator(f"#files-diff-content {selector}")
+    """Tap every row matching a full #files-diff-content selector."""
+    rows = page.locator(selector)
     assert rows.count() >= 1, selector
     for i in range(rows.count()):
         rows.nth(i).click()
@@ -279,14 +280,16 @@ def test_s3_deliver_appends_the_quote_to_the_composer_and_empties_the_basket(kar
 
     # A draft already in the composer stays first, a blank line between.
     page.fill("#pane-reply-input", "borrador")
-    page.locator("#tab-files").click()
     page.locator("#diff-cmt-deliver").click()
 
     expected = "\n\n".join([
         "> `src/one.py` (+11–12)\n> +added <script>alert(3)</script>\n> +second added\n\nojo acá",
         "> `src/one.py` (-11)\n> -removed <img src=x onerror=alert(2)>\n\ny esto se fue",
     ])
-    assert page.locator("#pane-reply-input").input_value() == "borrador\n\n" + expected
+    # Today's composer is a single-line <input>: the seam collapses the
+    # line breaks to one space (a textarea would keep them verbatim).
+    one_line = re.sub(r"\s*\n\s*", " ", expected).strip()
+    assert page.locator("#pane-reply-input").input_value() == "borrador " + one_line
     # The conversation/composer view is showing and nothing was sent.
     assert page.locator("#tab-agent").get_attribute("aria-selected") == "true"
     assert page.locator("#pane-reply-input").evaluate("el => document.activeElement === el")
@@ -355,8 +358,9 @@ def test_s4_cap_200_rejects_the_201st_with_feedback(karaoke_app):
 def test_s4_empty_or_whitespace_note_never_saves(karaoke_app):
     h = karaoke_app()
     page, _ = open_changes(h, per_file_answers())
+    # Cancel keeps the selection, so one tap serves every attempt.
+    select_rows(page, '#files-diff-content .diff-row[data-new="11"]')
     for note in ("", "   ", "\n\t"):
-        select_rows(page, '#files-diff-content .diff-row[data-new="11"]')
         page.locator("#diff-cmt-add").click()
         page.locator("#diff-comment-sheet.open").wait_for()
         page.locator("#diff-cmt-note").fill(note)

@@ -188,6 +188,59 @@
       ? "split" : "unified";
   }
 
+  /* ---------------- P132-25: diff comments (pure helpers) ---------------
+   * The basket is DiffComments (diff-comments.js); these are the pieces
+   * the painter needs to anchor it. Tested in tests/js/diff-comments.test.js
+   * and exported as Cockpit.DiffComment. */
+
+  var DIFF_NEW_PATH_RE = /^\+\+\+ b\/(.+)$/;
+  var DIFF_OLD_PATH_RE = /^--- a\/(.+)$/;
+
+  /* The file a diff header line announces, or "" when the line is not
+   * one. `+++ b/<path>` names the new side; a deleted file only has
+   * `--- a/<path>` before `+++ /dev/null`. */
+  function diffPathOfHeader(text) {
+    var line = String(text == null ? "" : text);
+    var m = DIFF_NEW_PATH_RE.exec(line) || DIFF_OLD_PATH_RE.exec(line);
+    return m ? m[1] : "";
+  }
+
+  /* The painter's plan row keyed exactly like a DiffModel row, so a
+   * comment saved from the DOM anchors by DiffModel.diffRowKey. */
+  function diffPlanRowKey(row, model) {
+    var m = model || (typeof global !== "undefined" && global.DiffModel) || null;
+    if (!m || typeof m.diffRowKey !== "function") return "";
+    return m.diffRowKey({ kind: row.kind, oldNo: row.old, newNo: row.new, text: row.text });
+  }
+
+  /* Where the basket's chips go. `present` is the painted rows in DOM
+   * order as {key, path}; a comment anchors under the FIRST painted row
+   * matching its LAST selected row (key AND path — the same line text
+   * can exist in two files of an aggregate diff, and a split context row
+   * is painted on both sides). Everything else is unanchored: shown in
+   * the top banner, never dropped (collie changes-view.tsx oracle). */
+  function planCommentChips(comments, present) {
+    var list = Array.isArray(comments) ? comments : [];
+    var src = Array.isArray(present) ? present : [];
+    var anchored = [];
+    var unanchored = [];
+    for (var i = 0; i < list.length; i += 1) {
+      var comment = list[i];
+      if (!comment || !Array.isArray(comment.rows) || comment.rows.length === 0) continue;
+      var last = comment.rows[comment.rows.length - 1];
+      var index = -1;
+      for (var k = 0; k < src.length; k += 1) {
+        if (src[k].key === last.key && (src[k].path || "") === (comment.path || "")) {
+          index = k;
+          break;
+        }
+      }
+      if (index >= 0) anchored.push({ comment: comment, index: index });
+      else unanchored.push(comment);
+    }
+    return { anchored: anchored, unanchored: unanchored };
+  }
+
   function createCockpit(deps) {
     var t = deps.t;
     var readFetch = deps.readFetch;
@@ -456,7 +509,8 @@
 
   function rerenderCurrentDiff() {
     if (!filesDiffCurrent) return;
-    renderColoredDiff(filesDiffCurrent.lines, filesDiffCurrent.raw, filesDiffCurrent.path);
+    /* The same diff again (split toggle, resize): the selection stays. */
+    renderColoredDiff(filesDiffCurrent.lines, filesDiffCurrent.raw, filesDiffCurrent.path, true);
   }
 
   function toggleDiffSplit() {
@@ -479,6 +533,386 @@
   if (filesDiffSplitToggle) filesDiffSplitToggle.addEventListener("click", toggleDiffSplit);
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("resize", onDiffSplitResize);
+  }
+
+  /* P132-25: diff comments — the basket is DiffComments (per pane, in
+   * sessionStorage). cockpit.js owns the DOM half: tappable rows, the
+   * sticky action bar, the comment sheet and the chips. Every byte of
+   * note or diff text is painted with textContent; nothing here reads an
+   * HTML string. */
+  var diffUnanchored = $("files-diff-unanchored");
+  var diffCommentBar = $("files-diff-comment-bar");
+  var diffCmtClear = $("diff-cmt-clear");
+  var diffCmtAdd = $("diff-cmt-add");
+  var diffCmtDeliver = $("diff-cmt-deliver");
+  var diffCommentSheet = $("diff-comment-sheet");
+  var diffCommentBackdrop = $("diff-comment-backdrop");
+  var diffCmtTitle = $("diff-cmt-title");
+  var diffCmtClose = $("diff-cmt-close");
+  var diffCmtQuote = $("diff-comment-quote");
+  var diffCmtNote = $("diff-cmt-note");
+  var diffCmtSave = $("diff-cmt-save");
+  var diffCmtCancel = $("diff-cmt-cancel");
+  var diffCmtDelete = $("diff-cmt-delete");
+  /* "path\nkey" → the painted row's DiffModel coordinates (one paint);
+   * the selected ids (survive a re-paint of the same diff); the comment
+   * being edited (null = new) and the rows a new one will quote. */
+  var diffRowIndex = {};
+  var diffSelected = {};
+  var diffSheetEditing = null;
+  var diffSheetPending = null;
+  var diffSheetFocusReturn = null;
+
+  function diffCommentsModule() {
+    var dc = window.DiffComments;
+    var dm = window.DiffModel;
+    if (!dc || !dm) return null;
+    if (typeof dc.add !== "function" || typeof dc.formatAll !== "function" ||
+        typeof dc.load !== "function") return null;
+    if (typeof dm.lineLabel !== "function" || typeof dm.captureDiffLines !== "function") return null;
+    return dc;
+  }
+
+  function diffRowId(path, key) {
+    return (path || "") + "\n" + key;
+  }
+
+  function diffRowIdOf(el) {
+    return diffRowId(el.getAttribute("data-row-path"), el.getAttribute("data-row-key"));
+  }
+
+  /* The pane whose diff is on screen: the one it was painted for, so a
+   * chip, an edit or a delivery always lands on the basket it came from
+   * even after the cockpit moved to another pane. */
+  function diffBasketPane() {
+    if (filesDiffCurrent && filesDiffCurrent.pane != null) return filesDiffCurrent.pane;
+    return effectivePaneForReads() || "";
+  }
+
+  function setDiffCmtButton(btn, key, n) {
+    if (!btn) return;
+    btn.textContent = t(key) + " (" + n + ")";
+    btn.disabled = n === 0;
+    btn.setAttribute("aria-disabled", n === 0 ? "true" : "false");
+  }
+
+  function selectedDiffRows() {
+    var els = filesDiffContent.querySelectorAll('[data-row-key][aria-pressed="true"]');
+    var seen = {};
+    var rows = [];
+    for (var i = 0; i < els.length; i += 1) {
+      var id = diffRowIdOf(els[i]);
+      var info = diffRowIndex[id];
+      if (!info || seen[id]) continue;  // a split context row is painted twice
+      seen[id] = 1;
+      rows.push({
+        key: els[i].getAttribute("data-row-key"), kind: info.kind,
+        oldNo: info.old, newNo: info.new, text: info.text,
+      });
+    }
+    return rows;
+  }
+
+  /* The bar rides the structured diff: «Limpiar (N)» and «Comentar (N)»
+   * count the selection, «Entregar (M)» the pane's basket. */
+  function syncCommentBar() {
+    var shown = !!diffCommentsModule() && !!(filesDiffCurrent && filesDiffCurrent.structured);
+    if (diffCommentBar) diffCommentBar.classList.toggle("hidden", !shown);
+    if (!shown) return;
+    var selected = selectedDiffRows().length;
+    var basket = diffCommentsModule().count(diffBasketPane());
+    setDiffCmtButton(diffCmtClear, "files.cmt_clear", selected);
+    setDiffCmtButton(diffCmtAdd, "files.cmt_comment", selected);
+    setDiffCmtButton(diffCmtDeliver, "files.cmt_deliver", basket);
+  }
+
+  function hideCommentChrome() {
+    if (diffCommentBar) diffCommentBar.classList.add("hidden");
+    if (!diffUnanchored) return;
+    diffUnanchored.classList.add("hidden");
+    var title = diffUnanchored.firstElementChild;
+    while (title && title.nextElementSibling) diffUnanchored.removeChild(title.nextElementSibling);
+  }
+
+  /* Every painted chip goes before the basket paints again: an edit,
+   * a delete or a delivery re-anchors the whole basket, and the chips
+   * of the previous paint must not accumulate under the rows. */
+  function removeCommentChips() {
+    var chips = filesDiffContent.querySelectorAll(".diff-comment-chip");
+    for (var i = 0; i < chips.length; i += 1) {
+      if (chips[i].parentNode) chips[i].parentNode.removeChild(chips[i]);
+    }
+    hideCommentChrome();
+  }
+
+  function clearDiffSelection() {
+    diffSelected = {};
+    var els = filesDiffContent.querySelectorAll('[data-row-key][aria-pressed="true"]');
+    for (var i = 0; i < els.length; i += 1) {
+      els[i].setAttribute("aria-pressed", "false");
+      els[i].classList.remove("diff-row-selected");
+    }
+    syncCommentBar();
+  }
+
+  /* One tap: toggle. The selection is per file — a row of another file
+   * in the aggregate diff starts afresh (one quote header per comment). */
+  function toggleDiffRow(el) {
+    var pressed = el.getAttribute("aria-pressed") === "true";
+    if (!pressed) {
+      var path = el.getAttribute("data-row-path");
+      var els = filesDiffContent.querySelectorAll('[data-row-key][aria-pressed="true"]');
+      var mixed = false;
+      for (var i = 0; i < els.length; i += 1) {
+        if (els[i].getAttribute("data-row-path") !== path) mixed = true;
+      }
+      if (mixed) clearDiffSelection();
+    }
+    var id = diffRowIdOf(el);
+    if (pressed) {
+      el.setAttribute("aria-pressed", "false");
+      el.classList.remove("diff-row-selected");
+      delete diffSelected[id];
+    } else {
+      el.setAttribute("aria-pressed", "true");
+      el.classList.add("diff-row-selected");
+      diffSelected[id] = 1;
+    }
+    syncCommentBar();
+  }
+
+  function buildCommentChip(comment, unanchored) {
+    var dm = window.DiffModel;
+    var chip = document.createElement("div");
+    chip.className = "diff-comment-chip" + (unanchored ? " diff-comment-unanchored" : "");
+    chip.setAttribute("role", "button");
+    chip.setAttribute("tabindex", "0");
+    chip.setAttribute("data-comment-id", comment.id);
+    var label = diffLineLabel(dm, comment.rows);
+    var place = dm && typeof dm.displayPath === "function"
+      ? dm.displayPath(comment.repo, comment.path) : (comment.path || "");
+    chip.setAttribute("aria-label", t("files.cmt_edit_title") + ": " + comment.note);
+    var labelEl = document.createElement("span");
+    labelEl.className = "diff-comment-label";
+    /* An unanchored chip names its file: it is not under the row. */
+    labelEl.textContent = (unanchored && place ? place + " · " : "") + label;
+    var noteEl = document.createElement("span");
+    noteEl.className = "diff-comment-note";
+    noteEl.textContent = comment.note;
+    chip.appendChild(labelEl);
+    chip.appendChild(noteEl);
+    return chip;
+  }
+
+  function diffLineLabel(dm, rows) {
+    return dm && typeof dm.lineLabel === "function" ? dm.lineLabel(rows || []) : "";
+  }
+
+  /* Chips after every paint of a structured diff, and after each change
+   * to the basket: anchored under their row (under the whole pair in
+   * the split view), the rest in the top banner. */
+  function paintCommentChips() {
+    removeCommentChips();
+    var dc = diffCommentsModule();
+    if (!dc) return;
+    var basket = dc.load(diffBasketPane());
+    if (!basket.length) return;
+    var els = filesDiffContent.querySelectorAll("[data-row-key]");
+    var present = [];
+    for (var i = 0; i < els.length; i += 1) {
+      present.push({ key: els[i].getAttribute("data-row-key"), path: els[i].getAttribute("data-row-path"), el: els[i] });
+    }
+    var plan = planCommentChips(basket, present);
+    var byIndex = {};
+    for (var a = 0; a < plan.anchored.length; a += 1) {
+      var at = plan.anchored[a].index;
+      (byIndex[at] = byIndex[at] || []).push(plan.anchored[a].comment);
+    }
+    for (var idx in byIndex) {
+      var row = present[idx].el;
+      var end = row.parentElement && row.parentElement.classList.contains("diff-pair")
+        ? row.parentElement : row;
+      var group = byIndex[idx];
+      for (var g = 0; g < group.length; g += 1) {
+        end.parentNode.insertBefore(buildCommentChip(group[g], false), end.nextSibling);
+        end = end.nextSibling;
+      }
+    }
+    if (plan.unanchored.length && diffUnanchored) {
+      for (var u = 0; u < plan.unanchored.length; u += 1) {
+        diffUnanchored.appendChild(buildCommentChip(plan.unanchored[u], true));
+      }
+      diffUnanchored.classList.remove("hidden");
+    }
+  }
+
+  function openChipSheet(chip) {
+    var dc = diffCommentsModule();
+    if (!dc || !chip) return;
+    var id = chip.getAttribute("data-comment-id");
+    var basket = dc.load(diffBasketPane());
+    for (var i = 0; i < basket.length; i += 1) {
+      if (basket[i].id === id) { openCommentSheet(basket[i]); return; }
+    }
+  }
+
+  /* The sheet: the quoted lines (textContent), the note, Guardar /
+   * Cancelar / Eliminar — Eliminar only while editing. */
+  function openCommentSheet(comment) {
+    var dm = window.DiffModel;
+    var editing = !!comment;
+    var rows = editing ? comment.rows : selectedDiffRows();
+    if (!rows.length) return;
+    var repo = editing ? comment.repo : filesDiffScope.repo;
+    var path = editing ? comment.path : null;
+    if (!editing) {
+      var first = filesDiffContent.querySelector('[data-row-key][aria-pressed="true"]');
+      path = first ? (first.getAttribute("data-row-path") || "") : "";
+    }
+    diffSheetEditing = editing ? comment.id : null;
+    diffSheetPending = { repo: repo || null, path: path || "", rows: rows };
+    diffSheetFocusReturn = document.activeElement;
+    if (diffCmtQuote) diffCmtQuote.textContent = dm.captureDiffLines(rows).join("\n");
+    if (diffCmtTitle) {
+      diffCmtTitle.textContent = (editing ? t("files.cmt_edit_title") : t("files.cmt_new_title")) +
+        " · " + (dm.displayPath ? dm.displayPath(repo, path) : path) + " (" + diffLineLabel(dm, rows) + ")";
+    }
+    if (diffCmtNote) {
+      diffCmtNote.value = editing ? comment.note : "";
+      diffCmtNote.removeAttribute("aria-invalid");
+    }
+    if (diffCmtDelete) diffCmtDelete.classList.toggle("hidden", !editing);
+    if (diffCommentSheet) {
+      diffCommentSheet.classList.add("open");
+      diffCommentSheet.removeAttribute("inert");
+    }
+    if (diffCommentBackdrop) diffCommentBackdrop.classList.add("open");
+    try { diffCmtNote.focus(); } catch (err) { /* detached */ }
+  }
+
+  function closeCommentSheet() {
+    diffSheetEditing = null;
+    diffSheetPending = null;
+    if (diffCommentSheet) {
+      diffCommentSheet.classList.remove("open");
+      diffCommentSheet.setAttribute("inert", "");
+    }
+    if (diffCommentBackdrop) diffCommentBackdrop.classList.remove("open");
+    if (diffSheetFocusReturn && typeof diffSheetFocusReturn.focus === "function") {
+      try { diffSheetFocusReturn.focus(); } catch (err) { /* detached */ }
+    }
+    diffSheetFocusReturn = null;
+  }
+
+  function saveCommentSheet() {
+    var dc = diffCommentsModule();
+    if (!dc || !diffSheetPending) return;
+    var note = diffCmtNote ? diffCmtNote.value : "";
+    if (!note.trim()) {
+      /* S4: an empty or whitespace note never saves. */
+      setFilesStatus(t("files.cmt_empty"));
+      if (diffCmtNote) {
+        diffCmtNote.setAttribute("aria-invalid", "true");
+        try { diffCmtNote.focus(); } catch (err) { /* detached */ }
+      }
+      return;
+    }
+    var pane = diffBasketPane();
+    var res = diffSheetEditing
+      ? dc.update(pane, diffSheetEditing, { note: note })
+      : dc.add(pane, { repo: diffSheetPending.repo, path: diffSheetPending.path, rows: diffSheetPending.rows, note: note });
+    if (!res.ok) {
+      /* S4: the 201st comment (or a refused storage) keeps the sheet open
+       * and the note typed, and says why. */
+      setFilesStatus(res.reason === "cap" ? t("files.cmt_cap") : t("files.cmt_save_fail"));
+      try { diffCmtNote.focus(); } catch (err) { /* detached */ }
+      return;
+    }
+    var wasEditing = !!diffSheetEditing;
+    closeCommentSheet();
+    if (!wasEditing) clearDiffSelection();
+    paintCommentChips();
+    syncCommentBar();
+  }
+
+  function deleteCommentSheet() {
+    var dc = diffCommentsModule();
+    if (!dc || !diffSheetEditing) return;
+    dc.remove(diffBasketPane(), diffSheetEditing);
+    closeCommentSheet();
+    paintCommentChips();
+    syncCommentBar();
+  }
+
+  /* S3: the whole basket to the composer through ComposerDraft.append —
+   * never a send. The basket is cleared ONLY once the seam took the
+   * text; a refusal (another pane's composer, no text) keeps it. */
+  function deliverComments() {
+    var dc = diffCommentsModule();
+    if (!dc) return;
+    var pane = diffBasketPane();
+    var basket = dc.load(pane);
+    if (!basket.length) return;
+    var text = dc.formatAll(basket);
+    var seam = window.ComposerDraft;
+    if (!text || !seam || typeof seam.append !== "function" || seam.append(pane, text) !== true) {
+      setFilesStatus(t("files.cmt_deliver_fail"));
+      return;
+    }
+    dc.clear(pane);
+    clearDiffSelection();
+    paintCommentChips();
+    syncCommentBar();
+  }
+
+  function closestWithin(target, selector, root) {
+    var el = target;
+    while (el && el !== root) {
+      if (el.classList && el.classList.contains(selector)) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function onDiffContentActivate(target, root) {
+    var chip = closestWithin(target, "diff-comment-chip", root);
+    if (chip) { openChipSheet(chip); return true; }
+    if (!diffCommentsModule()) return false;
+    var row = closestWithin(target, "diff-row", root) || closestWithin(target, "diff-half", root);
+    if (row && row.hasAttribute("data-row-key")) { toggleDiffRow(row); return true; }
+    return false;
+  }
+
+  if (filesDiffContent) {
+    filesDiffContent.addEventListener("click", function (event) {
+      onDiffContentActivate(event.target, filesDiffContent);
+    });
+    filesDiffContent.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (onDiffContentActivate(event.target, filesDiffContent)) event.preventDefault();
+    });
+  }
+  if (diffUnanchored) {
+    diffUnanchored.addEventListener("click", function (event) {
+      onDiffContentActivate(event.target, diffUnanchored);
+    });
+    diffUnanchored.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (onDiffContentActivate(event.target, diffUnanchored)) event.preventDefault();
+    });
+  }
+  if (diffCmtClear) diffCmtClear.addEventListener("click", clearDiffSelection);
+  if (diffCmtAdd) diffCmtAdd.addEventListener("click", function () { openCommentSheet(null); });
+  if (diffCmtDeliver) diffCmtDeliver.addEventListener("click", deliverComments);
+  if (diffCmtSave) diffCmtSave.addEventListener("click", saveCommentSheet);
+  if (diffCmtCancel) diffCmtCancel.addEventListener("click", closeCommentSheet);
+  if (diffCmtDelete) diffCmtDelete.addEventListener("click", deleteCommentSheet);
+  if (diffCmtClose) diffCmtClose.addEventListener("click", closeCommentSheet);
+  if (diffCommentBackdrop) diffCommentBackdrop.addEventListener("click", closeCommentSheet);
+  if (diffCommentSheet) {
+    diffCommentSheet.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") closeCommentSheet();
+    });
   }
 
   var filesFetchSeq = 0;  // stale-response guard: only the newest load paints
@@ -1115,12 +1549,47 @@
    * tokens of P132-28, painted with createElement + textContent ONLY:
    * untrusted diff text is never HTML, in either layout. */
 
-  /* The diff painter's only text sink. */
-  function resetDiffContent() {
+  /* The diff painter's only text sink. P132-25: it also drops the
+   * comment chrome of the previous diff — the row index, the bar, the
+   * unanchored banner and (unless the SAME diff is re-rendered) the
+   * selection. */
+  function resetDiffContent(keepSelection) {
     filesDiffContent.textContent = "";
     filesDiffContent.classList.remove("diff-split");
     filesDiffContent.style.removeProperty("--diff-gutter-ch");
     filesDiffCurrent = null;
+    diffRowIndex = {};
+    if (!keepSelection) diffSelected = {};
+    hideCommentChrome();
+  }
+
+  /* P132-25: a code row becomes a toggle button carrying its stable
+   * DiffModel key and its file — the anchor a chip later finds again.
+   * `ctx` walks the paint: the file the last header announced, the
+   * requested path as the fallback, and the index of every painted row. */
+  var DIFF_GIT_HEADER_RE = /^diff --git /;
+
+  function trackDiffHeader(ctx, row) {
+    if (!ctx) return;
+    if (DIFF_GIT_HEADER_RE.test(row.text)) ctx.path = null;  // a new file section
+    var announced = diffPathOfHeader(row.text);
+    if (announced) ctx.path = announced;
+  }
+
+  function markDiffRow(el, row, ctx) {
+    if (!ctx) return;
+    var key = diffPlanRowKey(row, window.DiffModel);
+    var path = ctx.path || ctx.fallback || "";
+    var id = diffRowId(path, key);
+    el.setAttribute("data-row-key", key);
+    el.setAttribute("data-row-path", path);
+    ctx.index[id] = { kind: row.kind, old: row.old, new: row.new, text: row.text };
+    if (ctx.interactive) {
+      el.setAttribute("role", "button");
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("aria-pressed", diffSelected[id] ? "true" : "false");
+      if (diffSelected[id]) el.classList.add("diff-row-selected");
+    }
   }
 
   /* P132-28: the tokeniser for one diff, or null when its code paints
@@ -1166,8 +1635,9 @@
 
   /* A unified row, or a hunk/header line across the full width (the
    * split view uses the same full-width lines between its pairs). */
-  function appendDiffLine(frag, row, highlight) {
+  function appendDiffLine(frag, row, highlight, ctx) {
     if (row.kind === "hunk" || row.kind === "header") {
+      trackDiffHeader(ctx, row);
       var line = document.createElement("span");
       line.className = "diff-line diff-line-" + row.kind;
       line.textContent = row.text;
@@ -1194,13 +1664,14 @@
     div.appendChild(gNew);
     div.appendChild(signCell);
     div.appendChild(code);
+    markDiffRow(div, row, ctx);
     frag.appendChild(div);
   }
 
   /* P132-27: one half of a side-by-side pair — the row's own gutter
    * number, its sign and its code. A null row is the empty padding cell
    * that keeps the shorter side of a del/add run aligned. */
-  function buildDiffHalf(side, row, highlight) {
+  function buildDiffHalf(side, row, highlight, ctx) {
     var half = document.createElement("div");
     half.className = "diff-half diff-half-" + side;
     if (!row) half.classList.add("diff-half-empty");
@@ -1217,6 +1688,7 @@
     half.appendChild(gutter);
     half.appendChild(signCell);
     half.appendChild(code);
+    if (row) markDiffRow(half, row, ctx);
     return half;
   }
 
@@ -1225,18 +1697,18 @@
    * both sides, null padding on the shorter side); hunk and header rows
    * span the full width like in the unified view. Each pair is one
    * two-track grid row, so its halves share top and height. */
-  function paintSplitRows(frag, plan, rows, highlight) {
+  function paintSplitRows(frag, plan, rows, highlight, ctx) {
     var pairs = window.DiffModel.splitLines(rows);
     for (var i = 0; i < pairs.length; i += 1) {
       var pair = pairs[i];
       if (pair.kind === "full") {
-        appendDiffLine(frag, plan.rows[pair.i], highlight);
+        appendDiffLine(frag, plan.rows[pair.i], highlight, ctx);
         continue;
       }
       var div = document.createElement("div");
       div.className = "diff-pair";
-      div.appendChild(buildDiffHalf("old", pair.left === null ? null : plan.rows[pair.left], highlight));
-      div.appendChild(buildDiffHalf("new", pair.right === null ? null : plan.rows[pair.right], highlight));
+      div.appendChild(buildDiffHalf("old", pair.left === null ? null : plan.rows[pair.left], highlight, ctx));
+      div.appendChild(buildDiffHalf("new", pair.right === null ? null : plan.rows[pair.right], highlight, ctx));
       frag.appendChild(div);
     }
   }
@@ -1255,20 +1727,31 @@
     );
     var split = splittable && layout === "split";
     filesDiffContent.classList.toggle("diff-split", split);
+    /* P132-25: rows are tappable only with the comment basket on the page. */
+    var ctx = {
+      path: null, fallback: path || "", index: diffRowIndex,
+      interactive: !!diffCommentsModule(),
+    };
     var frag = document.createDocumentFragment();
     if (split) {
-      paintSplitRows(frag, plan, parsed.rows, highlight);
+      paintSplitRows(frag, plan, parsed.rows, highlight, ctx);
     } else {
       for (var i = 0; i < plan.rows.length; i += 1) {
-        appendDiffLine(frag, plan.rows[i], highlight);
+        appendDiffLine(frag, plan.rows[i], highlight, ctx);
       }
     }
     filesDiffContent.appendChild(frag);
+    filesDiffCurrent.structured = true;
+    paintCommentChips();
+    syncCommentBar();
   }
 
-  function renderColoredDiff(lines, rawBody, path) {
-    resetDiffContent();
-    filesDiffCurrent = { lines: lines || null, raw: rawBody || null, path: path || null };
+  function renderColoredDiff(lines, rawBody, path, keepSelection) {
+    resetDiffContent(keepSelection);
+    filesDiffCurrent = {
+      lines: lines || null, raw: rawBody || null, path: path || null,
+      pane: effectivePaneForReads() || "",
+    };
     if (window.DiffModel && typeof window.DiffModel.parseUnifiedDiff === "function") {
       var raw = (rawBody !== null && rawBody !== undefined) ? rawBody
         : (lines && lines.length ? lines.map(function (l) { return l.text; }).join("\n") : "");
@@ -1701,6 +2184,9 @@
   function historyPaneChanged() {
     filesFetchSeq++;
     resetImageViewerState();
+    /* P132-25: an open comment sheet belongs to the pane it was opened
+     * on — it closes before the old pane's state is dropped. */
+    closeCommentSheet();
     /* P132-49: the SubagentSheet belongs to the pane it was opened on — it
      * closes (and stops its poll) before anything of the old pane is reset. */
     if (subagentSheet) subagentSheet.paneChanged();
@@ -2953,7 +3439,7 @@
     };
   }
 
-  var api = { createCockpit: createCockpit, TermFind: { ranges: termFindRanges, plan: termFindPlan }, DiffRender: { plan: diffRenderPlan, scopeQuery: diffScopeQuery, errorDetail: diffErrorDetail }, Split: { MIN_WIDTH: SPLIT_MIN_WIDTH, STORAGE_KEY: SPLIT_STORAGE_KEY, isSplitViewport: isSplitViewport, isSecondaryTab: isSecondaryTab, readPref: readSplitPref, writePref: writeSplitPref, resolvePanels: resolveSplitPanels }, DiffSplit: { MIN_WIDTH: SPLIT_MIN_WIDTH, STORAGE_KEY: DIFF_SPLIT_STORAGE_KEY, isSplitViewport: isSplitViewport, readPref: readDiffSplitPref, writePref: writeDiffSplitPref, resolve: resolveDiffLayout } };
+  var api = { createCockpit: createCockpit, TermFind: { ranges: termFindRanges, plan: termFindPlan }, DiffRender: { plan: diffRenderPlan, scopeQuery: diffScopeQuery, errorDetail: diffErrorDetail }, Split: { MIN_WIDTH: SPLIT_MIN_WIDTH, STORAGE_KEY: SPLIT_STORAGE_KEY, isSplitViewport: isSplitViewport, isSecondaryTab: isSecondaryTab, readPref: readSplitPref, writePref: writeSplitPref, resolvePanels: resolveSplitPanels }, DiffSplit: { MIN_WIDTH: SPLIT_MIN_WIDTH, STORAGE_KEY: DIFF_SPLIT_STORAGE_KEY, isSplitViewport: isSplitViewport, readPref: readDiffSplitPref, writePref: writeDiffSplitPref, resolve: resolveDiffLayout }, DiffComment: { planChips: planCommentChips, diffPathOfHeader: diffPathOfHeader, diffPlanRowKey: diffPlanRowKey } };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

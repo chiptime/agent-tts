@@ -2361,6 +2361,34 @@
     })
     : null;
 
+  /* Composer draft seam (P132-25 S3): a module hands the pane's composer
+   * a ready text — today the diff comments' quote blocks. It is APPENDED
+   * after whatever the operator is typing (a blank line between), the
+   * conversation tab is shown and the input focused; it NEVER sends —
+   * sending stays the composer's verified path. Today's composer is a
+   * single-line <input>, which drops "\n" on assignment: there the line
+   * breaks collapse to one space (a readable one-liner); a textarea keeps
+   * the exact text. When A132-02 lands the persistent multiline draft,
+   * this seam writes THAT store and the callers do not change. When the
+   * composer is showing another pane it touches nothing and returns
+   * false, so a basket never lands on the wrong agent. */
+  window.ComposerDraft = {
+    append: function (paneId, text) {
+      var value = String(text == null ? "" : text);
+      if (!value.trim()) return false;
+      var composerPane = replyForm ? (replyForm.getAttribute("data-pane") || "") : "";
+      if (paneId && composerPane && String(paneId) !== composerPane) return false;
+      var singleLine = replyInput.tagName === "INPUT";
+      if (singleLine) value = value.replace(/\s*\n\s*/g, " ");
+      var current = replyInput.value;
+      replyInput.value = current.trim() ? current + (singleLine ? " " : "\n\n") + value : value;
+      var agentTab = document.getElementById("tab-agent");
+      if (agentTab && agentTab.getAttribute("aria-selected") !== "true") agentTab.click();
+      try { replyInput.focus(); } catch (err) { /* detached */ }
+      return true;
+    }
+  };
+
   /* Approval dialog (opencode): a blocked agent cannot be reached with a
    * prompt — herdr refuses it before writing any input — so the answer goes
    * through opencode's permission API. Fetched once per pane: renderPending
