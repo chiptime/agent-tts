@@ -31,7 +31,7 @@ Delivery: work-unit commits on the feature branch (lead-owned merge/PR; this wor
 | T3 | S1,S2 | inline | done | `1dc2ea23` — `settings.js`: `migrateFonts` (pure, exported), `fonts` model + legacy `font` mirror, 3 CSS variables, 3 row wiring; Node 31/31 |
 | T4 | S1,S3 | inline | done | `1dc2ea23` — `index.html`: `:root` 3 vars (`--fs-*` = chat, `--fs-term`, `--fs-composer`), `.view-screen` on `--fs-term`, composer textarea (inline + expanded) on `--fs-composer`, 3 rows (keywords) + 44px floor |
 | T5 | S1 | inline | done | `1dc2ea23` — `i18n/{es,en}.js`: `settings.font_{chat,terminal,composer}` + 9 `settings.font_<zone>_<step>` labels each (old 4 keys replaced, both locales in sync) |
-| T6 | S3 | inline | done | `1dc2ea23` — `EXPECTED_DIGESTS` re-pinned (`/`, `/settings.js`, both i18n); Node 1841/1841; Playwright 43 passed; unit static-touching 397 passed (L7) — verifier pending |
+| T6 | S3 | inline | done | `1dc2ea23` — `EXPECTED_DIGESTS` re-pinned (`/`, `/settings.js`, both i18n); Node 1841/1841; Playwright 43 passed; unit static-touching 397 passed (L9) — verifier pending |
 
 ## Log
 
