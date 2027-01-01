@@ -26,7 +26,7 @@ brief's Goal detail and the fleet dossier's wording kept verbatim under each one
   - Checks: Node controller with a fake timer (interval handle, `clearInterval` count, http call counts); Playwright counts real requests over the 2 s cadence.
 - **S3:** cambio de pane descarta estado, detiene poll y descarta respuestas en vuelo del pane anterior.
   - Brief: "switching active pane immediately closes/discards sheet state, stops any active interval, and ignores any in-flight response from the old pane (epoch/paneId guard!)."
-  - Checks: Node (epoch guard with an unresolved promise, re-open on another pane, self-heal when `paneOf()` moves without the hook); Playwright (pane switch through the pane picker with a parked in-flight poll).
+  - Checks: Node (epoch guard with an unresolved promise, re-open on another pane, self-heal when `paneOf()` moves without the hook); Playwright (pane switch through the 5 s `/herd` poll moving the focused pane — the header picker sits under the open sheet — with a parked in-flight poll).
 - **S4:** pasos/prompt/reporte pintados con `textContent` (0 nodos HTML inyectados) + karaoke del turno padre intacto.
   - Brief: "all steps, prompt, and report rendered strictly via `textContent` (ZERO `innerHTML` sinks!); parent turn's `.reader-content` and `readableReplay` remain 100% untouched!"
   - Dossier: "**S4:** prompt, pasos y reporte renderizados estrictamente con `textContent` (0 nodos HTML inyectados, 0 sinks `innerHTML`), y karaoke / `.reader-content` del turno padre 100% intactos."
@@ -70,7 +70,7 @@ opens the sheet on the pane's subagent LIST and the operator picks one — the b
   status: done (independent verifier: pending — the lead dispatches it, per the dossier) ·
   commit: e0e72935.
 - T5 — S1..S4 · route: inline · verification (Node, pytest focused, Playwright quartet, full
-  Unit/API to a sandbox log) + record the outcome · status: done · commit: e0e72935 / C4.
+  Unit/API to a sandbox log) + record the outcome · status: done · commit: e0e72935 / 0cc48513.
 
 Route note: one unit of behaviour (module, wiring and its tests share one contract), no writer
 reason (no parallel independent units; context backstop not reached) — written inline.
