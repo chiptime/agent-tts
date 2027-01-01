@@ -93,8 +93,10 @@ TURNS = {
 }
 
 # The page's own periodic beats: never the shortcuts', armed or fired.
+# /call-history/rendered is the harness's own default boot read of the
+# rendered call page (conftest), not always finished when load() returns.
 PERIODIC = {"/herd", "/view", "/hook/permissions", "/devices", "/approval/current",
-            "/sent", "/call-history", "/calls", "/build"}
+            "/sent", "/call-history", "/call-history/rendered", "/calls", "/build"}
 
 PREFIX = "Control+b"
 TAUGHT = "herdr-brain-shortcuts-taught"
@@ -113,6 +115,11 @@ def shortcuts_app(karaoke_app, viewport):
     harness.respond("/operator/claude-commands", {"detail": "no claude commands"},
                     status=404, query=("pane_id",))
     harness.respond("/conversation", TURNS, query=("pane_id",))
+    # The history reading view's own first page: openHistoryTab() (the
+    # verified find opener) loads it on entry — pre-existing traffic.
+    harness.respond("/history", {"pane_id": "w1:p1", "agent": "claude", "session_id": "ses_motor00000000",
+                                 "title": "Motor", "turns": TURNS["turns"], "reason": None,
+                                 "cursor": None, "has_more": False}, query=("pane_id", "cursor", "limit"))
     harness.respond("/pane/w1%3Ap1/mirror", {"screen_runs": [], "text": "$ ", "pane_id": "w1:p1"})
     harness.respond("/pane/reply", {"ok": True}, method="POST")
     harness.respond("/workspace/focus", {"ok": True, "workspace_id": "w2"}, method="POST")
@@ -251,13 +258,19 @@ def test_prefix_s_opens_settings_and_z_toggles_zen(karaoke_app):
     expect(page.locator("#settings-sheet")).not_to_have_attribute("inert", "")
     assert "zen" not in (page.evaluate("() => document.body.className") or "")
     # With the sheet open its zen row is on screen: the arm now hints it.
+    page.locator("#zen-btn").scroll_into_view_if_needed()
     blur(page)
     page.keyboard.press(PREFIX)
     expect(hints(page)).to_be_visible()
     assert hint_for(page, "#zen-btn") == ["z"]
     page.keyboard.press("z")
     assert "zen" in page.evaluate("() => document.body.className")
-    page.keyboard.press("Escape")  # Escape stays the sheets': exits zen
+    # Escape stays the sheets' (the app.js cascade): the settings sheet
+    # on top closes first, zen exits on the next one.
+    page.keyboard.press("Escape")
+    expect(page.locator("#settings-sheet")).not_to_have_class(re.compile(r"\bopen\b"))
+    assert "zen" in page.evaluate("() => document.body.className")
+    page.keyboard.press("Escape")
     assert "zen" not in page.evaluate("() => document.body.className")
     assert drawer_open(page) is False
     assert_clean(harness)
@@ -286,15 +299,17 @@ def test_prefix_slash_opens_the_history_find_bar_and_focuses_it(karaoke_app):
     assert_clean(harness)
 
 
-def test_prefix_i_focuses_the_composer_even_from_another_tab(karaoke_app):
+def test_prefix_i_focuses_the_shared_composer_even_from_another_tab(karaoke_app):
     harness, page = phone(karaoke_app)
     page.locator("#tab-terminal").click()
     expect(page.locator("#tab-terminal")).to_have_attribute("aria-selected", "true")
     chord(page, "i")
-    expect(page.locator("#tab-agent")).to_have_attribute("aria-selected", "true")
+    # The composer is shared by every reading view: the tab stays, the
+    # caret lands in the draft.
+    expect(page.locator("#tab-terminal")).to_have_attribute("aria-selected", "true")
     assert active_id(page) == "pane-reply-input"
-    # The composer stays a text field: the next letter is typed, not a chord.
-    page.keyboard.press("Control+b")
+    # The composer stays a text field: the next letters are typed, not chords.
+    page.keyboard.press(PREFIX)
     page.keyboard.type("bg")
     assert page.locator("#pane-reply-input").input_value() == "bg"
     assert page.evaluate(ARMED_JS) is False
@@ -395,7 +410,10 @@ def test_s2_select_and_contenteditable_fields_are_guarded_too(karaoke_app):
     page.locator("#probe-ce").focus()
     page.keyboard.press(PREFIX)
     page.keyboard.type("b")
-    assert page.locator("#probe-ce").text_content() == "xb"
+    # The letter landed as text (the caret starts wherever the browser puts
+    # it); no chord fired and nothing else opened.
+    assert page.locator("#probe-ce").text_content() in ("xb", "bx")
+    assert page.evaluate(ARMED_JS) is False
     assert_clean(harness)
 
 

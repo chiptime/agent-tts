@@ -55,6 +55,7 @@ PWA_STATIC_NAMES = (
     "hold-queue.js",  # P132-19: local held composer queue (sessionStorage store + text-node strip)
     "keys-queue.js",  # P132-20: key-sequence staging strip over the pane-keys allowlist (text-node chips)
     "actions-palette.js",  # P132-52: global Actions Palette (Ctrl+K / header button) over in-memory state
+    "shortcuts.js",      # P132-53: Ctrl+B prefix shortcuts (action table + prefix state machine + hint overlay)
 )
 
 

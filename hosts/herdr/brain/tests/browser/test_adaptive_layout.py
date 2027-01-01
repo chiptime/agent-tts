@@ -186,8 +186,12 @@ def test_desktop_1280_uses_the_wide_rail(karaoke_app):
 
 
 def test_ctrl_b_toggles_and_collapse_restores_legacy_geometry(karaoke_app):
-    """Ctrl+B collapses; the collapsed card centers in the VIEWPORT again
-    (the exact POST-07 REV2 legacy look), and expands back."""
+    """Ctrl+B b collapses; the collapsed card centers in the VIEWPORT again
+    (the exact POST-07 REV2 legacy look), and expands back.
+
+    P132-53 (Q1): the rail chord is the Ctrl+B PREFIX followed by b —
+    bare Ctrl+B only arms the prefix now (tests/browser/test_shortcuts.py
+    pins that it no longer touches the rail)."""
     page = _load(karaoke_app, {"width": 1280, "height": 800})
     page.locator("#conv-close").click()
     expect(page.locator("#conv-sheet")).not_to_be_visible()
@@ -202,8 +206,9 @@ def test_ctrl_b_toggles_and_collapse_restores_legacy_geometry(karaoke_app):
         assert row["width"] <= 762, m
         assert abs((row["left"] + row["right"]) / 2 - center) <= 8, m
 
-    # Ctrl+B brings the rail back (the picker route also works, tested below).
+    # Ctrl+B then b brings the rail back (the picker route also works, tested below).
     page.keyboard.press("Control+b")
+    page.keyboard.press("b")
     expect(page.locator("#conv-sheet")).to_be_visible()
     m = page.evaluate(GEOMETRY_JS)
     assert m["railVisible"] and abs(m["rail"]["width"] - 320) <= 2, m

@@ -66,7 +66,7 @@ var SHELL_ASSETS = [
   "/pathlinks.js", "/sparkline.js", "/idle.js", "/toolcards.js", "/subagents.js",
   "/zoom.js", "/diff-comments.js",
   "/composer-expanded.js", "/at-complete.js", "/hold-queue.js", "/keys-queue.js",
-  "/actions-palette.js",
+  "/actions-palette.js", "/shortcuts.js",
   "/sw.js", "/manifest.webmanifest", "/icon.svg",
 ];
 var SHELL_ASSET_SET = {};

@@ -1154,6 +1154,18 @@
     "actions.view_consult": "Consult",
     "actions.current": "current",
 
+    /* ---- Ctrl+B prefix shortcuts (P132-53) ---- */
+    "shortcuts.open_palette": "Actions and navigation",
+    "shortcuts.settings": "Settings",
+    "shortcuts.conv_sheet": "Conversations",
+    "shortcuts.find_history": "Search the conversation",
+    "shortcuts.focus_composer": "Write to the agent",
+    "shortcuts.zen": "Zen mode",
+    "shortcuts.rail_toggle": "Toggle the conversations rail",
+    "shortcuts.new_session": "New session",
+    "shortcuts.then_key": "then a key…",
+    "shortcuts.teach": "Ctrl+B is now a prefix: press Ctrl+B, then a key (g actions, s settings, q conversations). The rail is Ctrl+B b.",
+
     /* ---- held composer queue (P132-19) ---- */
     "hold.retain": "Hold",
     "hold.aria": "Held messages",

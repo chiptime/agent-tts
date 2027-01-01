@@ -323,16 +323,21 @@ test("S1: an Alt follow-up and an already-handled event are left alone", () => {
   assert.equal(m.isArmed(), false);
 });
 
-test("S1: pressing the prefix again restarts the clock instead of firing", () => {
-  const { m, clock, fired, changes } = build();
+test("S1: a second Ctrl+B while armed is the rail chord (Ctrl may stay held); a held key never fires", () => {
+  const { m, clock, fired } = build();
   m.press(keydown("b", { ctrl: true }));
-  clock.flush();
-  assert.equal(clock.pending(), 1);
-  assert.equal(m.press(keydown("b", { ctrl: true })), "armed");
-  assert.equal(clock.pending(), 1);
-  assert.equal(m.isArmed(), true);
-  assert.deepEqual(fired, []);
-  assert.deepEqual(changes, [true, true]);
+  assert.equal(m.press(keydown("b", { ctrl: true })), "fired");
+  assert.deepEqual(fired, ["rail_toggle"]);
+  assert.equal(m.isArmed(), false);
+  assert.equal(clock.pending(), 0);
+  // The browser's auto-repeat of a held Ctrl+B never arms or fires.
+  const held = build();
+  assert.equal(held.m.press(keydown("b", { ctrl: true, repeat: true })), "ignored");
+  assert.equal(held.m.isArmed(), false);
+  held.m.press(keydown("b", { ctrl: true }));
+  assert.equal(held.m.press(keydown("b", { ctrl: true, repeat: true })), "ignored");
+  assert.equal(held.m.isArmed(), true);
+  assert.deepEqual(held.fired, []);
 });
 
 test("S1: the prefix times out after ~1 s and teaches the Q1 migration ONCE", () => {
@@ -423,7 +428,7 @@ test("S5: drawerBlocked reads the DOM the drawer owns: open class or focus insid
 test("the module loads right after /actions-palette.js and before /zoom.js", () => {
   const html = read("index.html");
   assert.match(html, /<script src="\/actions-palette\.js"><\/script>\s*<script src="\/shortcuts\.js"><\/script>/);
-  assert.ok(html.indexOf("/shortcuts.js") < html.indexOf("/zoom.js"));
+  assert.ok(html.indexOf('<script src="/shortcuts.js">') < html.indexOf('<script src="/zoom.js">'));
   // The attachments adjacency pin stays intact.
   assert.match(html, /<script src="\/attachments\.js"><\/script>\s*<script src="\/app\.js">/);
 });

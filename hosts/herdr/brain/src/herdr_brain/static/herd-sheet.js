@@ -163,7 +163,7 @@
     } else if (railWide && !railCollapsed) {
       /* POST-03: a sheet-level close with the rail expanded (a row tap,
        * Escape) keeps the rail interactive — only a COLLAPSE (✕ /
-       * Ctrl+B / two-finger tap) inerts the panel. */
+       * Ctrl+B b / two-finger tap) inerts the panel. */
       convSheet.removeAttribute("inert");
     } else {
       convSheet.setAttribute("inert", "");
@@ -214,8 +214,9 @@
    * geometry lives in index.html; the pure model in the @rail-pure
    * block). The sheet's own open/close semantics above stay untouched —
    * this layer only owns the COLLAPSED state: body.rail-collapsed
-   * (CSS-owned), inert, the persisted per-device preference, Ctrl+B and
-   * the two-finger tap. Below 768px none of these paths ever runs. */
+   * (CSS-owned), inert, the persisted per-device preference, Ctrl+B b
+   * (the P132-53 prefix chord) and the two-finger tap. Below 768px none
+   * of these paths ever runs. */
 
   var railMq = window.matchMedia ? window.matchMedia("(min-width: 768px)") : null;
   var railWide = !!(railMq && railMq.matches);
@@ -291,19 +292,16 @@
   }
   applyRailState();
 
-  /* Accessible keyboard equivalent of the two-finger tap (S4): Ctrl+B /
-   * Cmd+B toggles the rail on wide viewports, never inside a text
-   * field where the chord may belong to the app. */
-  document.addEventListener("keydown", function (ev) {
+  /* P132-53 (Q1): the accessible keyboard equivalent of the two-finger
+   * tap — bare Ctrl+B / Cmd+B — moved to the Ctrl+B prefix
+   * (shortcuts.js, `prefix+b`); app.js dispatches that chord here. The
+   * text-field guard the old listener kept now lives in the prefix
+   * machine. Wide viewports only, like the rail itself. */
+  function toggleRail() {
     if (!railWide) return;
-    var key = ev.key || "";
-    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || (key !== "b" && key !== "B")) return;
-    var target = ev.target;
-    if (target && target.closest && target.closest("input, textarea, select, [contenteditable]")) return;
-    ev.preventDefault();
     if (railCollapsed) railExpand();
     else railCollapse();
-  });
+  }
 
   /* The two-finger tap (S3): the pure state machine decides; the rail
    * flips at most once per completed gesture. */
@@ -1225,6 +1223,7 @@
       lastSpacesGet: function () { return lastSpacesRows; },
       convSheetOpenGet: convSheetOpenGet,
       convSheetOpenSet: convSheetOpenSet,
+      toggleRail: toggleRail,
       paneRowId: paneRowId,
       agentWorkspaceSub: agentWorkspaceSub,
       _deps: deps
