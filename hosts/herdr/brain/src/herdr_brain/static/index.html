@@ -3789,6 +3789,191 @@
       padding-left: 8px;
       border-left: 1px solid var(--line);
     }
+    /* P132-25: diff comments — tappable rows (highlight + inset side
+     * bar while pressed), the anchored chips under their row, the top
+     * banner for the ones the diff no longer anchors, and the sticky
+     * bottom action bar. Every byte of note or diff text is textContent. */
+    #files-diff-content [data-row-key][role="button"] { cursor: pointer; }
+    #files-diff-content [data-row-key][aria-pressed="true"] {
+      background: rgba(56, 139, 253, 0.30) !important;
+      box-shadow: inset 3px 0 0 #388bfd;
+    }
+    .diff-comment-chip {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 2px 6px 2px 14px;
+      padding: 6px 10px;
+      font-size: 11px;
+      line-height: 1.45;
+      font-family: inherit;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      border: 1px solid rgba(63, 185, 80, 0.55);
+      border-left: 3px solid #3fb950;
+      border-radius: 6px;
+      background: rgba(63, 185, 80, 0.12);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .diff-comment-label {
+      flex: 0 0 auto;
+      font-weight: 700;
+      color: #7ee787;
+    }
+    .diff-comment-note { flex: 1 1 auto; min-width: 0; }
+    #files-diff-unanchored {
+      flex: 0 0 auto;
+      margin: 4px 6px 0;
+      padding: 6px 10px;
+      font-size: 11px;
+      line-height: 1.45;
+      border: 1px solid rgba(210, 153, 34, 0.5);
+      border-radius: 6px;
+      background: rgba(210, 153, 34, 0.12);
+    }
+    #files-diff-unanchored-title { font-weight: 700; color: #e3b341; }
+    #files-diff-unanchored .diff-comment-chip {
+      margin: 4px 0 0;
+      border-color: rgba(210, 153, 34, 0.55);
+      border-left-color: #d29922;
+      background: rgba(210, 153, 34, 0.10);
+    }
+    #files-diff-unanchored .diff-comment-label { color: #e3b341; }
+    #files-diff-comment-bar {
+      flex: 0 0 auto;
+      display: flex;
+      gap: 6px;
+      padding: 6px;
+      border-top: 1px solid var(--line);
+      background: var(--panel);
+    }
+    #files-diff-comment-bar button {
+      flex: 1 1 0;
+      min-width: 0;
+      /* PN-05 S4: the 44px touch floor. */
+      min-height: 44px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--chip-bg);
+      color: var(--text);
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #files-diff-comment-bar button:disabled { opacity: 0.45; cursor: default; }
+    #diff-cmt-add:not(:disabled) { border-color: #3fb950; color: #7ee787; }
+    #diff-cmt-deliver:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+    /* P132-25: the comment sheet — the floating-card pattern of
+     * #pending-sheet / #walky-sheet, scoped to its own ids. */
+    #diff-comment-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 19;
+      background: rgba(9, 12, 18, 0.5);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.28s ease, visibility 0s 0.28s;
+    }
+    #diff-comment-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 0.28s ease;
+    }
+    #diff-comment-sheet {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      margin-inline: auto;
+      width: 100%;
+      max-width: 560px;
+      max-height: 80dvh;
+      display: flex;
+      flex-direction: column;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 18px 18px 0 0;
+      box-shadow: 0 -12px 40px #0006;
+      z-index: 20;
+      overflow: hidden;
+      transform: translateY(calc(100% + 32px));
+      visibility: hidden;
+      transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.28s;
+    }
+    #diff-comment-sheet.open {
+      transform: translateY(0);
+      visibility: visible;
+      transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    #diff-comment-sheet .cs-head button {
+      flex: 0 0 auto;
+      width: 48px; height: 48px;
+      font-size: 16px; font-weight: 700;
+      background: var(--chip-bg);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    #diff-comment-quote {
+      flex: 0 1 auto;
+      margin: 10px 14px 0;
+      padding: 8px 10px;
+      max-height: 30dvh;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: 11px;
+      line-height: 1.45;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #0c1017;
+      color: #d1d7e0;
+    }
+    #diff-cmt-note {
+      flex: 0 0 auto;
+      display: block;
+      width: calc(100% - 28px);
+      margin: 10px 14px 0;
+      padding: 8px 10px;
+      font: inherit;
+      font-size: 14px;
+      line-height: 1.45;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      resize: vertical;
+    }
+    #diff-cmt-note[aria-invalid="true"] { border-color: #f85149; }
+    .diff-comment-actions {
+      flex: 0 0 auto;
+      display: flex;
+      gap: 8px;
+      padding: 10px 14px 14px;
+    }
+    .diff-comment-actions button {
+      flex: 1 1 0;
+      min-height: 44px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--chip-bg);
+      color: var(--text);
+      cursor: pointer;
+    }
+    #diff-cmt-save { border-color: #3fb950; color: #7ee787; }
+    #diff-cmt-delete { border-color: #f85149; color: #f85149; }
+    @media (prefers-reduced-motion: reduce) {
+      #diff-comment-sheet, #diff-comment-sheet.open,
+      #diff-comment-backdrop, #diff-comment-backdrop.open { transition: none; }
+    }
     .diff-badge {
       display: inline-block;
       font-size: 10px;
@@ -7098,8 +7283,24 @@
         </div>
         <div id="files-commit-bar" class="files-commit-bar hidden" role="tablist" aria-label="Historial de commits" data-i18n-aria-label="files.commits_aria"></div>
         <div id="files-diff-files" role="listbox" aria-label="Ficheros cambiados" data-i18n-aria-label="files.diff_files_aria"></div>
+        <!-- P132-25 S1: comments the painted diff can no longer anchor
+             (the diff changed, or they belong to another file) — shown
+             here, above the diff, never dropped. cockpit.js fills it. It
+             sits BEFORE #files-diff-notice: the truncation note must stay
+             adjacent to the content (test_diff_render S4). -->
+        <div id="files-diff-unanchored" class="hidden" role="status">
+          <div id="files-diff-unanchored-title" data-i18n="files.cmt_unanchored">Sin anclar (el diff cambió o es otro fichero)</div>
+        </div>
         <div id="files-diff-notice" class="hidden" role="status"></div>
         <pre id="files-diff-content" class="view-screen files-pre"></pre>
+        <!-- P132-25 S1/S3: the sticky action bar — «Limpiar (N)» and
+             «Comentar (N)» count the selected rows, «Entregar (M)» the
+             pane's basket. cockpit.js writes the counts as textContent. -->
+        <div id="files-diff-comment-bar" class="hidden" role="toolbar" aria-label="Comentarios del diff" data-i18n-aria-label="files.cmt_bar_aria">
+          <button id="diff-cmt-clear" type="button" disabled>Limpiar</button>
+          <button id="diff-cmt-add" type="button" disabled>Comentar</button>
+          <button id="diff-cmt-deliver" type="button" disabled>Entregar</button>
+        </div>
       </div>
     </div>
     </div>
@@ -7401,6 +7602,25 @@
     </div>
   </section>
 
+  <!-- Diff comment sheet (P132-25): the quoted diff lines (<pre>) and
+       the operator's note (<textarea rows="4">) of ONE comment — new or
+       editing. cockpit.js paints every byte with textContent; nothing
+       here renders HTML. ✕ / backdrop / Escape close it. -->
+  <div id="diff-comment-backdrop" aria-hidden="true"></div>
+  <section id="diff-comment-sheet" role="dialog" aria-modal="true" aria-label="Comentario del diff" data-i18n-aria-label="files.cmt_aria" inert>
+    <div class="cs-head">
+      <span id="diff-cmt-title" class="cs-title">Nuevo comentario</span>
+      <button id="diff-cmt-close" type="button" title="Cerrar" data-i18n-title="files.cmt_close">✕</button>
+    </div>
+    <pre id="diff-comment-quote"></pre>
+    <textarea id="diff-cmt-note" rows="4" maxlength="4000" autocomplete="off" placeholder="¿Qué hay que cambiar aquí?" aria-label="Tu comentario" data-i18n-placeholder="files.cmt_note_placeholder" data-i18n-aria-label="files.cmt_note_aria"></textarea>
+    <div class="diff-comment-actions">
+      <button id="diff-cmt-delete" type="button" class="hidden" data-i18n="files.cmt_delete">Eliminar</button>
+      <button id="diff-cmt-cancel" type="button" data-i18n="files.cmt_cancel">Cancelar</button>
+      <button id="diff-cmt-save" type="button" data-i18n="files.cmt_save">Guardar</button>
+    </div>
+  </section>
+
   <!-- Walky sheet (P132-03): the viewed pane's message log, the live
        composer and the hold exits. window.WalkyUI (walky.js) paints every
        message byte with textContent only; the log is read from the
@@ -7686,6 +7906,7 @@
     <script src="/palette.js"></script>
     <script src="/call-engine.js"></script>
     <script src="/diff-model.js"></script>
+    <script src="/diff-comments.js"></script>
     <script src="/pins.js"></script>
     <script src="/pathlinks.js"></script>
     <script src="/toolcards.js"></script>

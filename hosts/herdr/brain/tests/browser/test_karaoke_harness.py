@@ -229,7 +229,7 @@ EXPECTED_DIGESTS = {
     # #history-turns .hturn-cards / .tcard stylesheet (still 9 usages).
     # P132-49: "/" re-pinned for the /subagents.js script tag, the
     # #subagents-* sheet markup and its stylesheet (still 9 usages).
-    "/": "387be492c943385a3a49281074d2474e6762a8953f8bbe307356e0e7e2b6ad00",
+    "/": "7c28b0c684cea77c5b77414e85abe26eea03a185dbf1ac06df6176bbd96bc67e",
 
     # P132-23 & P132-39 (parity-132): pure DOM-free JS modules landed in
     # static/ before their wiring units (P132-24 / P132-41); pinned here
@@ -321,7 +321,7 @@ EXPECTED_DIGESTS = {
     # ?gate= survives next to ?h= (consumed once inside the host-aware
     # applier), and host-prefixed announcement toasts keep their
     # dismissal group.
-    "/app.js": "aeceb32c4acc6417ef1e2276ddb92fcbf53bcc504c394142eb03d1c6ee71fc87",
+    "/app.js": "b66029a5aeef9639c5ff6c82d25ae66c0290d6bad2f61286a2b806f1fd7392d8",
     # PN-22 phase 1: the cockpit view module itself (extracted verbatim
     # from app.js; behaviour byte-identical, deps injected).
     # P132-26b: raster blob <img> & sandboxed SVG preview in #files-panel.
@@ -333,7 +333,7 @@ EXPECTED_DIGESTS = {
     # P132-49: createSubagentSheet, the task-card entry button mount
     # (SubagentSheet.decorate in buildHistoryTurn) and the
     # historyPaneChanged hook that closes the sheet on a pane switch.
-    "/cockpit.js": "a753f129846d5c8c43ffb3025a2d5b178773913f761ce0fc4f548332052edba2",
+    "/cockpit.js": "60897d51343ba43da6629ee928a90c5dd1b3f869aa1fd90698ed56ddeee7b17f",
 
     # PN-22 phase 1: the herd sheet module itself (conversation sheet +
     # herd render + adaptive rail pure block + Espacios), extracted
@@ -425,9 +425,9 @@ EXPECTED_DIGESTS = {
     # running / ok / failed / denied badges and the clipped-diff note).
     # P132-49: the subagents.* keys (sheet title, prompt/steps/report
     # labels, running / finished / stale badges, list and error states).
-    "/i18n/en.js": "dc28a878f29d1005d2a46dfaac9617975bb358b796de7e2d8ec0c57f56011225",
+    "/i18n/en.js": "644a055d76e6eccaf5b8ce10c9fc2a19e42cd5cb48f233f62671de21a5c9a882",
 
-    "/i18n/es.js": "513cb205bcf9a4922e2bc5b8ec82449ad9e00b29fe8b1b165c86147d9e356f74",
+    "/i18n/es.js": "0780266230a1ea793e74466d2ce4009c096d77d3c59409085b62daadf6945bfd",
 
     # P132-54 (parity-132): "/" + "/settings.js" + both i18n re-pinned
     # for the Ajustes sheet IA — collapsible sections (aria-expanded
@@ -460,7 +460,7 @@ EXPECTED_DIGESTS = {
     # asker card with the poll secret in the x-brain-pair-poll header,
     # the ?r= approver card with the 56px code choices). Zero new boot
     # fetches: the approver view loads only when ?r= is present.
-    "/pairing.js": "625e88315e27c8869493ad7531643cf1ca8306442ebbbbcadf0198b58ca43add",
+    "/pairing.js": "22397a4157cd93ad305f40f1aa11e02479f8bf4a0022f538c88eb7647ab204ba",
     "/stream-uplink.js": "b6219ada4a8f5753cdd3608b6e5733eba477f0027c79811b00914c85230f2324",
     "/stream-worklet.js": "af0ce65c1775eac8babad1c6727c345b30c59906581edd4f07d70ac8d2b61eec",
     "/tts-engine.js": "9af61a2bf9d708c552206d57bcba0bf0b730c4722c014f3c9ab807d890bd0aba",
@@ -511,6 +511,12 @@ EXPECTED_DIGESTS = {
     # terminal.zoom.* keys). sw.js gained the SHELL_ASSETS entry but is
     # not served here.
     "/zoom.js": "7dffc39383a12ab8d0d7a25752075fac1382f348420c9eac1638b8715ec39b86",
+    # P132-25 DiffComments: the per-pane comment basket. "/", /cockpit.js,
+    # /app.js, /pairing.js and both i18n re-pinned in place (script tag,
+    # bar + unanchored banner + sheet markup and stylesheet, the
+    # ComposerDraft seam, the pairing wipe hook and the files.cmt_*
+    # keys). sw.js gained the SHELL_ASSETS entry but is not served here.
+    "/diff-comments.js": "3c51e9cfc8b5313014681cdb830325d0a03b616cdfea61c9275426c4e4455249",
 }
 
 
