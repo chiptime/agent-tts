@@ -228,6 +228,7 @@
     var mirrorEmpty = $("mirror-empty");
     var termWrapToggle = $("terminal-wrap-toggle");
     var termScrollBottom = $("terminal-scroll-bottom");
+    var terminalZoomBtn = $("terminal-zoom-btn");
     var historyFindToggle = $("history-find-toggle");
     var historyFindClose = $("history-find-close");
     var historyFindBar = document.querySelector(".history-find-bar");
@@ -2367,6 +2368,7 @@
    * terminal emulation here, the pane already did it. */
 
   var lastMirrorSignature = null;
+  var lastMirrorRuns = [];   /* the runs currently painted in #mirror-screen */
   var firstMirrorPaint = true;
 
   function mirrorTabVisible() {
@@ -2395,6 +2397,7 @@
         var signature = JSON.stringify(runs);
         if (signature !== lastMirrorSignature) {
           lastMirrorSignature = signature;
+          lastMirrorRuns = runs;
           var wasAtBottom = mirrorScreen ? (mirrorScreen.scrollHeight - mirrorScreen.scrollTop - mirrorScreen.clientHeight < 50) : false;
           if (runs.length) {
             paintRunsInto(mirrorScreen, runs);
@@ -2411,6 +2414,8 @@
           /* P132-44: the repaint wiped any find marks with the runs. */
           syncTermFindRepaint();
           if (runs.length) paintPathLinksInMirror(mirrorScreen);
+          /* P132-45 S5: an open OutputZoom repaints these same safe runs. */
+          if (outputZoom) outputZoom.paint(runs);
         }
       })
       .catch(function () { /* the next poll beat retries */ });
@@ -2675,6 +2680,20 @@
         mirrorScreen.scrollTo({ top: mirrorScreen.scrollHeight, behavior: "smooth" });
       }
     });
+  }
+
+  /* ---------------- OutputZoom (P132-45) ---------------------------------
+   * Collie's read-only zoom overlay over the live mirror. The same safe
+   * run painter fills it; refreshMirror hands it every accepted repaint
+   * (the controller paints only while open) and the toolbar button opens
+   * it on the runs currently on screen. Strictly read-only: the overlay
+   * owns no transport, so nothing here can ever send a key. */
+  var outputZoom = null;
+  if (window.OutputZoom && typeof window.OutputZoom.createOutputZoom === "function") {
+    outputZoom = window.OutputZoom.createOutputZoom({ paint: paintRunsInto });
+  }
+  if (outputZoom && terminalZoomBtn) {
+    terminalZoomBtn.addEventListener("click", function () { outputZoom.open(lastMirrorRuns); });
   }
   applyTerminalWrap(termNowrap);
 
