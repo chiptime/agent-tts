@@ -93,6 +93,11 @@
     "reply.steering": "Inyectando en el turno en curso…",
     "reply.steered": "Dirigido: inyectado en el turno en curso",
     "reply.steer_hint": "Mantén pulsado Enviar para dirigir el turno en curso",
+    /* P132-13: the multiline composer's expanded layer. */
+    "reply.expand": "Expandir el editor",
+    "reply.collapse": "Contraer el editor",
+    "reply.expanded_title": "Editor expandido",
+    "reply.expanded_hint": "Ctrl/⌘+Intro envía · Mayús+Intro añade una línea",
     "reply.destructive_confirm": "Este envío parece destructivo: {match}.\n\n{text}\n\n¿Enviar igualmente?",
     "confirm.title": "⚠️ Confirmar envío",
     "confirm.matched": "⚠️ Parece destructivo: {match}",

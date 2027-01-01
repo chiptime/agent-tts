@@ -286,10 +286,9 @@ def test_s3_deliver_appends_the_quote_to_the_composer_and_empties_the_basket(kar
         "> `src/one.py` (+11–12)\n> +added <script>alert(3)</script>\n> +second added\n\nojo acá",
         "> `src/one.py` (-11)\n> -removed <img src=x onerror=alert(2)>\n\ny esto se fue",
     ])
-    # Today's composer is a single-line <input>: the seam collapses the
-    # line breaks to one space (a textarea would keep them verbatim).
-    one_line = re.sub(r"\s*\n\s*", " ", expected).strip()
-    assert page.locator("#pane-reply-input").input_value() == "borrador " + one_line
+    # P132-13: the composer is a multiline <textarea>, so the seam keeps
+    # the quote's line breaks verbatim (a blank line after the draft).
+    assert page.locator("#pane-reply-input").input_value() == "borrador\n\n" + expected
     # The conversation/composer view is showing and nothing was sent.
     assert page.locator("#tab-agent").get_attribute("aria-selected") == "true"
     assert page.locator("#pane-reply-input").evaluate("el => document.activeElement === el")

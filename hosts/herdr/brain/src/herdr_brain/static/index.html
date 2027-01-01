@@ -1215,16 +1215,26 @@
       user-select: none;
     }
     #pane-reply.hidden { display: none; }
-    #pane-reply input {
+    /* P132-13: the composer is a multiline <textarea rows="1"> (was an
+     * <input>). At one line it is EXACTLY the input's 44px row — the
+     * compact-zone budgets pin that height — and static/app.js grows it
+     * through scrollHeight up to ~6 lines; past the cap it scrolls inside
+     * (app.js flips overflow-y to auto). No resize handle: the height is
+     * ours. The line-height (1.4, not the page's 1.5) makes six lines fit
+     * the ~150px cap. */
+    #pane-reply textarea {
       flex: 1;
       min-width: 0;
       font: inherit;
+      line-height: 1.4;
       min-height: 44px;
       padding: var(--sp-2) var(--sp-3);
       border-radius: 10px;
       border: 1px solid var(--line);
       background: var(--bg);
       color: var(--text);
+      resize: none;
+      overflow-y: hidden;
     }
     #pane-reply button {
       padding: 10px 16px;
@@ -7005,6 +7015,118 @@
       border: 0;
       border-radius: 12px;
     }
+
+    /* P132-13: the expanded composer layer (composer-expanded.js). Fixed,
+     * inset-inline 0 and 100dvh tall (100vh first: the dvh line wins where
+     * it exists), padded by the device's safe area; from 768px it is ONE
+     * 760px column centered in the viewport — the reading width, never the
+     * full desktop screen. z-index 23: above the sheets and dialogs
+     * (<= 22), below the banner (24), the toasts (25) and the approval
+     * float (26), so a refusal still paints over it. The layer owns no
+     * backdrop and no dismiss-on-tap: a tap outside its controls does
+     * nothing. While it is open the composer's own <textarea> sits in
+     * #composer-expanded-slot; the !important lines override the inline
+     * height/overflow the collapsed autogrow left on the node (uncapped
+     * here). Every control is a >=44px target, proven with a rendered
+     * boundingClientRect in tests/browser. */
+    #composer-expanded {
+      position: fixed;
+      inset-inline: 0;
+      top: 0;
+      height: 100vh;
+      height: 100dvh;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+      z-index: 23;
+      background: var(--panel);
+      color: var(--text);
+    }
+    @media (min-width: 768px) {
+      #composer-expanded {
+        width: 100%;
+        max-width: 760px;
+        margin-inline: auto;
+        border-inline: 1px solid var(--line);
+      }
+    }
+    .composer-expanded-frame {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+    }
+    .composer-expanded-bar,
+    .composer-expanded-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+      padding: 4px var(--sp-3);
+    }
+    .composer-expanded-bar { border-bottom: 1px solid var(--line); }
+    .composer-expanded-actions { border-top: 1px solid var(--line); }
+    .composer-expanded-title,
+    .composer-expanded-hint {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: var(--fs-sm);
+      line-height: 1.3;
+      color: var(--muted);
+    }
+    .composer-expanded-title { font-weight: 700; color: var(--text); }
+    .composer-expanded-btn {
+      flex: 0 0 auto;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 0 14px;
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1;
+      color: var(--text);
+      background: var(--chip-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .composer-expanded-send {
+      padding: 0 20px;
+      font-size: var(--fs-md);
+      font-weight: 700;
+      color: #ffffff;
+      background: var(--accent);
+    }
+    .composer-expanded-slot {
+      flex: 1 1 auto;
+      display: flex;
+      min-height: 0;
+      padding: var(--sp-2) var(--sp-3);
+    }
+    #composer-expanded-slot > textarea {
+      flex: 1 1 auto;
+      width: 100%;
+      height: auto !important;
+      min-height: 0;
+      max-height: none !important;
+      overflow-y: auto !important;
+      resize: none;
+      font: inherit;
+      line-height: 1.5;
+      padding: var(--sp-2) var(--sp-3);
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--text);
+    }
+    /* The expand trigger, in the strip that exists while the composer has
+     * the focus (same 44px target as 🕘 and 📷 beside it). */
+    #sent-bar #reply-expand {
+      flex: 0 0 44px;
+      min-width: 44px; min-height: 44px;
+      padding: 0;
+      font-size: 18px;
+      line-height: 1;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
   </style>
 </head>
 <body>
@@ -7051,7 +7173,13 @@
       <div id="sent-bar">
         <button id="sent-open" type="button" aria-haspopup="dialog" title="Líneas enviadas" aria-label="Líneas enviadas" data-i18n-title="sent.open_title" data-i18n-aria-label="sent.open_aria"><span aria-hidden="true">🕘</span></button>
         <button id="attach-camera" type="button" title="Adjuntar foto" aria-label="Adjuntar foto" data-i18n-title="attach.camera_title" data-i18n-aria-label="attach.camera_aria"><span aria-hidden="true">📷</span></button>
-        <div id="sent-chips" class="hidden" role="group" aria-label="Sugerencias de líneas enviadas" data-i18n-aria-label="sent.chips_aria"></div>
+        <!-- P132-13: the expand trigger rides the same strip (a >=44px target
+           that exists while the composer has the focus): with Stop showing,
+           the 390px input row has no room for a third button. It opens
+           #composer-expanded below; the strip hides with it because the
+           shared draft node leaves the form (composer-expanded.js). -->
+      <button id="reply-expand" type="button" aria-haspopup="dialog" aria-controls="composer-expanded" aria-expanded="false" title="Expandir el editor" aria-label="Expandir el editor" data-i18n-title="reply.expand" data-i18n-aria-label="reply.expand"><span aria-hidden="true">⤢</span></button>
+      <div id="sent-chips" class="hidden" role="group" aria-label="Sugerencias de líneas enviadas" data-i18n-aria-label="sent.chips_aria"></div>
       </div>
       <!-- P132-15: attachment chips (attachments.js) and the visible refusal
            line. Hidden until there is a chip or an error to show. -->
@@ -7059,7 +7187,11 @@
         <div id="attach-chips" role="group" aria-label="Adjuntos" data-i18n-aria-label="attach.chips_aria"></div>
         <div id="attach-error" class="hidden" role="alert"></div>
       </div>
-      <input id="pane-reply-input" type="text" placeholder="Responde al agente…" autocomplete="off" aria-label="Respuesta al agente" data-i18n-placeholder="reply.placeholder" data-i18n-aria-label="reply.aria">
+      <!-- P132-13: a multiline <textarea rows="1"> (was type="text">). Enter
+           sends and Shift+Enter breaks a line (app.js); it grows to ~6 lines
+           and the SAME element moves into #composer-expanded while that
+           layer is open — one draft, nothing to sync. -->
+      <textarea id="pane-reply-input" rows="1" placeholder="Responde al agente…" autocomplete="off" aria-label="Respuesta al agente" data-i18n-placeholder="reply.placeholder" data-i18n-aria-label="reply.aria"></textarea>
       <!-- Stop (S12): interrupt the running turn. Contextual in composer. Double-tap arming:
            the first tap arms for ~3 s, the second sends POST /pane/stop. -->
       <button id="pane-stop" class="hidden" type="button" data-i18n="call.stop">■ Detener</button>
@@ -7069,7 +7201,7 @@
       <span id="steer-hint" data-i18n="reply.steer_hint">Mantén pulsado Enviar para dirigir el turno en curso</span>
     </form>
     <!-- P132-15: the camera / gallery picker, outside the form on purpose
-         (the composer's `#pane-reply input` styling must not reach it).
+         (the composer's `#pane-reply textarea` styling must not reach it).
          `capture` opens the rear camera on a phone; the server decides what
          the bytes really are. -->
     <input id="attach-file" type="file" accept="image/*" capture="environment" hidden tabindex="-1" aria-hidden="true">
@@ -7858,6 +7990,30 @@
     </div>
   </div>
 
+  <!-- P132-13: the expanded composer (static/composer-expanded.js). A
+       direct child of <body> (no ancestor clips it): fixed, inset-inline 0,
+       100dvh tall with the safe-area notch padding; from 768px it is one
+       760px column, the reading width. It holds NO box of its own: while it
+       is open the composer's own #pane-reply-input <textarea> lives in
+       #composer-expanded-slot — one draft node, so attachments, the «/»
+       palette, ComposerDraft.append and the destructive guard all read the
+       same value. It closes through Escape, Collapse, Send or a pane
+       change, never through a tap outside. Every label is a text node and
+       the i18n dictionary paints it. Hidden at boot through .hidden. -->
+  <div id="composer-expanded" class="hidden" role="dialog" aria-modal="true" aria-labelledby="composer-expanded-title">
+    <div class="composer-expanded-frame">
+      <div class="composer-expanded-bar">
+        <span id="composer-expanded-title" class="composer-expanded-title" data-i18n="reply.expanded_title">Editor expandido</span>
+        <button id="composer-expanded-collapse" type="button" class="composer-expanded-btn" title="Contraer el editor" aria-label="Contraer el editor" data-i18n-title="reply.collapse" data-i18n-aria-label="reply.collapse"><span aria-hidden="true">▾</span></button>
+      </div>
+      <div id="composer-expanded-slot" class="composer-expanded-slot"></div>
+      <div class="composer-expanded-actions">
+        <span id="composer-expanded-hint" class="composer-expanded-hint" data-i18n="reply.expanded_hint">Ctrl/⌘+Intro envía · Mayús+Intro añade una línea</span>
+        <button id="composer-expanded-send" type="button" class="composer-expanded-btn composer-expanded-send" data-i18n="common.send">Enviar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- P132-65 (ADR 0007): Idle Lock is a polling PAUSE cover, never a
        security gate. After 30 visible minutes without an interaction the
        5 s beat stops and this translucent glass cover goes up; the
@@ -7907,6 +8063,7 @@
     <script src="/call-engine.js"></script>
     <script src="/diff-model.js"></script>
     <script src="/diff-comments.js"></script>
+    <script src="/composer-expanded.js"></script>
     <script src="/pins.js"></script>
     <script src="/pathlinks.js"></script>
     <script src="/toolcards.js"></script>

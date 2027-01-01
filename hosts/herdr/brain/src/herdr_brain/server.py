@@ -634,6 +634,7 @@ _VERSIONED_REFS = (
     ('src="/subagents.js"', 'src="/subagents.js?v={v}"'),
     ('src="/zoom.js"', 'src="/zoom.js?v={v}"'),
     ('src="/diff-comments.js"', 'src="/diff-comments.js?v={v}"'),
+    ('src="/composer-expanded.js"', 'src="/composer-expanded.js?v={v}"'),
     # L55: every shell asset must carry the build stamp. A bare ref is
     # cached cache-first by sw.js under a stable URL, so a page still
     # controlled by the previous worker serves the OLD helper next to the
