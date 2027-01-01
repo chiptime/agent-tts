@@ -245,7 +245,7 @@ test("firstSafeIndex: the first non-destructive row, -1 when every row is destru
 
 function makeClassList(node) {
   const set = new Set();
-  return {
+  const list = {
     add(...names) { names.forEach((n) => set.add(n)); },
     remove(...names) { names.forEach((n) => set.delete(n)); },
     contains(name) { return set.has(name); },
@@ -254,8 +254,18 @@ function makeClassList(node) {
       if (on) set.add(name); else set.delete(name);
       return on;
     },
-    get _set() { return set; },
   };
+  /* The real DOM keeps className and classList in sync; the mock does
+   * the same so paint classes and string assignment cannot drift. */
+  Object.defineProperty(node, "className", {
+    get() { return Array.from(set).join(" "); },
+    set(value) {
+      set.clear();
+      String(value).split(/\s+/).filter(Boolean).forEach((n) => set.add(n));
+    },
+    configurable: true,
+  });
+  return list;
 }
 
 function makeElement(tag) {
@@ -267,6 +277,7 @@ function makeElement(tag) {
     textContent: "",
     value: "",
     id: "",
+    title: "",
     focused: false,
     scrolled: 0,
     get firstChild() { return node.children[0] || null; },
@@ -356,7 +367,7 @@ test("the markings stay paint-only with the dock's own titles", () => {
   palette.open();
   const danger = rowsOf(list).find((r) => r.getAttribute("data-id") === "k2");
   assert.ok(danger.classList.contains("palette-marked") && danger.classList.contains("palette-danger"));
-  assert.equal(danger.getAttribute("title"), es["dock.marked_danger_title"]);
+  assert.equal(danger.title, es["dock.marked_danger_title"]);
   const confirm = rowsOf(list).find((r) => r.getAttribute("data-id") === "cmd3");
   assert.ok(confirm.classList.contains("palette-confirm"));
   assert.ok(!moduleSrc.includes('"⚠"') && !moduleSrc.includes('"✋"'), "no marking glyph as text");
@@ -386,7 +397,8 @@ test("ArrowDown / ArrowUp move and wrap the highlight; Enter picks it", () => {
   fire(host, "keydown", keyEvent("ArrowUp"));
   assert.equal(currentRows(list)[0].getAttribute("data-id"), "w1:p0");
   fire(host, "keydown", keyEvent("ArrowUp"));
-  assert.equal(currentRows(list)[0].getAttribute("data-id"), "launch:l1");
+  assert.equal(currentRows(list)[0].getAttribute("data-id"), "l1");
+  assert.equal(currentRows(list)[0].getAttribute("data-kind"), "launch");
   assert.equal(rowsOf(list).length, total);
   const enter = keyEvent("Enter");
   fire(host, "keydown", enter);
@@ -479,8 +491,8 @@ test("refresh re-reads the sources for the open query", () => {
 
 test("the module reuses palette.js's folding instead of re-implementing it", () => {
   assert.ok(!/\.normalize\(/.test(moduleSrc), "folding belongs to palette.js");
-  assert.match(moduleSrc, /deps\.filterEntries\(/);
-  assert.match(moduleSrc, /deps\.foldSearchText\(/);
+  assert.match(moduleSrc, /deps\.filterEntries\(list, query\)/);
+  assert.match(moduleSrc, /deps\.foldSearchText\b/);
 });
 
 /* ---- the shipped wiring ---- */

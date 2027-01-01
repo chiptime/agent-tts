@@ -1131,6 +1131,31 @@
     "palette.scope_user": "usuario",
     "at.aria": "Rutas del espacio de trabajo que coinciden",
 
+    /* ---- paleta de acciones global (P132-52): la puerta única
+     * Ctrl+K / Cmd+K + botón del header sobre estado ya en memoria.
+     * Solo cadenas propias — los nombres de panes y espacios viajan
+     * verbatim como datos. ---- */
+    "actions.btn_title": "Acciones y navegación (Ctrl+K)",
+    "actions.btn_aria": "Abrir la paleta de acciones",
+    "actions.aria": "Paleta de acciones",
+    "actions.placeholder": "Buscar pane, espacio, vista o comando…",
+    "actions.empty": "Nada coincide con lo que buscas",
+    "actions.section_waiting": "Te esperan",
+    "actions.section_recent": "Recientes",
+    "actions.section_panes": "Panes",
+    "actions.section_spaces": "Espacios",
+    "actions.section_views": "Vistas y acciones",
+    "actions.section_commands": "Comandos del dock",
+    "actions.view_files": "Ficheros",
+    "actions.view_terminal": "Terminal",
+    "actions.view_history": "Historial",
+    "actions.view_new": "Nueva sesión",
+    "actions.view_calls": "Llamadas",
+    "actions.view_pending": "Pendientes",
+    "actions.view_settings": "Ajustes",
+    "actions.view_consult": "Consulta",
+    "actions.current": "actual",
+
     /* ---- held composer queue (P132-19) ---- */
     "hold.retain": "Retener",
     "hold.aria": "Mensajes retenidos",

@@ -1130,6 +1130,30 @@
     "palette.scope_user": "user",
     "at.aria": "Matching workspace paths",
 
+    /* ---- global actions palette (P132-52): the single Ctrl+K / Cmd+K +
+     * header-button door over state already in memory. Chrome strings
+     * only — pane and space names ride verbatim as entry data. ---- */
+    "actions.btn_title": "Actions and navigation (Ctrl+K)",
+    "actions.btn_aria": "Open the actions palette",
+    "actions.aria": "Actions palette",
+    "actions.placeholder": "Search panes, spaces, views or commands…",
+    "actions.empty": "Nothing matches what you typed",
+    "actions.section_waiting": "Waiting for you",
+    "actions.section_recent": "Recent",
+    "actions.section_panes": "Panes",
+    "actions.section_spaces": "Spaces",
+    "actions.section_views": "Views and actions",
+    "actions.section_commands": "Dock commands",
+    "actions.view_files": "Files",
+    "actions.view_terminal": "Terminal",
+    "actions.view_history": "History",
+    "actions.view_new": "New session",
+    "actions.view_calls": "Calls",
+    "actions.view_pending": "Pending",
+    "actions.view_settings": "Settings",
+    "actions.view_consult": "Consult",
+    "actions.current": "current",
+
     /* ---- held composer queue (P132-19) ---- */
     "hold.retain": "Hold",
     "hold.aria": "Held messages",
