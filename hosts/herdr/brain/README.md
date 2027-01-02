@@ -1491,6 +1491,15 @@ so an already-configured external «Open Web» button
 (`${URL}/pane/${pane_id}`) opens the brain's PWA with that pane
 preselected.
 
+`python tools/rehearse_rollback.py` rehearses the cutover and its
+rollback in a throwaway sandbox (coexistence → brain on 443 → reference
+back on 443, brain on 8443), with the real `serve`/`unserve`, brain
+server and `herdr-tts --web-url`, and prints one `PASS|FAIL` line per
+step (`--keep` leaves the sandbox). It needs the brain's venv and Linux.
+Tailscale, herdr, curl and the reference panel are fakes, so it does
+**not** prove how the real tailscale behaves, that the real reference
+panel comes back, or that a real phone opens the link.
+
 `herdr-brain doctor` now runs a second, brain-side stage after the
 onboarding probes: port conflicts (8741 / the crew port 8747), the
 root-443 ownership hint from a recorded `tailscale serve status --json`
